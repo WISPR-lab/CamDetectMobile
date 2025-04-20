@@ -1,5 +1,12 @@
 {
   "dependencies": {
+    "com.elringus.unitygoogledrive": {
+      "version": "https://github.com/elringus/unity-google-drive.git#package",
+      "depth": 0,
+      "source": "git",
+      "dependencies": {},
+      "hash": "653ead2f7b02a21c91df343abb1ea06ebeb1f639"
+    },
     "com.nianticlabs.lightship": {
       "version": "file:E:/Researches/SP/hiddenCamera/UnityProjects/ardk-upm-3.4.0.tgz",
       "depth": 0,

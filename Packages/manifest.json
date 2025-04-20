@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "com.elringus.unitygoogledrive": "https://github.com/elringus/unity-google-drive.git#package",
     "com.nianticlabs.lightship": "file:E:/Researches/SP/hiddenCamera/UnityProjects/ardk-upm-3.4.0.tgz",
     "com.unity.collab-proxy": "2.5.2",
     "com.unity.feature.development": "1.0.1",

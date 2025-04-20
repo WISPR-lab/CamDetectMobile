@@ -3,6 +3,10 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using TMPro;
+using UnityGoogleDrive;
+using System.Collections;
+using System.Text;
+
 
 [RequireComponent(typeof(RectTransform), typeof(Image))]
 public class MovementTracker : MonoBehaviour, IDragHandler
@@ -36,7 +40,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         circleRT = GetComponent<RectTransform>();
 
         confirmButton.onClick.AddListener(StartTracking);
-        endButton.onClick.AddListener(StopTracking);
+        endButton.onClick.AddListener(OnEndPressed);
 
         // initial UI state
         endButton.gameObject.SetActive(false);
@@ -68,6 +72,11 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         uiPositions.Clear();
         worldXZOffsets.Clear();
         recordTimer = 0f;
+    }
+    private void OnEndPressed()
+    {
+        StopTracking();
+        StartCoroutine(UploadTrackToDrive());
     }
 
     private void StopTracking()
@@ -107,5 +116,34 @@ public class MovementTracker : MonoBehaviour, IDragHandler
             uiPositions.Add(circleRT.anchoredPosition);
             worldXZOffsets.Add(worldDelta);
         }
+    }
+
+    private IEnumerator UploadTrackToDrive()
+    {
+        // build CSV: header + each offset pair
+        var sb = new StringBuilder();
+        sb.AppendLine("dx,dz");
+        foreach (var v in worldXZOffsets)
+            sb.AppendLine($"{v.x:F3},{v.y:F3}");
+
+        byte[] content = Encoding.ASCII.GetBytes(sb.ToString());
+        var file = new UnityGoogleDrive.Data.File()
+        {
+            Name = "movement_track.csv",
+            Content = content
+        };
+
+        var request = GoogleDriveFiles.Create(file);
+        request.Fields = new List<string> { "id" };
+
+        yield return request.Send();
+
+        if (request.IsError)
+            Debug.LogError($"Drive upload failed: {request.Error}");
+        else
+            Debug.Log($"Uploaded track as file");
+
+        if (instructionText != null)
+            instructionText.text = "Upload complete.";
     }
 }
