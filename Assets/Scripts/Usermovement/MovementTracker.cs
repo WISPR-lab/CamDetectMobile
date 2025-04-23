@@ -66,7 +66,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         confirmButton.gameObject.SetActive(false);
         endButton.gameObject.SetActive(true);
         if (instructionText != null)
-            instructionText.text = "Tracking¡­ move the camera. Press End when done.";
+            instructionText.text = "Trackingï¿½ï¿½ move the camera. Press End when done.";
 
         // clear any old data
         uiPositions.Clear();
@@ -86,7 +86,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
             instructionText.text = "Tracking stopped.";
 
         // example: dump to console
-        Debug.Log("Recorded world©\offsets (XZ):");
+        Debug.Log("Recorded world offsets (XZ):");
         foreach (var w in worldXZOffsets)
             Debug.Log(w);
 
@@ -99,7 +99,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
     {
         if (!tracking) return;
 
-        // map camera X,Z ¡ú UI delta
+        // map camera X,Z ï¿½ï¿½ UI delta
         Vector3 cam = Camera.main.transform.position;
         Vector2 worldDelta = new Vector2(cam.x - startWorldPos.x,
                                          cam.z - startWorldPos.z);

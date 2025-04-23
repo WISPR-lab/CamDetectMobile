@@ -13,12 +13,12 @@ MonoBehaviour:
   m_Name: GoogleDriveSettings
   m_EditorClassIdentifier: 
   genericClientCredentials:
-    client_id: 621653830405-5qjc5pbp5l1chqet2et7bc3fitqigp14.apps.googleusercontent.com
-    project_id: networkmr
-    auth_uri: https://accounts.google.com/o/oauth2/auth
-    token_uri: https://oauth2.googleapis.com/token
-    auth_provider_x509_cert_url: https://www.googleapis.com/oauth2/v1/certs
-    client_secret: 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
+    client_id: 
+    project_id: 
+    auth_uri: 
+    token_uri: 
+    auth_provider_x509_cert_url: 
+    client_secret: 
     redirect_uris: []
   uriSchemeClientCredentials:
     clientId: 
