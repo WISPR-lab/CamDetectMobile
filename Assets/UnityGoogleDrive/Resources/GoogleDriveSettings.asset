@@ -21,10 +21,10 @@ MonoBehaviour:
     client_secret: 
     redirect_uris: []
   uriSchemeClientCredentials:
-    clientId: 
-    reversedClientId: 
-    plistVersion: 
-    bundleId: 
+    clientId: 284247663317-ggbdf93ug4qelrf4v4u1m05a1b0rnrl1.apps.googleusercontent.com
+    reversedClientId: com.googleusercontent.apps.284247663317-ggbdf93ug4qelrf4v4u1m05a1b0rnrl1
+    plistVersion: 1
+    bundleId: com.DefaultCompany.camdetection
   accessScopes:
   - https://www.googleapis.com/auth/drive
   - https://www.googleapis.com/auth/drive.appdata

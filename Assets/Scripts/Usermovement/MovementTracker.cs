@@ -66,7 +66,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         confirmButton.gameObject.SetActive(false);
         endButton.gameObject.SetActive(true);
         if (instructionText != null)
-            instructionText.text = "Tracking�� move the camera. Press End when done.";
+            instructionText.text = "Press End when done.";
 
         // clear any old data
         uiPositions.Clear();

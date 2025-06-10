@@ -141,17 +141,17 @@ PlayerSettings:
   tvOSBundleVersion: 1.0
   bundleVersion: 0.1
   preloadedAssets:
-  - {fileID: 7773769835814007912, guid: 0bd186a7e31f45e49850addac778fa17, type: 2}
-  - {fileID: 11400000, guid: 2ffb08a19e4e1f34e9f4109e14f7b5cc, type: 2}
-  - {fileID: -77983456235709622, guid: 1d8cc38c3da2a4e4bb4555fa7b082511, type: 2}
-  - {fileID: 11400000, guid: b5bc0213b4235ff4a8b1a42f1f6b9e0c, type: 2}
+  - {fileID: 4800000, guid: b02d09082cbc14569ae46c12d9836abc, type: 3}
+  - {fileID: 4800000, guid: 0f45334fa661448c886e4f99ba812a7e, type: 3}
+  - {fileID: 4800000, guid: f40a6c94c8e1b494d93d434ae522a14f, type: 3}
   - {fileID: 4800000, guid: e7c77f6eaab324a819efdc13b8125a39, type: 3}
   - {fileID: 4800000, guid: 6743a50a812740be8c0aa3fccc46fae9, type: 3}
   - {fileID: 4800000, guid: b1d4c517492046e1a4e4cc49b0b73b42, type: 3}
   - {fileID: 4800000, guid: 2b7e3540272684e0b8e12fed2c4609de, type: 3}
-  - {fileID: 4800000, guid: b02d09082cbc14569ae46c12d9836abc, type: 3}
-  - {fileID: 4800000, guid: 0f45334fa661448c886e4f99ba812a7e, type: 3}
-  - {fileID: 4800000, guid: f40a6c94c8e1b494d93d434ae522a14f, type: 3}
+  - {fileID: 7773769835814007912, guid: 0bd186a7e31f45e49850addac778fa17, type: 2}
+  - {fileID: 11400000, guid: 2ffb08a19e4e1f34e9f4109e14f7b5cc, type: 2}
+  - {fileID: -77983456235709622, guid: 1d8cc38c3da2a4e4bb4555fa7b082511, type: 2}
+  - {fileID: 11400000, guid: b5bc0213b4235ff4a8b1a42f1f6b9e0c, type: 2}
   metroInputSource: 0
   wsaTransparentSwapchain: 0
   m_HolographicPauseOnTrackingLoss: 1
@@ -172,13 +172,13 @@ PlayerSettings:
   androidSupportedAspectRatio: 1
   androidMaxAspectRatio: 2.1
   applicationIdentifier:
-    iPhone: com.DefaultCompany.IndoorLocation
+    iPhone: com.DefaultCompany.camdetection
   buildNumber:
     Standalone: 0
     VisionOS: 0
     iPhone: 0
     tvOS: 0
-  overrideDefaultApplicationIdentifier: 0
+  overrideDefaultApplicationIdentifier: 1
   AndroidBundleVersionCode: 1
   AndroidMinSdkVersion: 24
   AndroidTargetSdkVersion: 0
