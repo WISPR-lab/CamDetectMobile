@@ -75,6 +75,12 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         StartCoroutine(UploadTrackToDrive());
     }
 
+    public void EndExperiment()
+    {
+        StopTracking();
+        StartCoroutine(UploadTrackToDrive());
+    }
+
     private void StopTracking()
     {
         tracking = false;
@@ -109,9 +115,9 @@ public class MovementTracker : MonoBehaviour, IDragHandler
             Vector2 center = roomRT.anchoredPosition;
             Vector2 half = roomRT.sizeDelta * 0.5f;
             Vector2 pos = circleRT.anchoredPosition;
-            Debug.Log("Roominfo:" + center.x + " " + center.y);
-            Debug.Log("Roominfo:" + half.x + " " + half.y);
-            Debug.Log("userinfo:" + pos.x + " " + pos.y);
+            //Debug.Log("Roominfo:" + center.x + " " + center.y);
+            //Debug.Log("Roominfo:" + half.x + " " + half.y);
+            //Debug.Log("userinfo:" + pos.x + " " + pos.y);
             bool inside =
                 pos.x >= center.x - half.x && pos.x <= center.x + half.x &&
                 pos.y >= center.y - half.y && pos.y <= center.y + half.y;

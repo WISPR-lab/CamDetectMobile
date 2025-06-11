@@ -1806,6 +1806,9 @@ MonoBehaviour:
   hintText: {fileID: 1712079739}
   startButton: {fileID: 1465525133}
   finishButton: {fileID: 879372678}
+  maxCooldown: 300
+  experimentEndDelay: 10
+  moveTracker: {fileID: 316116086}
 --- !u!1 &1370866243
 GameObject:
   m_ObjectHideFlags: 0

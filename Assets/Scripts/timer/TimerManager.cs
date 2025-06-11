@@ -8,62 +8,99 @@ public class TimerManager : MonoBehaviour
     public TMP_InputField intervalInputField;
     [Tooltip("Displays elapsed time as MM:SS")]
     public TextMeshProUGUI timerText;
-    [Tooltip("Shows the do action message when interval is reached")]
+    [Tooltip("Shows hint messages")]
     public TextMeshProUGUI hintText;
     [Tooltip("Click to start the timer")]
     public Button startButton;
-    [Tooltip("Click when you're done with the action")]
+    [Tooltip("Click when done with each hint")]
     public Button finishButton;
-    float hintInterval;      // user-defined interval
-    float startTime;         // when timer began
-    float nextHintTime;      // when to fire the next hint
-    bool running = false;
-    bool waiting = false;
+    [Header("Experiment Settings")]
+    [Tooltip("Delay before the very first hint (seconds)")]
+    public float maxCooldown = 300f;
+    [Tooltip("Time to wait after final hint, before ending (seconds)")]
+    public float experimentEndDelay = 10f;
+    [Tooltip("movement tracking reference")]
+    public MovementTracker moveTracker;
+
+    float hintInterval;      // parsed from user input
+    float startTime;         // when Start was pressed
+    float nextHintTime;      // next moment to fire a hint
+    int hintCount;         // how many hints have fired so far
+    bool timerActive;       // overall on/off
+    bool waitingForFinish;  // true after hint until user clicks Finish
     void Awake()
     {
-        // wire up button callbacks
+        // hook up UI callbacks
         startButton.onClick.AddListener(BeginTimer);
-        finishButton.onClick.AddListener(OnFinishAction);
-        // initial UI state
+        finishButton.onClick.AddListener(OnFinishHint);
+        // initial UI
         timerText.text = "00:00";
         hintText.text = "";
         finishButton.interactable = false;
     }
     void BeginTimer()
     {
-        // parse interval, default to 34s on failure
+        // parse interval (default to 34s if invalid)
         if (!float.TryParse(intervalInputField.text, out hintInterval) || hintInterval <= 0f)
             hintInterval = 34f;
         startTime = Time.time;
-        nextHintTime = startTime + hintInterval;
-        running = true;
-        waiting = false;
+        nextHintTime = startTime + maxCooldown;
+        hintCount = 0;
+        timerActive = true;
+        waitingForFinish = false;
         hintText.text = "";
         finishButton.interactable = false;
+        startButton.interactable = false;
     }
-    void OnFinishAction()
+    void OnFinishHint()
     {
-        if (!running || !waiting) return;
-        // schedule next hint
-        nextHintTime = Time.time + hintInterval;
-        waiting = false;
-        hintText.text = "";
+        if (!timerActive || !waitingForFinish) return;
+        waitingForFinish = false;
         finishButton.interactable = false;
+        hintText.text = "";  // clear the hint
+        if (hintCount < 4)
+        {
+            // schedule the next hint after normal interval
+            nextHintTime = Time.time + hintInterval;
+        }
+        else
+        {
+            // all 4 hints done → schedule experiment end
+            nextHintTime = Time.time + experimentEndDelay;
+        }
     }
     void Update()
     {
-        if (!running) return;
-        // update elapsed-time display
+        if (!timerActive) return;
+        // --- update the on-screen clock ---
         float elapsed = Time.time - startTime;
         int mins = (int)(elapsed / 60);
         int secs = (int)(elapsed % 60);
         timerText.text = $"{mins:00}:{secs:00}";
-        // check if it's time to hint
-        if (!waiting && Time.time >= nextHintTime)
+        // --- time to fire a hint? ---
+        if (!waitingForFinish && Time.time >= nextHintTime)
         {
-            waiting = true;
-            hintText.text = $"Interval reached! Please click enter the room and click Finish Action after finishing.";
-            finishButton.interactable = true;
+            // have we done fewer than 4 hints?
+            if (hintCount < 4)
+            {
+                hintCount++;
+                waitingForFinish = true;
+                finishButton.interactable = true;
+                hintText.text = $"It's time to do Action#{hintCount}! Click Finish action after exit the room.";
+            }
+            else
+            {
+                // 4 hints have fired and final delay elapsed →
+                EndExperiment();
+            }
         }
+    }
+    void EndExperiment()
+    {
+        timerActive = false;
+        hintText.text = "Experiment ended.";
+        finishButton.interactable = false;
+        moveTracker.EndExperiment();
+        // startButton.interactable = true;
     }
 }
