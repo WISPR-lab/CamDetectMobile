@@ -1,6 +1,8 @@
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
+using System;
+
 public class TimerManager : MonoBehaviour
 {
     [Header("UI References")]
@@ -10,6 +12,8 @@ public class TimerManager : MonoBehaviour
     public TextMeshProUGUI timerText;
     [Tooltip("Shows hint messages")]
     public TextMeshProUGUI hintText;
+    [Tooltip("Start time record")]
+    public TextMeshProUGUI starttimeText;
     [Tooltip("Click to start the timer")]
     public Button startButton;
     [Tooltip("Click when done with each hint")]
@@ -40,6 +44,13 @@ public class TimerManager : MonoBehaviour
     }
     void BeginTimer()
     {
+        // print current time
+        var now = DateTime.UtcNow;
+        var epoch = DateTime.UnixEpoch; // equivalent to new DateTime(1970,1,1,0,0,DateTimeKind.Utc)
+        double secs = (now - epoch).TotalSeconds;
+        starttimeText.text = "start: " + secs.ToString("F9");
+        Debug.Log(secs.ToString("F9"));
+
         // parse interval (default to 34s if invalid)
         if (!float.TryParse(intervalInputField.text, out hintInterval) || hintInterval <= 0f)
             hintInterval = 34f;
