@@ -10,6 +10,8 @@ public class TimerManager : MonoBehaviour
     public TMP_InputField intervalInputField;
     [Tooltip("Displays elapsed time as MM:SS")]
     public TextMeshProUGUI timerText;
+    [Tooltip("Time remained")]
+    public TextMeshProUGUI timeRemainText;
     [Tooltip("Shows hint messages")]
     public TextMeshProUGUI hintText;
     [Tooltip("Start time record")]
@@ -38,8 +40,8 @@ public class TimerManager : MonoBehaviour
         startButton.onClick.AddListener(BeginTimer);
         finishButton.onClick.AddListener(OnFinishHint);
         // initial UI
-        timerText.text = "00:00";
-        hintText.text = "";
+        timerText.text = "Timer: 00:00";
+        hintText.text = "Complete settings and move the User ICON to your Start Position";
         finishButton.interactable = false;
     }
     void BeginTimer()
@@ -68,7 +70,7 @@ public class TimerManager : MonoBehaviour
         if (!timerActive || !waitingForFinish) return;
         waitingForFinish = false;
         finishButton.interactable = false;
-        hintText.text = "";  // clear the hint
+        hintText.text = "Waiting for the next Instruction...";  // clear the hint
         if (hintCount < 4)
         {
             // schedule the next hint after normal interval
@@ -87,7 +89,13 @@ public class TimerManager : MonoBehaviour
         float elapsed = Time.time - startTime;
         int mins = (int)(elapsed / 60);
         int secs = (int)(elapsed % 60);
-        timerText.text = $"{mins:00}:{secs:00}";
+        timerText.text = $"Timer: {mins:00}:{secs:00}";
+        float remainelapsed = nextHintTime - Time.time;
+        if (!waitingForFinish)
+        {
+            timeRemainText.text = "Time Remain for Next:" + (int)remainelapsed;
+        }
+        
         // --- time to fire a hint? ---
         if (!waitingForFinish && Time.time >= nextHintTime)
         {
@@ -98,6 +106,7 @@ public class TimerManager : MonoBehaviour
                 waitingForFinish = true;
                 finishButton.interactable = true;
                 hintText.text = $"It's time to do Action#{hintCount}! Click Finish action after exit the room.";
+                timeRemainText.text = "Time Remain for Next:";
             }
             else
             {
