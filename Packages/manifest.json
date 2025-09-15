@@ -1,7 +1,5 @@
 {
   "dependencies": {
-    "com.elringus.unitygoogledrive": "https://github.com/elringus/unity-google-drive.git#package",
-    "com.google.external-dependency-manager": "https://github.com/googlesamples/unity-jar-resolver.git?path=upm",
     "com.nianticlabs.lightship": "https://github.com/niantic-lightship/ardk-upm.git",
     "com.unity.collab-proxy": "2.5.2",
     "com.unity.feature.development": "1.0.1",

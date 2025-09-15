@@ -3,7 +3,6 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using TMPro;
-using UnityGoogleDrive;
 using System.Collections;
 using System.Text;
 [RequireComponent(typeof(RectTransform), typeof(Image))]
@@ -72,13 +71,13 @@ public class MovementTracker : MonoBehaviour, IDragHandler
     private void OnEndPressed()
     {
         StopTracking();
-        StartCoroutine(UploadTrackToDrive());
+        
     }
 
     public void EndExperiment()
     {
         StopTracking();
-        StartCoroutine(UploadTrackToDrive());
+        
     }
 
     private void StopTracking()
@@ -125,32 +124,4 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         }
     }
 
-    private IEnumerator UploadTrackToDrive()
-    {
-        // build CSV: timestamp,dx,dz,inRoom
-        var sb = new StringBuilder();
-        sb.AppendLine("timestamp,dx,dz,inRoom");
-        for (int i = 0; i < timestamps.Count; i++)
-        {
-            sb.AppendLine(
-                $"{timestamps[i]:F3}," +
-                $"{worldXZOffsets[i].x:F3}," +
-                $"{worldXZOffsets[i].y:F3}," +
-                $"{inRoomFlags[i]}"
-            );
-        }
-        byte[] content = Encoding.ASCII.GetBytes(sb.ToString());
-        var file = new UnityGoogleDrive.Data.File()
-        {
-            Name = "movement_track.csv",
-            Content = content
-        };
-        var request = GoogleDriveFiles.Create(file);
-        request.Fields = new List<string> { "id" };
-        yield return request.Send();
-        if (request.IsError)
-            Debug.LogError($"Drive upload failed: {request.Error}");
-        else
-            instructionText?.SetText("Upload complete.");
-    }
 }
