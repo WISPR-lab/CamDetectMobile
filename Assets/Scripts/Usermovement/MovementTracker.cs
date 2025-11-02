@@ -96,6 +96,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         if (!tracking) return;
         // compute world delta and move UI circle
         Vector3 cam = Camera.main.transform.position;
+        Debug.Log("world position" + cam);
         Vector2 worldDelta = new Vector2(cam.x - startWorldPos.x, cam.z - startWorldPos.z);
         Vector2 uiDelta = worldDelta * roomRenderer.unitsPerMeter;
         circleRT.anchoredPosition = startUIPos + uiDelta;
