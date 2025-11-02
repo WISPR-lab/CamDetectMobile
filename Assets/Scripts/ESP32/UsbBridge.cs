@@ -79,7 +79,8 @@ public class UsbBridgeClient : MonoBehaviour
             bridge = new AndroidJavaClass(BridgeClass);
             bridge.CallStatic("init", activity, callback);
             inited = true;
-            SendString("SYNC");
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            SendString($"Time Sync {nowMs}");
             UI("[USB] init() called");
         }
         catch (Exception e)

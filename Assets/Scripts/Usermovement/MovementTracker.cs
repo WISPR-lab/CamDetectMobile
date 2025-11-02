@@ -68,6 +68,14 @@ public class MovementTracker : MonoBehaviour, IDragHandler
 
     private void StartTracking()
     {
+        // start sniffing & capturing with '['
+        if (usbBridge != null)
+        {
+            Debug.Log("SNIFFING START");
+            usbBridge.BeginCapture(clearFirst: true);
+            usbBridge.SendString("SNIFF START");
+        }
+
         startWorldPos = Camera.main.transform.position;
         startUIPos = circleRT.anchoredPosition;
         startTime = Time.time;
@@ -90,12 +98,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         inRoom1sStream.Length = 0;
         oneSecTimer = 0f;
 
-        // start sniffing & capturing with '['
-        if (usbBridge != null)
-        {
-            usbBridge.BeginCapture(clearFirst: true);
-            usbBridge.SendString("Sniff Start");
-        }
+        
     }
 
     private void OnEndPressed() => StopTracking();
@@ -110,7 +113,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
 
         if (usbBridge != null)
         {
-            usbBridge.SendString("Sniff Stop");
+            usbBridge.SendString("SNIFF STOP");
             usbBridge.EndCapture();              // append ']'
             sniffBlobAtEnd = usbBridge.GetCaptured();
         }
