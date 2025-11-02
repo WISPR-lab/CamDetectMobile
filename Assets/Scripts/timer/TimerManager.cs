@@ -26,6 +26,13 @@ public class TimerManager : MonoBehaviour
     [Tooltip("Time to wait after final hint, before ending (seconds)")]
     public float experimentEndDelay = 10f;
     [Tooltip("movement tracking reference")]
+    [Header("Algorithm Result")]
+    public TextMeshProUGUI algoResultText;   // assign a TMP on your UI to see results
+    [Tooltip("How often to call the algorithm after each action is finished (seconds)")]
+    public float algoPollInterval = 1f;
+
+    private Coroutine algoRoutine;           // internal poller handle
+
     public MovementTracker moveTracker;
 
     float hintInterval;      // parsed from user input
@@ -68,20 +75,25 @@ public class TimerManager : MonoBehaviour
     void OnFinishHint()
     {
         if (!timerActive || !waitingForFinish) return;
+
         waitingForFinish = false;
         finishButton.interactable = false;
-        hintText.text = "Waiting for the next Instruction...";  // clear the hint
+        hintText.text = "Waiting for the next Instruction...";
+
         if (hintCount < 4)
         {
-            // schedule the next hint after normal interval
             nextHintTime = Time.time + hintInterval;
         }
         else
         {
-            // all 4 hints done → schedule experiment end
             nextHintTime = Time.time + experimentEndDelay;
         }
+
+        // ---- start polling results until the next hint fires ----
+        if (algoRoutine != null) StopCoroutine(algoRoutine);
+        algoRoutine = StartCoroutine(PollAlgorithmUntilNextHint());
     }
+
     void Update()
     {
         if (!timerActive) return;
@@ -95,11 +107,10 @@ public class TimerManager : MonoBehaviour
         {
             timeRemainText.text = "Time Remain for Next:" + (int)remainelapsed;
         }
-        
+
         // --- time to fire a hint? ---
         if (!waitingForFinish && Time.time >= nextHintTime)
         {
-            // have we done fewer than 4 hints?
             if (hintCount < 4)
             {
                 hintCount++;
@@ -107,13 +118,16 @@ public class TimerManager : MonoBehaviour
                 finishButton.interactable = true;
                 hintText.text = $"It's time to do Action#{hintCount}! Click Finish action after exit the room.";
                 timeRemainText.text = "Time Remain for Next:";
+
+                // stop polling while the action is in progress
+                if (algoRoutine != null) { StopCoroutine(algoRoutine); algoRoutine = null; }
             }
             else
             {
-                // 4 hints have fired and final delay elapsed →
                 EndExperiment();
             }
         }
+
     }
     void EndExperiment()
     {
@@ -121,6 +135,28 @@ public class TimerManager : MonoBehaviour
         hintText.text = "Experiment ended.";
         finishButton.interactable = false;
         moveTracker.EndExperiment();
+
+        if (algoRoutine != null) { StopCoroutine(algoRoutine); algoRoutine = null; }
         // startButton.interactable = true;
     }
+
+
+    // for calling the algorithm 
+    private System.Collections.IEnumerator PollAlgorithmUntilNextHint()
+    {
+        // Poll while the timer is active and we are between actions
+        while (timerActive && !waitingForFinish)
+        {
+            if (moveTracker != null)
+            {
+                string resultJson = moveTracker.RunAlgorithmTwoFromCurrentData_NoTrim();
+                if (algoResultText) algoResultText.text = resultJson;
+                // (Optional) also log:
+                // Debug.Log("[Algo2] " + resultJson);
+            }
+            yield return new WaitForSeconds(Mathf.Max(0.05f, algoPollInterval));
+        }
+        algoRoutine = null; // mark stopped
+    }
+
 }

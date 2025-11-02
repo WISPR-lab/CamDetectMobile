@@ -231,4 +231,70 @@ public class UsbBridgeClient : MonoBehaviour
         for (int i = 0; i < _ring.Length; i++) _ring[i] = null;
         if (logText) logText.text = string.Empty;
     }
+
+#if UNITY_EDITOR
+    /// <summary>
+    /// Fill the capture buffer with a synthetic sniff array:
+    /// [ {event:"sniff", meta:{timestamp_utc_ms: ...}, frame:{len, sa, da}}, ... ,]
+    /// Trailing comma is intentionally kept before the closing bracket to match your parser.
+    /// </summary>
+    public void MockFillCaptureArray(
+        int count = 200,
+        long startUtcMs = 0,
+        int stepMs = 100,
+        bool includeTrailingCommaBeforeBracket = true)
+    {
+        if (startUtcMs == 0)
+            startUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        lock (_capLock)
+        {
+            _capture.Length = 0;
+            _capture.Append('[');
+
+            for (int i = 0; i < count; i++)
+            {
+                long ts = startUtcMs + (long)i * stepMs;
+                int len = UnityEngine.Random.Range(60, 1500);
+                string sa = RandomMac();
+                string da = RandomMac();
+
+                // Build one JSON object
+                _capture.Append("{\"event\":\"sniff\",\"meta\":{\"timestamp_utc_ms\":");
+                _capture.Append(ts);
+                _capture.Append("},\"frame\":{\"len\":");
+                _capture.Append(len);
+                _capture.Append(",\"sa\":\"");
+                _capture.Append(sa);
+                _capture.Append("\",\"da\":\"");
+                _capture.Append(da);
+                _capture.Append("\"}}");
+
+                _capture.Append(','); // keep per-item comma
+            }
+
+            if (!includeTrailingCommaBeforeBracket && _capture.Length > 0 && _capture[_capture.Length - 1] == ',')
+                _capture.Length -= 1;
+
+            _capture.Append(']');
+
+            // mark as closed; EndCapture() won¡¯t add an extra ']'
+            _captureOpen = false;
+            _capturing = false;
+        }
+
+        UI($"[USB] MockFillCaptureArray done (count={count})");
+    }
+
+    // Random MAC generator (lowercase, colon-separated)
+    private static string RandomMac()
+    {
+        var b = new byte[6];
+        for (int i = 0; i < 6; i++) b[i] = (byte)UnityEngine.Random.Range(0, 256);
+        return string.Format("{0:x2}:{1:x2}:{2:x2}:{3:x2}:{4:x2}:{5:x2}", b[0], b[1], b[2], b[3], b[4], b[5]);
+    }
+#endif
+
+
+
 }

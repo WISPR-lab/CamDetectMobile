@@ -233,4 +233,145 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         if (usbBridge != null) return usbBridge.GetCaptured();
         return string.Empty;
     }
+
+    // === NO-TRIM HELPERS ===
+
+    // Returns the actionSignal as a comma-separated string WITH a trailing comma.
+    // By default uses the 1-second stream you’re building live.
+    private string BuildActionSignalStringRaw(bool useOneSecondStream = true)
+    {
+        if (useOneSecondStream)
+        {
+            // Already contains trailing commas by construction
+            return inRoom1sStream.ToString();
+        }
+        // Build from interval-sampled flags, ensuring a trailing comma
+        var sb = new System.Text.StringBuilder(inRoomFlags.Count * 2 + 16);
+        for (int i = 0; i < inRoomFlags.Count; i++)
+        {
+            sb.Append(inRoomFlags[i]);
+            sb.Append(',');
+        }
+        return sb.ToString();
+    }
+
+    // Returns the USB capture as-is, including '[' ... ',]' (with trailing comma).
+    // autoFinalizeCapture=true ensures ']' is present if you haven't ended capture yet.
+    private string BuildRowDataJsonRaw(bool autoFinalizeCapture = true)
+    {
+        if (usbBridge == null) return string.Empty;
+        if (autoFinalizeCapture)
+        {
+            usbBridge.EndCapture(); // idempotent: only appends ']' if still open
+        }
+        return usbBridge.GetCaptured(); // preserves the trailing comma before ']'
+    }
+
+    // === CALL AND RETURN RESULT (NO TRIMMING) ===
+    public string RunAlgorithmTwoFromCurrentData_NoTrim(
+        bool useOneSecondStream = true,
+        bool autoFinalizeCapture = true)
+    {
+        string actionSignal = BuildActionSignalStringRaw(useOneSecondStream);
+        string rowDataJson = BuildRowDataJsonRaw(autoFinalizeCapture);
+
+    try
+    {
+        using (var cls = new AndroidJavaClass("com.wispr.AlgorithumTwoService"))
+        {
+            return cls.CallStatic<string>(
+                "runAlgorithmFromJson",
+                actionSignal,
+                rowDataJson
+            );
+        }
+    }
+    catch (System.Exception e)
+    {
+        Debug.LogError("[Algo2] runAlgorithmFromJson failed: " + e);
+        return string.Empty;
+    }
+
+    }
+
+#if UNITY_EDITOR
+    /// <summary>
+    /// Build a continuous '0','1' stream with commas, ending with a comma.
+    /// Example (on=3, off=2, total=10, startWithOne=false): "0,0,0,1,1,1,0,0,0,1,"
+    /// </summary>
+    public static string BuildActionSignalOnOff(
+        int totalSeconds = 120,
+        int onSeconds = 8,
+        int offSeconds = 30,
+        bool startWithOne = false)
+    {
+        if (totalSeconds <= 0) return string.Empty;
+        if (onSeconds <= 0) onSeconds = 1;
+        if (offSeconds <= 0) offSeconds = 1;
+
+        var sb = new System.Text.StringBuilder(totalSeconds * 2 + 16);
+        bool on = startWithOne;
+        int remaining = on ? onSeconds : offSeconds;
+
+        for (int t = 0; t < totalSeconds; t++)
+        {
+            sb.Append(on ? '1' : '0');
+            sb.Append(',');
+
+            remaining--;
+            if (remaining == 0)
+            {
+                on = !on;
+                remaining = on ? onSeconds : offSeconds;
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Build a random '0','1' stream with given probability of '1', comma-separated, ends with comma.
+    /// </summary>
+    public static string BuildActionSignalRandom(int totalSeconds = 120, float probOne = 0.5f, int seed = 0)
+    {
+        if (totalSeconds <= 0) return string.Empty;
+        var sb = new System.Text.StringBuilder(totalSeconds * 2 + 16);
+        var rng = (seed == 0) ? new System.Random() : new System.Random(seed);
+        for (int i = 0; i < totalSeconds; i++)
+        {
+            bool one = rng.NextDouble() < probOne;
+            sb.Append(one ? '1' : '0');
+            sb.Append(',');
+        }
+        return sb.ToString();
+    }
+#endif
+
+#if UNITY_EDITOR
+    public void EditorFakeTest(UsbBridgeClient usb)
+    {
+        // 1) fill USB capture with fake sniff objects
+        usb.MockFillCaptureArray(count: 250, stepMs: 100);
+
+        // 2) build a fake action signal (8s ON / 30s OFF for 3 minutes)
+        string actionSignal = MovementTracker.BuildActionSignalOnOff(180, 8, 30, false);
+
+        Debug.Log("actionsignal" + actionSignal);
+        // 3) run the algorithm (no trimming; capture already bracketed with a trailing comma)
+        // If you want to bypass MovementTracker’s internal builders:
+        string rowDataJson = usb.GetCaptured();
+
+        Debug.Log("rowDataJson" + rowDataJson);
+        // call your Android bridge directly (Editor returns mock in earlier code)
+        // or, if you prefer your MovementTracker wrapper:
+        string result = RunAlgorithmTwoFromCurrentData_NoTrim(
+            useOneSecondStream: true,  // or false if you want to supply your own actionSignal externally
+            autoFinalizeCapture: false // already closed by MockFill
+        );
+
+        Debug.Log($"[EditorFakeTest] result: {result}");
+    }
+#endif
+
+
+
 }

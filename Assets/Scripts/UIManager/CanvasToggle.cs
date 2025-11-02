@@ -10,6 +10,12 @@ public class CanvasToggle : MonoBehaviour
     public GameObject sniffingCanvas;     // e.g., the object named "SniffingCanvas"
     public Button switchButton;           // the UI Button to click
 
+    [Header("Visibility mode")]
+    public bool hideByAlpha = true; // if true, canvases stay active; visuals & clicks are toggled
+
+    private CanvasGroup defaultGroup, sniffGroup;
+
+
     //[Header("Optional: button label (standard UI Text)")]
     //public Text labelText;                // assign if using legacy Text
 
@@ -30,6 +36,8 @@ public class CanvasToggle : MonoBehaviour
             Debug.LogError("CanvasToggle: Please assign both canvases in the Inspector.");
             return;
         }
+        defaultGroup = EnsureGroup(defaultCanvas);
+        sniffGroup = EnsureGroup(sniffingCanvas);
 
         // Start with default canvas visible
         ShowDefault(true);
@@ -50,9 +58,38 @@ public class CanvasToggle : MonoBehaviour
     public void ShowDefault(bool show)
     {
         showingDefault = show;
-        defaultCanvas.SetActive(show);
-        sniffingCanvas.SetActive(!show);
+
+        if (hideByAlpha)
+        {
+            // keep both canvases ACTIVE so scripts keep running
+            if (!defaultCanvas.activeSelf) defaultCanvas.SetActive(true);
+            if (!sniffingCanvas.activeSelf) sniffingCanvas.SetActive(true);
+
+            SetGroup(defaultGroup, show);
+            SetGroup(sniffGroup, !show);
+        }
+        else
+        {
+            // old behavior: de/activate GameObjects (scripts on the hidden one will pause)
+            defaultCanvas.SetActive(show);
+            sniffingCanvas.SetActive(!show);
+        }
     }
+
+    private static CanvasGroup EnsureGroup(GameObject go)
+    {
+        var g = go.GetComponent<CanvasGroup>();
+        if (!g) g = go.AddComponent<CanvasGroup>();
+        return g;
+    }
+
+    private static void SetGroup(CanvasGroup g, bool visible)
+    {
+        g.alpha = visible ? 1f : 0f;          // visual
+        g.interactable = visible;             // UI interactability
+        g.blocksRaycasts = visible;           // hit testing
+    }
+
 
     private void UpdateLabel()
     {
