@@ -10,7 +10,6 @@ public class UsbBridgeClient : MonoBehaviour
 {
     [Header("UI")]
     public TMP_Text logText;
-    [Tooltip("Max number of lines kept in the on-screen log. Oldest lines are overwritten.")]
     [Range(10, 5000)] public int maxLines = 10;
     public bool autoInit = true;
 
@@ -18,11 +17,16 @@ public class UsbBridgeClient : MonoBehaviour
     private AndroidJavaClass bridge;
     private bool inited;
 
-    // ==== LOG BUFFER (ring) ====
+    // ==== LOG (unchanged UI ring buffer) ====
     private string[] _ring;
-    private int _head;   // index of oldest line
-    private int _count;  // number of valid lines (<= maxLines)
+    private int _head, _count;
     private readonly StringBuilder _sb = new StringBuilder(16384);
+
+    // ==== RAW CAPTURE (export) ====
+    private readonly StringBuilder _capture = new StringBuilder(5_000_000);
+    private readonly object _capLock = new object();
+    private bool _capturing = false;
+    private bool _captureOpen = false; // between '[' and ']'
 
     void Awake()
     {
@@ -42,8 +46,7 @@ public class UsbBridgeClient : MonoBehaviour
         if (_ring == null || _ring.Length != maxLines)
         {
             _ring = new string[maxLines];
-            _head = 0;
-            _count = 0;
+            _head = 0; _count = 0;
         }
     }
 
@@ -66,12 +69,17 @@ public class UsbBridgeClient : MonoBehaviour
             var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity");
 
             var callback = new RFUsbLineOnlyProxy(
-                line => UI($"[USB] RX: {line}")
+                line =>
+                {
+                    UI($"[USB] RX: {line}");
+                    AppendToCapture(line);
+                }
             );
 
             bridge = new AndroidJavaClass(BridgeClass);
             bridge.CallStatic("init", activity, callback);
             inited = true;
+            SendString("SYNC");
             UI("[USB] init() called");
         }
         catch (Exception e)
@@ -107,7 +115,70 @@ public class UsbBridgeClient : MonoBehaviour
 
     void OnDisable() => ReleaseUsb();
 
-    // ===== UI / LOG =====
+    // ======== CAPTURE CONTROL / ACCESS ========
+
+    /// <summary>Begin buffering RX lines. Writes '[' at the start.</summary>
+    public void BeginCapture(bool clearFirst = true)
+    {
+        lock (_capLock)
+        {
+            if (clearFirst) _capture.Length = 0;
+            _capture.Append('[');
+            _capturing = true;
+            _captureOpen = true;
+        }
+    }
+
+    /// <summary>Stop buffering RX lines. Writes ']' at the end.</summary>
+    public void EndCapture()
+    {
+        lock (_capLock)
+        {
+            _capturing = false;
+            if (_captureOpen)
+            {
+                _capture.Append(']');   // trailing comma may exist by request
+                _captureOpen = false;
+            }
+        }
+    }
+
+    /// <summary>Return the capture buffer as-is (with brackets if EndCapture() was called).</summary>
+    public string GetCaptured()
+    {
+        lock (_capLock) { return _capture.ToString(); }
+    }
+
+    /// <summary>Clear capture buffer entirely.</summary>
+    public void ClearCaptured()
+    {
+        lock (_capLock)
+        {
+            _capture.Length = 0;
+            _captureOpen = false;
+            _capturing = false;
+        }
+    }
+
+    private void AppendToCapture(string line)
+    {
+        lock (_capLock)
+        {
+            if (!_capturing) return;
+            // Normalize line breaks to single line items
+            if (line == null) line = string.Empty;
+            line = line.Replace("\r\n", "\n");
+            var parts = line.Split('\n');
+            foreach (var p in parts)
+            {
+                // Append item + comma (as requested)
+                _capture.Append(p);
+                _capture.Append(',');   // will leave a trailing comma before ']'
+            }
+        }
+    }
+
+    // ===== UI / LOG (unchanged behavior) =====
     private void UI(string msg, bool isError = false)
     {
         if (isError) Debug.LogError(msg); else Debug.Log(msg);
@@ -115,21 +186,16 @@ public class UsbBridgeClient : MonoBehaviour
         RebuildLogText();
     }
 
-    /// <summary>
-    /// Adds one or multiple lines to the ring buffer, overwriting the oldest when full.
-    /// </summary>
     private void AppendToRing(string msg)
     {
         if (_ring == null) InitRing();
         if (string.IsNullOrEmpty(msg)) return;
 
-        // Normalize line endings and split
         var text = msg.Replace("\r\n", "\n");
         var parts = text.Split('\n');
 
         foreach (var part in parts)
         {
-            // Calculate write index (tail)
             if (_count < maxLines)
             {
                 int tail = (_head + _count) % maxLines;
@@ -138,16 +204,12 @@ public class UsbBridgeClient : MonoBehaviour
             }
             else
             {
-                // Buffer full ¡ú overwrite the oldest and advance head
                 _ring[_head] = part;
                 _head = (_head + 1) % maxLines;
             }
         }
     }
 
-    /// <summary>
-    /// Rebuilds TMP text from the ring buffer in order (oldest ¡ú newest).
-    /// </summary>
     private void RebuildLogText()
     {
         if (!logText || _ring == null) return;
@@ -162,13 +224,9 @@ public class UsbBridgeClient : MonoBehaviour
         logText.text = _sb.ToString();
     }
 
-    /// <summary>
-    /// Optional: clear the on-screen log.
-    /// </summary>
     public void ClearLog()
     {
-        _head = 0;
-        _count = 0;
+        _head = 0; _count = 0;
         for (int i = 0; i < _ring.Length; i++) _ring[i] = null;
         if (logText) logText.text = string.Empty;
     }
