@@ -1,78 +1,110 @@
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
+using System.Collections;
 using System;
 
 public class TimerManager : MonoBehaviour
 {
     [Header("UI References")]
-    [Tooltip("User types the hint-interval here (seconds)")]
     public TMP_InputField intervalInputField;
-    [Tooltip("Displays elapsed time as MM:SS")]
     public TextMeshProUGUI timerText;
-    [Tooltip("Time remained")]
     public TextMeshProUGUI timeRemainText;
-    [Tooltip("Shows hint messages")]
     public TextMeshProUGUI hintText;
-    [Tooltip("Start time record")]
     public TextMeshProUGUI starttimeText;
-    [Tooltip("Click to start the timer")]
     public Button startButton;
-    [Tooltip("Click when done with each hint")]
     public Button finishButton;
+
     [Header("Experiment Settings")]
-    [Tooltip("Delay before the very first hint (seconds)")]
+    [Tooltip("Delay (sec) before the very first hint in each phase")]
     public float maxCooldown = 300f;
-    [Tooltip("Time to wait after final hint, before ending (seconds)")]
-    public float experimentEndDelay = 10f;
-    [Tooltip("movement tracking reference")]
-    [Header("Algorithm Result")]
-    public TextMeshProUGUI algoResultText;   // assign a TMP on your UI to see results
-    [Tooltip("How often to call the algorithm after each action is finished (seconds)")]
+    [Tooltip("Padding (sec) after the 4th action in a phase")]
+    public float endPadding = 10f;
+    [Tooltip("Extra delay (sec) after each action finish to call RunAlgoRealNow in phase >= 2")]
+    public float postActionAlgoDelay = 10f;
+
+    [Tooltip("How often to poll result between actions (not used in new state machine, kept for future)")]
     public float algoPollInterval = 1f;
 
-    private Coroutine algoRoutine;           // internal poller handle
-
+    [Header("Trackers")]
     public MovementTracker moveTracker;
 
-    float hintInterval;      // parsed from user input
-    float startTime;         // when Start was pressed
-    float nextHintTime;      // next moment to fire a hint
-    int hintCount;         // how many hints have fired so far
-    bool timerActive;       // overall on/off
-    bool waitingForFinish;  // true after hint until user clicks Finish
+    // ---- Runtime state ----
+    private bool timerActive;
+    private bool waitingForFinish;       // true: an action (hint) has been fired; waiting for "Finish"
+    private bool phaseDecisionPending;   // true: we finished endPadding and are evaluating continuation
+    private int phaseIndex;             // 0 = first phase, then 1, 2, ...
+    private int actionCountInPhase;     // 0..4
+    private float currentHintInterval;   // doubles each phase
+    private float startTime;             // wall clock for UI
+    private float nextEventTime;         // next time to fire hint or complete endPadding
+
+    private Coroutine afterActionCheckCo;   // one-shot check after each action in phase >= 1
+
     void Awake()
     {
-        // hook up UI callbacks
         startButton.onClick.AddListener(BeginTimer);
-        finishButton.onClick.AddListener(OnFinishHint);
-        // initial UI
+        finishButton.onClick.AddListener(OnFinishAction);
+
         timerText.text = "Timer: 00:00";
         hintText.text = "Complete settings and move the User ICON to your Start Position";
         finishButton.interactable = false;
     }
-    void BeginTimer()
-    {
-        // print current time
-        var now = DateTime.UtcNow;
-        var epoch = DateTime.UnixEpoch; // equivalent to new DateTime(1970,1,1,0,0,DateTimeKind.Utc)
-        double secs = (now - epoch).TotalSeconds;
-        starttimeText.text = "start: " + secs.ToString("F9");
-        Debug.Log(secs.ToString("F9"));
 
-        // parse interval (default to 34s if invalid)
-        if (!float.TryParse(intervalInputField.text, out hintInterval) || hintInterval <= 0f)
-            hintInterval = 34f;
-        startTime = Time.time;
-        nextHintTime = startTime + maxCooldown;
-        hintCount = 0;
+    // ------------------ Public placeholder you will implement later ------------------
+    // Decide whether to continue based on result JSON
+    private bool IsExperimentContinue(string resultJson)
+    {
+        // TODO: replace with your real logic.
+        // For now, always continue.
+        return true;
+    }
+
+    // ------------------ Lifecycle control ------------------
+    private void BeginTimer()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        starttimeText.text = "start: " + now.ToString();
+        Debug.Log($"[Timer] Start @ {now}");
+
+        // parse initial hint interval (default 34s)
+        if (!float.TryParse(intervalInputField.text, out currentHintInterval) || currentHintInterval <= 0f)
+            currentHintInterval = 34f;
+
+        // init phase 0
+        phaseIndex = 0;
+        actionCountInPhase = 0;
         timerActive = true;
         waitingForFinish = false;
+        phaseDecisionPending = false;
+
+        startTime = Time.time;
+        nextEventTime = startTime + maxCooldown;  // first hint after cooldown in phase 0
+
         hintText.text = "";
         finishButton.interactable = false;
         startButton.interactable = false;
     }
-    void OnFinishHint()
+
+    private void EndExperiment()
+    {
+        if (!timerActive) return;
+
+        timerActive = false;
+        waitingForFinish = false;
+        phaseDecisionPending = false;
+
+        hintText.text = "Experiment ended.";
+        finishButton.interactable = false;
+        if (afterActionCheckCo != null) { StopCoroutine(afterActionCheckCo); afterActionCheckCo = null; }
+
+        if (moveTracker) moveTracker.EndExperiment();
+        // Optionally re-enable startButton:
+        // startButton.interactable = true;
+    }
+
+    // ------------------ Action flow ------------------
+    private void OnFinishAction()
     {
         if (!timerActive || !waitingForFinish) return;
 
@@ -80,83 +112,133 @@ public class TimerManager : MonoBehaviour
         finishButton.interactable = false;
         hintText.text = "Waiting for the next Instruction...";
 
-        if (hintCount < 4)
+        actionCountInPhase++;
+
+        if (actionCountInPhase < 4)
         {
-            nextHintTime = Time.time + hintInterval;
+            // Schedule next action inside the phase
+            nextEventTime = Time.time + currentHintInterval;
+
+            // For phase 1+ (i.e., phaseIndex >= 1), trigger the post-action check
+            if (phaseIndex >= 1)
+            {
+                if (afterActionCheckCo != null) StopCoroutine(afterActionCheckCo);
+                afterActionCheckCo = StartCoroutine(AfterActionCheckCoroutine(postActionAlgoDelay));
+            }
         }
         else
         {
-            nextHintTime = Time.time + experimentEndDelay;
+            // 4 actions done -> schedule end padding
+            nextEventTime = Time.time + endPadding;
         }
-
-        // ---- start polling results until the next hint fires ----
-        if (algoRoutine != null) StopCoroutine(algoRoutine);
-        algoRoutine = StartCoroutine(PollAlgorithmUntilNextHint());
     }
 
+    private IEnumerator AfterActionCheckCoroutine(float delaySec)
+    {
+        yield return new WaitForSeconds(Mathf.Max(0f, delaySec));
+
+        if (!timerActive) yield break; // may have ended in the meantime
+
+        string result = moveTracker ? moveTracker.RunAlgoRealNow() : "";
+        bool cont = IsExperimentContinue(result);
+        if (!cont)
+        {
+            EndExperiment();
+            yield break;
+        }
+
+        // continue phase as normal
+        afterActionCheckCo = null;
+    }
+
+    // ------------------ Update loop (phase state machine) ------------------
     void Update()
     {
         if (!timerActive) return;
-        // --- update the on-screen clock ---
+
+        // clock
         float elapsed = Time.time - startTime;
-        int mins = (int)(elapsed / 60);
-        int secs = (int)(elapsed % 60);
-        timerText.text = $"Timer: {mins:00}:{secs:00}";
-        float remainelapsed = nextHintTime - Time.time;
-        if (!waitingForFinish)
+        timerText.text = $"Timer: {(int)(elapsed / 60):00}:{(int)(elapsed % 60):00}";
+
+        // if we're between actions, show time remaining
+        if (!waitingForFinish && !phaseDecisionPending)
         {
-            timeRemainText.text = "Time Remain for Next:" + (int)remainelapsed;
+            float remain = nextEventTime - Time.time;
+            if (remain < 0f) remain = 0f;
+            timeRemainText.text = "Time Remain for Next: " + (int)remain;
         }
 
-        // --- time to fire a hint? ---
-        if (!waitingForFinish && Time.time >= nextHintTime)
-        {
-            if (hintCount < 4)
-            {
-                hintCount++;
-                waitingForFinish = true;
-                finishButton.interactable = true;
-                hintText.text = $"It's time to do Action#{hintCount}! Click Finish action after exit the room.";
-                timeRemainText.text = "Time Remain for Next:";
+        // Block hint firing while we are deciding whether to start next phase
+        if (phaseDecisionPending) return;
 
-                // stop polling while the action is in progress
-                if (algoRoutine != null) { StopCoroutine(algoRoutine); algoRoutine = null; }
+        // Time to fire next event?
+        if (Time.time >= nextEventTime)
+        {
+            if (actionCountInPhase < 4)
+            {
+                // Fire next hint
+                FireHint();
             }
             else
             {
-                EndExperiment();
+                // We completed all 4 actions and reached endPadding timeout ¡ú phase end decision
+                phaseDecisionPending = true;
+                StartCoroutine(PhaseEndDecisionCoroutine());
             }
         }
-
-    }
-    void EndExperiment()
-    {
-        timerActive = false;
-        hintText.text = "Experiment ended.";
-        finishButton.interactable = false;
-        moveTracker.EndExperiment();
-
-        if (algoRoutine != null) { StopCoroutine(algoRoutine); algoRoutine = null; }
-        // startButton.interactable = true;
     }
 
-
-    // for calling the algorithm 
-    private System.Collections.IEnumerator PollAlgorithmUntilNextHint()
+    private void FireHint()
     {
-        // Poll while the timer is active and we are between actions
-        while (timerActive && !waitingForFinish)
+        waitingForFinish = true;
+        finishButton.interactable = true;
+        int nextActionIndex = actionCountInPhase + 1;
+        hintText.text = $"It's time to do Action#{nextActionIndex}! Click Finish action after exit the room.";
+        timeRemainText.text = "Time Remain for Next:"; // clear
+
+        // Next event is controlled by user pressing "Finish"
+        // (OnFinishAction will reschedule nextEventTime)
+    }
+
+    private IEnumerator PhaseEndDecisionCoroutine()
+    {
+        // UI state while evaluating
+        hintText.text = (phaseIndex == 0)
+            ? "Evaluating results. Please wait..."
+            : "Phase complete. Evaluating whether to continue...";
+
+        // Call the algorithm once for the phase end decision
+        string result = moveTracker ? moveTracker.RunAlgoRealNow() : "";
+        bool cont = IsExperimentContinue(result);
+
+        if (!cont)
         {
-            if (moveTracker != null)
-            {
-                string resultJson = moveTracker.RunAlgorithmTwoFromCurrentData_NoTrim();
-                if (algoResultText) algoResultText.text = resultJson;
-                // (Optional) also log:
-                // Debug.Log("[Algo2] " + resultJson);
-            }
-            yield return new WaitForSeconds(Mathf.Max(0.05f, algoPollInterval));
+            EndExperiment();
+            yield break;
         }
-        algoRoutine = null; // mark stopped
-    }
 
+        // If we want to continue, double the hint interval.
+        float nextHintInterval = currentHintInterval * 2f;
+
+        // Stop if doubling exceeds maxCooldown (per spec)
+        if (nextHintInterval > maxCooldown)
+        {
+            EndExperiment();
+            yield break;
+        }
+
+        // Start next phase
+        phaseIndex += 1;
+        currentHintInterval = nextHintInterval;
+        actionCountInPhase = 0;
+        waitingForFinish = false;
+
+        // Next first hint for new phase occurs after maxCooldown
+        nextEventTime = Time.time + maxCooldown;
+
+        // Reset phase decision flag and UI
+        phaseDecisionPending = false;
+        hintText.text = $"Phase {phaseIndex + 1} started. Interval={currentHintInterval:F1}s (doubled).";
+        yield break;
+    }
 }
