@@ -9,6 +9,7 @@ public class Algo2PhoneTester : MonoBehaviour
     public MovementTracker movementTracker;     // required
     public Algo2FakeDataProvider fakeProvider;  // optional; auto-created if null
     public TextMeshProUGUI output;              // optional: where to print results
+    public TextMeshProUGUI savemsg_output;
 
     [Header("UI Buttons (phone only)")]
     public Button testRealButton;
@@ -68,6 +69,8 @@ public class Algo2PhoneTester : MonoBehaviour
             Print($"[REAL] Exception: {e}");
             yield break;
         }
+        //string savemsg = movementTracker.SaveAlgoInputsToLocal();
+        //savemsg_output.text = savemsg;
         float dt = Time.realtimeSinceStartup - t0;
 
         Print($"[REAL] flags={flagsCount}, strictCSVChars={strictChars}, resultLen={SafeLen(result)}, took {dt:0.000}s\n{Trunc(result)}");

@@ -4,6 +4,8 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using TMPro;
+using System;
+using System.IO;
 
 [RequireComponent(typeof(RectTransform), typeof(Image))]
 public class MovementTracker : MonoBehaviour, IDragHandler
@@ -338,5 +340,172 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         if (algoResultText) algoResultText.text = result;
         return result;
     }
+    #endregion
+
+    #region === save action signal and network signal for debugging ===
+    /// <summary>
+    /// Saves strict actionSignal and rowDataJson to persistentDataPath,
+    /// and (Android only) optionally copies both to the public Downloads folder.
+    /// Returns a short summary string with where files were written.
+    /// </summary>
+    /// <param name="useOneSecondStream">Use the 1 Hz stream for actionSignal.</param>
+    /// <param name="autoFinalizeCapture">Finalize USB capture (safe / idempotent).</param>
+    /// <param name="alsoCopyToDownloads">Android only: copy to public Downloads via MediaStore.</param>
+    public string SaveAlgoInputsToLocal(bool useOneSecondStream = true,
+                                        bool autoFinalizeCapture = true,
+                                        bool alsoCopyToDownloads = false)
+    {
+        // Build STRICT payloads (exactly what Algo2 consumes)
+        string actionSignal = BuildActionSignalStrict(useOneSecondStream);
+        string rowDataJson = BuildRowDataJsonStrict(autoFinalizeCapture);
+
+        // Timestamped file names
+        string ts = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        string actionName = $"actionSignal_{ts}.csv";   // one-line comma-separated 0/1
+        string rowName = $"rowData_{ts}.json";
+
+        // 1) Save into app-private persistentDataPath
+        string dumpDir = Path.Combine(Application.persistentDataPath, "debug_dumps");
+        Directory.CreateDirectory(dumpDir);
+
+        string actionPath = Path.Combine(dumpDir, actionName);
+        string rowPath = Path.Combine(dumpDir, rowName);
+
+        File.WriteAllText(actionPath, actionSignal, Encoding.UTF8);
+        File.WriteAllText(rowPath, rowDataJson, Encoding.UTF8);
+
+        // 2) (Android) Copy to public Downloads via MediaStore
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (alsoCopyToDownloads)
+        {
+            TrySaveToAndroidDownloads(actionName, Encoding.UTF8.GetBytes(actionSignal), "text/csv");
+            TrySaveToAndroidDownloads(rowName,    Encoding.UTF8.GetBytes(rowDataJson),  "application/json");
+        }
+#endif
+
+        string msg =
+            $"Saved to:\n" +
+            $"{actionPath}\n{rowPath}\n";
+        //if (algoResultText) algoResultText.text = msg;
+        //Debug.Log("[MovementTracker] " + msg);
+        return msg;
+    }
+
+    // === Save algo RESULT string ===
+    /// <summary>
+    /// Saves the result string (e.g., JSON from RunAlgoRealNow) to persistentDataPath/debug_dumps.
+    /// On Android, optionally copies to public Downloads via MediaStore.
+    /// Returns a short message with file paths used.
+    /// </summary>
+    public string SaveAlgoResultToLocal(string result,
+                                        bool alsoCopyToDownloads = false,
+                                        string filenameSuffix = null)
+    {
+        if (string.IsNullOrEmpty(result))
+            return "[SaveAlgoResultToLocal] Empty result; nothing written.";
+
+        // Decide extension based on content
+        string ext = "txt";
+        for (int i = 0; i < result.Length; i++)
+        {
+            char ch = result[i];
+            if (!char.IsWhiteSpace(ch))
+            {
+                if (ch == '{' || ch == '[') ext = "json";
+                break;
+            }
+        }
+
+        string ts = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        string suffix = string.IsNullOrWhiteSpace(filenameSuffix) ? "" : $"_{filenameSuffix}";
+        string fileName = $"algoResult_{ts}{suffix}.{ext}";
+
+        // Ensure dump dir exists
+        string dumpDir = Path.Combine(Application.persistentDataPath, "debug_dumps");
+        Directory.CreateDirectory(dumpDir);
+
+        // Write file
+        string fullPath = Path.Combine(dumpDir, fileName);
+        File.WriteAllText(fullPath, result, Encoding.UTF8);
+
+        // Also copy to Downloads on Android
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (alsoCopyToDownloads)
+        {
+            TrySaveToAndroidDownloads(fileName, Encoding.UTF8.GetBytes(result),
+                                      ext == "json" ? "application/json" : "text/plain");
+        }
+#endif
+
+        string msg = $"[SaveAlgoResultToLocal]\nSaved: {fullPath}\n";
+        Debug.Log(msg);
+        return msg;
+    }
+
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+    /// <summary>
+    /// Writes a file into the public Downloads collection using MediaStore (Android 10+).
+    /// Falls back to legacy external storage path on older Androids.
+    /// </summary>
+    private void TrySaveToAndroidDownloads(string displayName, byte[] data, string mime)
+    {
+        try
+        {
+            using (var version = new AndroidJavaClass("android.os.Build$VERSION"))
+            using (var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            {
+                int sdkInt = version.GetStatic<int>("SDK_INT");
+                var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity");
+                var resolver = activity.Call<AndroidJavaObject>("getContentResolver");
+
+                if (sdkInt >= 29)
+                {
+                    // Use MediaStore Downloads
+                    var mediaStore = new AndroidJavaClass("android.provider.MediaStore$Downloads");
+                    var collection = mediaStore.GetStatic<AndroidJavaObject>("EXTERNAL_CONTENT_URI");
+
+                    var contentValues = new AndroidJavaObject("android.content.ContentValues");
+                    contentValues.Call<AndroidJavaObject>("put", "title", displayName);
+                    contentValues.Call<AndroidJavaObject>("put", "display_name", displayName);
+                    contentValues.Call<AndroidJavaObject>("put", "mime_type", mime);
+                    contentValues.Call<AndroidJavaObject>("put", "relative_path", "Download/");
+
+                    var uri = resolver.Call<AndroidJavaObject>("insert", collection, contentValues);
+                    if (uri == null) throw new Exception("MediaStore insert returned null URI");
+
+                    using (var outStream = resolver.Call<AndroidJavaObject>("openOutputStream", uri))
+                    {
+                        outStream.Call("write", data);
+                        outStream.Call("flush");
+                        outStream.Call("close");
+                    }
+                }
+                else
+                {
+                    // Legacy: write to Environment.DIRECTORY_DOWNLOADS (needs legacy external write permission on old OS)
+                    using (var env = new AndroidJavaClass("android.os.Environment"))
+                    using (var dir = env.CallStatic<AndroidJavaObject>("getExternalStoragePublicDirectory",
+                                env.GetStatic<string>("DIRECTORY_DOWNLOADS")))
+                    {
+                        string full = System.IO.Path.Combine(dir.Call<string>("getAbsolutePath"), displayName);
+                        using (var fos = new AndroidJavaObject("java.io.FileOutputStream", full))
+                        {
+                            fos.Call("write", data);
+                            fos.Call("flush");
+                            fos.Call("close");
+                        }
+                    }
+                }
+            }
+            Debug.Log($"[MovementTracker] Saved {displayName} to Android Downloads.");
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning($"[MovementTracker] Failed to save {displayName} to Downloads: {e.Message}");
+        }
+    }
+#endif
+
     #endregion
 }

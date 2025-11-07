@@ -209,6 +209,8 @@ public class TimerManager : MonoBehaviour
 
         // Call the algorithm once for the phase end decision
         string result = moveTracker ? moveTracker.RunAlgoRealNow() : "";
+        //string resultsavemsg = moveTracker ? moveTracker.SaveAlgoResultToLocal(result) : "";
+        //string savemsg = moveTracker ? moveTracker.SaveAlgoInputsToLocal() : "";
         bool cont = IsExperimentContinue(result);
 
         if (!cont)
