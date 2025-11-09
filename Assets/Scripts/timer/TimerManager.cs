@@ -29,6 +29,11 @@ public class TimerManager : MonoBehaviour
     [Header("Trackers")]
     public MovementTracker moveTracker;
 
+    [Header("Debugging")]
+    public TextMeshProUGUI algoStatusText;
+    // Private runtime
+    private float _algoRunT0 = -1f;
+
     // ---- Runtime state ----
     private bool timerActive;
     private bool waitingForFinish;       // true: an action (hint) has been fired; waiting for "Finish"
@@ -136,20 +141,45 @@ public class TimerManager : MonoBehaviour
     private IEnumerator AfterActionCheckCoroutine(float delaySec)
     {
         yield return new WaitForSeconds(Mathf.Max(0f, delaySec));
+        if (!timerActive) yield break;
 
-        if (!timerActive) yield break; // may have ended in the meantime
+        bool? contDecision = null;
+        Exception err = null;
 
-        string result = moveTracker ? moveTracker.RunAlgoRealNow() : "";
-        bool cont = IsExperimentContinue(result);
-        if (!cont)
+        // mark start
+        AlgoBegin("[post-action]");
+
+        yield return StartCoroutine(moveTracker.RunAlgoRealNowAsync(
+            useOneSecondStream: true,
+            autoFinalizeCapture: false,
+            saveInputs: false,
+            saveResult: false,
+            alsoCopyToDownloads: false,
+            onComplete: (result) => { contDecision = IsExperimentContinue(result); },
+            onError: (ex) => { err = ex; }
+        ));
+
+        if (err != null)
+        {
+            AlgoEnd("[post-action]", ok: false);
+            hintText.text = "Algo error: " + err.Message;
+            Debug.LogError(err);
+            yield break;
+        }
+
+        // mark done
+        AlgoEnd("[post-action]");
+
+        if (contDecision == false)
         {
             EndExperiment();
             yield break;
         }
 
-        // continue phase as normal
         afterActionCheckCo = null;
     }
+
+
 
     // ------------------ Update loop (phase state machine) ------------------
     void Update()
@@ -202,45 +232,73 @@ public class TimerManager : MonoBehaviour
 
     private IEnumerator PhaseEndDecisionCoroutine()
     {
-        // UI state while evaluating
         hintText.text = (phaseIndex == 0)
             ? "Evaluating results. Please wait..."
             : "Phase complete. Evaluating whether to continue...";
 
-        // Call the algorithm once for the phase end decision
-        string result = moveTracker ? moveTracker.RunAlgoRealNow() : "";
-        //string resultsavemsg = moveTracker ? moveTracker.SaveAlgoResultToLocal(result) : "";
-        //string savemsg = moveTracker ? moveTracker.SaveAlgoInputsToLocal() : "";
-        bool cont = IsExperimentContinue(result);
+        bool? contDecision = null;
+        Exception err = null;
 
-        if (!cont)
+        // mark start
+        AlgoBegin("[phase-end]");
+
+        yield return StartCoroutine(moveTracker.RunAlgoRealNowAsync(
+            useOneSecondStream: true,
+            autoFinalizeCapture: false,
+            saveInputs: true,     // optional
+            saveResult: true,     // optional
+            alsoCopyToDownloads: false,
+            onComplete: (result) => { contDecision = IsExperimentContinue(result); },
+            onError: (ex) => { err = ex; }
+        ));
+
+        if (err != null)
+        {
+            AlgoEnd("[phase-end]", ok: false);
+            hintText.text = "Algo error: " + err.Message;
+            Debug.LogError(err);
+            phaseDecisionPending = false;
+            yield break;
+        }
+
+        // mark done
+        AlgoEnd("[phase-end]");
+
+        if (contDecision == false)
         {
             EndExperiment();
             yield break;
         }
 
-        // If we want to continue, double the hint interval.
+        // Continue to next phase (unchanged)
         float nextHintInterval = currentHintInterval * 2f;
+        if (nextHintInterval > maxCooldown) { EndExperiment(); yield break; }
 
-        // Stop if doubling exceeds maxCooldown (per spec)
-        if (nextHintInterval > maxCooldown)
-        {
-            EndExperiment();
-            yield break;
-        }
-
-        // Start next phase
         phaseIndex += 1;
         currentHintInterval = nextHintInterval;
         actionCountInPhase = 0;
         waitingForFinish = false;
-
-        // Next first hint for new phase occurs after maxCooldown
         nextEventTime = Time.time + maxCooldown;
-
-        // Reset phase decision flag and UI
         phaseDecisionPending = false;
         hintText.text = $"Phase {phaseIndex + 1} started. Interval={currentHintInterval:F1}s (doubled).";
         yield break;
     }
+
+
+    private void AlgoBegin(string tag)
+    {
+        _algoRunT0 = Time.realtimeSinceStartup;
+        if (algoStatusText) algoStatusText.text = $"Algo running¡­ {tag}";
+    }
+
+    private void AlgoEnd(string tag, bool ok = true)
+    {
+        float dt = (_algoRunT0 > 0f) ? (Time.realtimeSinceStartup - _algoRunT0) : 0f;
+        if (algoStatusText)
+            algoStatusText.text = ok ? $"Algo done in {dt:0.000}s {tag}"
+                                     : $"Algo error after {dt:0.000}s {tag}";
+        _algoRunT0 = -1f;
+    }
+
+
 }

@@ -2,6 +2,8 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using System.Collections;
+using System;
+using System.Threading.Tasks; // for clarity if you add Task-based helpers later
 
 public class Algo2PhoneTester : MonoBehaviour
 {
@@ -9,7 +11,7 @@ public class Algo2PhoneTester : MonoBehaviour
     public MovementTracker movementTracker;     // required
     public Algo2FakeDataProvider fakeProvider;  // optional; auto-created if null
     public TextMeshProUGUI output;              // optional: where to print results
-    public TextMeshProUGUI savemsg_output;
+    public TextMeshProUGUI savemsg_output;      // optional: where to print save path/status
 
     [Header("UI Buttons (phone only)")]
     public Button testRealButton;
@@ -27,17 +29,23 @@ public class Algo2PhoneTester : MonoBehaviour
     [Range(0f, 1f)] public float fakeProbOne = 0.5f;
     public int fakeSeed = 0;
 
+    // prevent double-taps
+    private bool _busy;
+
+    
+
+
     void Awake()
     {
-        if (testRealButton) testRealButton.onClick.AddListener(() => StartCoroutine(RunRealOnPhone()));
-        if (testFakeButton) testFakeButton.onClick.AddListener(() => StartCoroutine(RunFakeOnPhone()));
-        if (testBothButton) testBothButton.onClick.AddListener(() => StartCoroutine(RunBothOnPhone()));
+        if (testRealButton) testRealButton.onClick.AddListener(() => StartCoroutine(RunRealOnPhoneAsync()));
+        if (testFakeButton) testFakeButton.onClick.AddListener(() => StartCoroutine(RunFakeOnPhoneAsync()));
+        //if (testBothButton) testBothButton.onClick.AddListener(() => StartCoroutine(RunBothOnPhoneAsync()));
     }
 
-    private IEnumerator RunBothOnPhone()
+    private IEnumerator RunBothOnPhoneAsync()
     {
-        yield return RunRealOnPhone();
-        yield return RunFakeOnPhone();
+        yield return RunRealOnPhoneAsync();
+        yield return RunFakeOnPhoneAsync();
     }
 
     private IEnumerator RunRealOnPhone()
@@ -61,7 +69,7 @@ public class Algo2PhoneTester : MonoBehaviour
         {
             result = movementTracker.RunAlgoRealNow(
                 useOneSecondStream: true,
-                autoFinalizeCapture: true
+                autoFinalizeCapture: false
             );
         }
         catch (System.Exception e)
@@ -69,8 +77,8 @@ public class Algo2PhoneTester : MonoBehaviour
             Print($"[REAL] Exception: {e}");
             yield break;
         }
-        //string savemsg = movementTracker.SaveAlgoInputsToLocal();
-        //savemsg_output.text = savemsg;
+        string savemsg = movementTracker.SaveAlgoInputsToLocal();
+        savemsg_output.text = savemsg;
         float dt = Time.realtimeSinceStartup - t0;
 
         Print($"[REAL] flags={flagsCount}, strictCSVChars={strictChars}, resultLen={SafeLen(result)}, took {dt:0.000}s\n{Trunc(result)}");
@@ -80,15 +88,94 @@ public class Algo2PhoneTester : MonoBehaviour
         yield break;
     }
 
-    private IEnumerator RunFakeOnPhone()
+
+    // ---------------- REAL (asynchronous) ----------------
+    private IEnumerator RunRealOnPhoneAsync()
     {
 #if UNITY_ANDROID && !UNITY_EDITOR
+        if (_busy) { Print("[REAL] Busy..."); yield break; }
+        _busy = true;
+
         if (!movementTracker)
         {
-            Print("[FAKE] MovementTracker missing.");
+            Print("[REAL] MovementTracker missing.");
+            _busy = false;
             yield break;
         }
 
+        // quick pre-stats for UI (non-blocking)
+        string rawAction = movementTracker.GetInRoomFlags1sStream();  // may end with comma
+        int flagsCount   = CountFlags01(rawAction);
+        int strictChars  = SafeLen(TrimTrailingComma(rawAction));
+
+        float t0 = Time.realtimeSinceStartup;
+        string result = null;
+        System.Exception err = null;
+
+        //StartCoroutine(ShowBusySpinner());
+
+       
+
+
+        // Run heavy algo off the main thread; save inputs/results inside to avoid blocking
+        yield return StartCoroutine(movementTracker.RunAlgoRealNowAsync(
+            useOneSecondStream: true,
+            autoFinalizeCapture: false,
+            saveInputs: true,           // MovementTracker will save actionSignal & rowData
+            saveResult: true,           // MovementTracker will save result
+            alsoCopyToDownloads: false, // keep false for speed; you can export later
+            onComplete: (r) => { result = r; },
+            onError: (ex) => { err = ex; }
+        ));
+
+        float dt = Time.realtimeSinceStartup - t0;
+
+        if (err != null)
+        {
+            Print("[REAL] Error: " + err.Message);
+            if (savemsg_output) savemsg_output.text = "Save skipped due to error.";
+            _busy = false;
+            yield break;
+        }
+
+        // Where files went
+        if (savemsg_output)
+        {
+            savemsg_output.text = $"Saved under:\n{Application.persistentDataPath}/debug_dumps";
+        }
+
+        Print($"[REAL] flags={flagsCount}, strictCSVChars={strictChars}, resultLen={SafeLen(result)}, took {dt:0.000}s\n{Trunc(result)}");
+        _busy = false;
+#else
+        Print("[REAL] Not running: build to Android.");
+        yield break;
+#endif
+    }
+
+    //private IEnumerator ShowBusySpinner()
+    //{
+    //    while (movementTracker != null && movementTracker.IsAlgoBusy)
+    //    {
+    //        Print("[REAL] Running¡­ " + DateTime.Now.ToLongTimeString());
+    //        yield return new WaitForSeconds(0.5f);
+    //    }
+    //}
+
+    // ---------------- FAKE (asynchronous to match pattern) ----------------
+    private IEnumerator RunFakeOnPhoneAsync()
+    {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (_busy) { Print("[FAKE] Busy..."); yield break; }
+        _busy = true;
+
+        if (!movementTracker)
+        {
+            Print("[FAKE] MovementTracker missing.");
+            _busy = false;
+            yield break;
+        }
+
+        // ensure we have a fake provider
         if (!fakeProvider)
         {
             var go = new GameObject("Algo2FakeDataProvider(Auto)");
@@ -104,23 +191,69 @@ public class Algo2PhoneTester : MonoBehaviour
             fakeProvider.randomSeed   = fakeSeed;
         }
 
+        // SNAPSHOT fake inputs on main thread
+        string actionSnapshot = fakeProvider.BuildActionSignalStrict();
+        string rowSnapshot    = fakeProvider.BuildRowDataJsonStrict();
+
         float t0 = Time.realtimeSinceStartup;
         string result = string.Empty;
-        try
+        System.Exception err = null;
+
+        // Do the heavy part off the main thread
+        bool done = false;
+        Task<string> task = Task.Run(() =>
         {
-            result = movementTracker.RunAlgoFakeNow(fakeProvider);
-        }
-        catch (System.Exception e)
+            try
+            {
+                return Algo2Bridge.CallRunAlgorithmFromJson(
+                    actionSnapshot, rowSnapshot,
+                    movementTracker.binSizeSec,
+                    movementTracker.preSec,
+                    movementTracker.actSec,
+                    movementTracker.postSec,
+                    movementTracker.startPaddingSplitSec,
+                    movementTracker.testTimeShiftSec,
+                    movementTracker.endPaddingSec,
+                    movementTracker.manualNoActPeriodSec,
+                    movementTracker.maxLag,
+                    movementTracker.minPThreshold,
+                    movementTracker.minRequiredSpikes,
+                    movementTracker.earlyStopPatience,
+                    movementTracker.defaultIntervalSec,
+                    movementTracker.defaultNumActions
+                ) ?? string.Empty;
+            }
+            catch (System.Exception ex)
+            {
+                err = ex;
+                return string.Empty;
+            }
+            finally { done = true; }
+        });
+
+        while (!done) yield return null;
+        result = task.Result;
+        float dt = Time.realtimeSinceStartup - t0;
+
+        if (err != null)
         {
-            Print($"[FAKE] Exception: {e}");
+            Print("[FAKE] Error: " + err.Message);
+            if (savemsg_output) savemsg_output.text = "Save skipped due to error.";
+            _busy = false;
             yield break;
         }
-        float dt = Time.realtimeSinceStartup - t0;
+
+        // Save the exact fake snapshots + result (main thread, quick)
+        movementTracker.SaveAlgoInputsFromSnapshot(actionSnapshot, rowSnapshot, alsoCopyToDownloads: false);
+        movementTracker.SaveAlgoResultToLocal(result, alsoCopyToDownloads: false, filenameSuffix: "fake");
+        if (savemsg_output) savemsg_output.text = $"Saved under:\n{Application.persistentDataPath}/debug_dumps";
+
         Print($"[FAKE] resultLen={SafeLen(result)}, took {dt:0.000}s\n{Trunc(result)}");
+        _busy = false;
 #else
         Print("[FAKE] Not running: build to Android.");
-#endif
         yield break;
+#endif
     }
 
     // ---- helpers ----
@@ -156,4 +289,6 @@ public class Algo2PhoneTester : MonoBehaviour
         if (string.IsNullOrEmpty(s)) return s;
         return (s[s.Length - 1] == ',') ? s.Substring(0, s.Length - 1) : s;
     }
+
+    
 }

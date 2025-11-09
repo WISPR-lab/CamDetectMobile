@@ -7,6 +7,11 @@ using TMPro;
 using System;
 using System.IO;
 
+using System.Threading.Tasks;
+using System.Threading;
+using System.Collections;
+
+
 [RequireComponent(typeof(RectTransform), typeof(Image))]
 public class MovementTracker : MonoBehaviour, IDragHandler
 {
@@ -78,7 +83,20 @@ public class MovementTracker : MonoBehaviour, IDragHandler
 
     // Optional snapshot (for your own inspection)
     private string sniffBlobAtEnd = string.Empty;
+
+    // non-blocking runner
+    private volatile bool _algoBusy;
     #endregion
+
+    public bool IsAlgoBusy => _algoBusy;
+
+    [Header("Algo Input Debug")]
+    public TextMeshProUGUI diagTMP;      // drag a TMP here in the Inspector
+    [Range(1, 200)] public int diagMaxLines = 30;
+
+    private readonly System.Collections.Generic.Queue<string> _diagLines
+        = new System.Collections.Generic.Queue<string>();
+
 
     #region === Unity Lifecycle ===
     private void Awake()
@@ -182,7 +200,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         timestamps.Clear(); worldXZOffsets.Clear(); uiPositions.Clear(); inRoomFlags.Clear();
         recordTimer = 0f; oneSecTimer = 0f; inRoom1sStream.Length = 0;
     }
-
+    
     private void OnEndPressed() => StopTracking();
 
     public void EndExperiment() => StopTracking();
@@ -285,13 +303,26 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         return TrimTrailingComma(raw);
     }
 
-    private string BuildRowDataJsonStrict(bool autoFinalizeCapture = true)
+    private string BuildRowDataJsonStrict(bool autoFinalizeCapture = false)
     {
         if (!usbBridge) return "[]";
-        if (autoFinalizeCapture) usbBridge.EndCapture();
-        string raw = usbBridge.GetCaptured();
+
+        string raw;
+        if (autoFinalizeCapture)
+        {
+            usbBridge.EndCapture();
+            raw = usbBridge.GetCaptured();
+        }
+        else
+        {
+            // keep capturing, but take a closed, valid JSON snapshot
+            raw = usbBridge.GetCapturedSnapshot();
+        }
+
+        // Defensive: if something left a trailing comma before ']', trim it
         return TrimCommaBeforeClosingBracket(raw);
     }
+
     #endregion
 
     #region === Algo2Bridge: Public Entry Points ===
@@ -507,5 +538,158 @@ public class MovementTracker : MonoBehaviour, IDragHandler
     }
 #endif
 
+    public IEnumerator RunAlgoRealNowAsync(
+     bool useOneSecondStream = true,
+     bool autoFinalizeCapture = false,
+     bool saveInputs = false,
+     bool saveResult = false,
+     bool alsoCopyToDownloads = false,
+     Action<string> onComplete = null,
+     Action<Exception> onError = null,
+     string resultLabel = null)                 // <— NEW: optional suffix like "phase1_end"
+    {
+        if (_algoBusy) { Debug.LogWarning("[MovementTracker] Algo already running."); yield break; }
+        _algoBusy = true;
+
+        // 1) SNAPSHOT on main thread
+        string actionSnapshot, rowSnapshot;
+        try
+        {
+            actionSnapshot = BuildActionSignalStrict(useOneSecondStream);
+            rowSnapshot = BuildRowDataJsonStrict(autoFinalizeCapture);
+        }
+        catch (Exception snapEx)
+        {
+            _algoBusy = false;
+            onError?.Invoke(snapEx);
+            yield break;
+        }
+
+        // Cache params for worker
+        int bin = binSizeSec, pre = preSec, act = actSec, post = postSec;
+        int sPad = startPaddingSplitSec, tShift = testTimeShiftSec, ePad = endPaddingSec, noAct = manualNoActPeriodSec;
+        int mLag = maxLag, minSpk = minRequiredSpikes, patience = earlyStopPatience, defInt = defaultIntervalSec, defNA = defaultNumActions;
+        double pthr = minPThreshold;
+
+        // just before Task.Run(...)
+        var actdebug = actionSnapshot ?? "";
+        var row = rowSnapshot ?? "";
+        var actTail = Tail(actdebug, 12);
+        var rowTail = Tail(row, 12);
+
+        Diag($"[DIAG] actLen={actdebug.Length}, rowLen={row.Length}, actTail='{actTail}', rowTail='{rowTail}'");
+
+        if (row.Length < 2 || row == "[]")
+            Diag("[DIAG] rowSnapshot is empty/[] at dispatch.");
+
+
+        // 2) HEAVY WORK off main thread (attach JNI on Android)
+        var task = Task.Run(() =>
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        AndroidJNI.AttachCurrentThread();
+        try
+        {
+#endif
+            return Algo2Bridge.CallRunAlgorithmFromJson(
+                actionSnapshot, rowSnapshot,
+                bin, pre, act, post, sPad, tShift, ePad, noAct,
+                mLag, pthr, minSpk, patience, defInt, defNA
+            ) ?? string.Empty;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        }
+        finally
+        {
+            try { AndroidJNI.DetachCurrentThread(); } catch { /* ignore */ }
+        }
+#endif
+        });
+
+        // 3) Keep UI responsive
+        while (!task.IsCompleted) yield return null;
+
+        if (task.IsFaulted)
+        {
+            var ex = task.Exception.Flatten().InnerException ?? task.Exception;
+            _algoBusy = false;
+            onError?.Invoke(ex);
+            yield break;
+        }
+
+        string result = task.Result ?? string.Empty;
+
+        // 4) Save (main thread) — inputs, then result (with optional suffix)
+        try
+        {
+            if (saveInputs)
+                SaveAlgoInputsFromSnapshot(actionSnapshot, rowSnapshot, alsoCopyToDownloads);
+
+            if (saveResult)
+                SaveAlgoResultToLocal(result, alsoCopyToDownloads, resultLabel); // <— use suffix here
+        }
+        catch (Exception saveEx)
+        {
+            // Surface save errors too (so you can see paths/permission issues)
+            _algoBusy = false;
+            onError?.Invoke(saveEx);
+            yield break;
+        }
+
+        _algoBusy = false;
+        onComplete?.Invoke(result);
+    }
+
+
+    // Save the *snapshotted* inputs (no re-reading live buffers)
+    public string SaveAlgoInputsFromSnapshot(string actionSignal, string rowDataJson, bool alsoCopyToDownloads = true)
+    {
+        string ts = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        string dumpDir = Path.Combine(Application.persistentDataPath, "debug_dumps");
+        Directory.CreateDirectory(dumpDir);
+
+        string actionName = $"actionSignal_{ts}.csv";
+        string rowName = $"rowData_{ts}.json";
+        string actionPath = Path.Combine(dumpDir, actionName);
+        string rowPath = Path.Combine(dumpDir, rowName);
+
+        File.WriteAllText(actionPath, actionSignal, Encoding.UTF8);
+        File.WriteAllText(rowPath, rowDataJson, Encoding.UTF8);
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+    if (alsoCopyToDownloads)
+    {
+        TrySaveToAndroidDownloads(actionName, Encoding.UTF8.GetBytes(actionSignal), "text/csv");
+        TrySaveToAndroidDownloads(rowName,    Encoding.UTF8.GetBytes(rowDataJson),  "application/json");
+    }
+#endif
+
+        string msg = $"[SaveAlgoInputsFromSnapshot]\n{actionPath}\n{rowPath}\n";
+        Debug.Log(msg);
+        return msg;
+    }
+
+
     #endregion
+
+    private void Diag(string msg)
+    {
+        // timestamp the line
+        string line = $"[{DateTime.Now:HH:mm:ss}] {msg}";
+        _diagLines.Enqueue(line);
+        while (_diagLines.Count > diagMaxLines) _diagLines.Dequeue();
+
+        if (diagTMP)
+        {
+            // rebuild (cheap: at most diagMaxLines lines)
+            var sb = new System.Text.StringBuilder(2048);
+            foreach (var l in _diagLines) sb.AppendLine(l);
+            diagTMP.text = sb.ToString();
+        }
+    }
+
+    private static string Tail(string s, int n)
+    {
+        if (string.IsNullOrEmpty(s)) return s ?? "";
+        return (s.Length <= n) ? s : s.Substring(s.Length - n, n);
+    }
 }

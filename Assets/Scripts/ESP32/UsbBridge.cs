@@ -178,6 +178,39 @@ public class UsbBridgeClient : MonoBehaviour
             }
         }
     }
+    public bool IsCapturing
+    {
+        get { lock (_capLock) return _capturing; }
+    }
+
+    /// <summary>
+    /// Returns a JSON array snapshot of the current buffer WITHOUT stopping capture.
+    /// If capture is open ("[...,"), this trims the trailing comma and closes with ']'.
+    /// If already closed ("[...]"), it returns the closed buffer as-is.
+    /// </summary>
+    public string GetCapturedSnapshot()
+    {
+        lock (_capLock)
+        {
+            if (_capture.Length == 0) return "[]";
+
+            char last = _capture[_capture.Length - 1];
+            if (last == ']')
+            {
+                // already closed by a previous EndCapture/Mock
+                return _capture.ToString();
+            }
+
+            // open case: clone, trim trailing comma, close with ']'
+            var sb = new StringBuilder(_capture.Length + 1);
+            sb.Append(_capture);
+            if (sb.Length > 0 && sb[sb.Length - 1] == ',') sb.Length -= 1;
+            sb.Append(']');
+            return sb.ToString();
+        }
+    }
+
+
 
     // ===== UI / LOG (unchanged behavior) =====
     private void UI(string msg, bool isError = false)
