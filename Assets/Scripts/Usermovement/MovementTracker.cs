@@ -552,16 +552,30 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         _algoBusy = true;
 
         // 1) SNAPSHOT on main thread
-        string actionSnapshot, rowSnapshot;
-        try
-        {
-            actionSnapshot = BuildActionSignalStrict(useOneSecondStream);
-            rowSnapshot = BuildRowDataJsonStrict(autoFinalizeCapture);
-        }
-        catch (Exception snapEx)
+        //string actionSnapshot, rowSnapshot;
+        //try
+        //{
+        string actRaw = BuildActionSignalStrict(useOneSecondStream);
+        string rowRaw = BuildRowDataJsonStrict(autoFinalizeCapture);
+        //}
+        //catch (Exception snapEx)
+        //{
+        //    _algoBusy = false;
+        //    onError?.Invoke(snapEx);
+        //    yield break;
+        //}
+
+        float tSanity0 = Time.realtimeSinceStartup;
+        bool actOk = TryMakeStrictAction(actRaw, out string actionSnapshot, out string actRep, autoFix: true);
+        bool rowOk = TryMakeStrictRow(rowRaw, out string rowSnapshot, out string rowRep, autoFix: true);
+        float tSanity = Time.realtimeSinceStartup - tSanity0;
+        Diag($"[SANITY] {actRep}\n[SANITY] {rowRep}\n[SANITY] time={tSanity:0.000}s");
+
+        // If either is completely unusable, surface an error
+        if (actionSnapshot.Length == 0 || rowSnapshot.Length < 2)
         {
             _algoBusy = false;
-            onError?.Invoke(snapEx);
+            onError?.Invoke(new Exception("Sanity check failed: empty action/row payload."));
             yield break;
         }
 
@@ -577,10 +591,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         var actTail = Tail(actdebug, 12);
         var rowTail = Tail(row, 12);
 
-        Diag($"[DIAG] actLen={actdebug.Length}, rowLen={row.Length}, actTail='{actTail}', rowTail='{rowTail}'");
-
-        if (row.Length < 2 || row == "[]")
-            Diag("[DIAG] rowSnapshot is empty/[] at dispatch.");
+        
 
 
         // 2) HEAVY WORK off main thread (attach JNI on Android)
@@ -671,6 +682,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
 
     #endregion
 
+    #region === sanity check helper ===
     private void Diag(string msg)
     {
         // timestamp the line
@@ -692,4 +704,132 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         if (string.IsNullOrEmpty(s)) return s ?? "";
         return (s.Length <= n) ? s : s.Substring(s.Length - n, n);
     }
+
+    // -------------------------------------------------------
+    // Full sanity checks for action CSV and row JSON (strict)
+    // -------------------------------------------------------
+    private static bool TryMakeStrictAction(string raw,
+                                            out string strict,
+                                            out string report,
+                                            bool autoFix = true)
+    {
+        // Accept digits '0'/'1' separated by single commas, no leading/trailing comma.
+        if (string.IsNullOrEmpty(raw)) { strict = ""; report = "[ACT] empty"; return false; }
+
+        int nDigits = 0, nCommas = 0, bad = 0;
+        bool prevComma = true; // leading comma not allowed
+        var sb = autoFix ? new System.Text.StringBuilder(raw.Length) : null;
+
+        for (int i = 0; i < raw.Length; i++)
+        {
+            char c = raw[i];
+            if (c == '0' || c == '1')
+            {
+                nDigits++;
+                if (sb != null) sb.Append(c);
+                prevComma = false;
+            }
+            else if (c == ',')
+            {
+                // collapse consecutive commas
+                if (prevComma) { bad++; if (sb == null) { /* keep going */ } else continue; }
+                nCommas++;
+                if (sb != null) sb.Append(',');
+                prevComma = true;
+            }
+            else if (char.IsWhiteSpace(c))
+            {
+                // strip whitespace
+                if (autoFix) { /* skip */ } else { bad++; }
+            }
+            else
+            {
+                bad++;
+                if (!autoFix) { /* keep as-is */ }
+            }
+        }
+
+        // trim trailing comma if present
+        if (autoFix)
+        {
+            if (sb.Length > 0 && sb[^1] == ',') sb.Length -= 1;
+            strict = sb.ToString();
+        }
+        else
+        {
+            strict = raw;
+            if (strict.Length > 0 && strict[^1] == ',') bad++;
+        }
+
+        bool ok = (nDigits > 0) && (bad == 0) && (strict.Length > 0) && (strict[^1] != ',');
+        report = $"[ACT] lenRaw={raw.Length}, lenStrict={strict.Length}, digits={nDigits}, commas={nCommas}, bad={bad}, ok={ok}";
+        return ok;
+    }
+
+    private static bool TryMakeStrictRow(string raw,
+                                         out string strict,
+                                         out string report,
+                                         bool autoFix = true)
+    {
+        // Expect a JSON array [...] possibly with a trailing comma before ']'.
+        if (string.IsNullOrEmpty(raw)) { strict = "[]"; report = "[ROW] empty→[]"; return false; }
+
+        // Fast trim
+        int start = 0; while (start < raw.Length && char.IsWhiteSpace(raw[start])) start++;
+        int end = raw.Length - 1; while (end >= 0 && char.IsWhiteSpace(raw[end])) end--;
+
+        if (start > end) { strict = "[]"; report = "[ROW] whitespace only→[]"; return false; }
+
+        bool hasBracket = raw[start] == '[' && raw[end] == ']';
+        // Fix common ",]" case while preserving content inside quotes
+        bool removedTrailingComma = false;
+        if (hasBracket && autoFix)
+        {
+            // walk backward to the char before the closing ']'
+            int k = end - 1;
+            while (k >= start && char.IsWhiteSpace(raw[k])) k--;
+            if (k >= start && raw[k] == ',')
+            {
+                // make strict by removing that comma
+                var sb = new System.Text.StringBuilder(end - start + 1);
+                sb.Append(raw, start, k - start);     // everything before the comma
+                sb.Append(raw, k + 1, end - k);       // skip comma, keep ']'
+                strict = sb.ToString();
+                removedTrailingComma = true;
+            }
+            else
+            {
+                strict = raw.Substring(start, end - start + 1);
+            }
+        }
+        else
+        {
+            strict = raw.Substring(start, end - start + 1);
+        }
+
+        // Lightweight structural sweep: ensure brackets/quotes are balanced enough
+        int depth = 0; bool inStr = false; bool ok = true;
+        for (int i = 0; i < strict.Length; i++)
+        {
+            char c = strict[i];
+            if (inStr)
+            {
+                if (c == '\\') { i++; continue; } // skip escaped char
+                if (c == '\"') inStr = false;
+                continue;
+            }
+            if (c == '\"') { inStr = true; continue; }
+            if (c == '{') depth++;
+            else if (c == '}') { depth--; if (depth < 0) { ok = false; break; } }
+        }
+        if (inStr) ok = false; // unclosed string
+
+        // Final check: must start '[' end ']' and non-negative depth
+        ok = ok && strict.Length >= 2 && strict[0] == '[' && strict[^1] == ']';
+
+        report = $"[ROW] lenRaw={raw.Length}, lenStrict={strict.Length}, removedTrailingComma={removedTrailingComma}, depthOK={depth >= 0}, ok={ok}";
+        return ok;
+    }
+
+    #endregion
 }

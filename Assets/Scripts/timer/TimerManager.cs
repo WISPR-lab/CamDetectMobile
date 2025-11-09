@@ -143,38 +143,38 @@ public class TimerManager : MonoBehaviour
         yield return new WaitForSeconds(Mathf.Max(0f, delaySec));
         if (!timerActive) yield break;
 
-        bool? contDecision = null;
-        Exception err = null;
+        //bool? contDecision = null;
+        //Exception err = null;
 
-        // mark start
-        AlgoBegin("[post-action]");
+        //// mark start
+        //AlgoBegin("[post-action]");
 
-        yield return StartCoroutine(moveTracker.RunAlgoRealNowAsync(
-            useOneSecondStream: true,
-            autoFinalizeCapture: false,
-            saveInputs: false,
-            saveResult: false,
-            alsoCopyToDownloads: false,
-            onComplete: (result) => { contDecision = IsExperimentContinue(result); },
-            onError: (ex) => { err = ex; }
-        ));
+        //yield return StartCoroutine(moveTracker.RunAlgoRealNowAsync(
+        //    useOneSecondStream: true,
+        //    autoFinalizeCapture: false,
+        //    saveInputs: false,
+        //    saveResult: false,
+        //    alsoCopyToDownloads: false,
+        //    onComplete: (result) => { contDecision = IsExperimentContinue(result); },
+        //    onError: (ex) => { err = ex; }
+        //));
 
-        if (err != null)
-        {
-            AlgoEnd("[post-action]", ok: false);
-            hintText.text = "Algo error: " + err.Message;
-            Debug.LogError(err);
-            yield break;
-        }
+        //if (err != null)
+        //{
+        //    AlgoEnd("[post-action]", ok: false);
+        //    hintText.text = "Algo error: " + err.Message;
+        //    Debug.LogError(err);
+        //    yield break;
+        //}
 
-        // mark done
-        AlgoEnd("[post-action]");
+        //// mark done
+        //AlgoEnd("[post-action]");
 
-        if (contDecision == false)
-        {
-            EndExperiment();
-            yield break;
-        }
+        //if (contDecision == false)
+        //{
+        //    EndExperiment();
+        //    yield break;
+        //}
 
         afterActionCheckCo = null;
     }
@@ -236,39 +236,40 @@ public class TimerManager : MonoBehaviour
             ? "Evaluating results. Please wait..."
             : "Phase complete. Evaluating whether to continue...";
 
-        bool? contDecision = null;
-        Exception err = null;
+        // block out the calling and replace it with the clicking one
+        //bool? contDecision = null;
+        //Exception err = null;
 
-        // mark start
-        AlgoBegin("[phase-end]");
+        //// mark start
+        //AlgoBegin("[phase-end]");
 
-        yield return StartCoroutine(moveTracker.RunAlgoRealNowAsync(
-            useOneSecondStream: true,
-            autoFinalizeCapture: false,
-            saveInputs: true,     // optional
-            saveResult: true,     // optional
-            alsoCopyToDownloads: false,
-            onComplete: (result) => { contDecision = IsExperimentContinue(result); },
-            onError: (ex) => { err = ex; }
-        ));
+        //yield return StartCoroutine(moveTracker.RunAlgoRealNowAsync(
+        //    useOneSecondStream: true,
+        //    autoFinalizeCapture: false,
+        //    saveInputs: true,     // optional
+        //    saveResult: true,     // optional
+        //    alsoCopyToDownloads: false,
+        //    onComplete: (result) => { contDecision = IsExperimentContinue(result); },
+        //    onError: (ex) => { err = ex; }
+        //));
 
-        if (err != null)
-        {
-            AlgoEnd("[phase-end]", ok: false);
-            hintText.text = "Algo error: " + err.Message;
-            Debug.LogError(err);
-            phaseDecisionPending = false;
-            yield break;
-        }
+        //if (err != null)
+        //{
+        //    AlgoEnd("[phase-end]", ok: false);
+        //    hintText.text = "Algo error: " + err.Message;
+        //    Debug.LogError(err);
+        //    phaseDecisionPending = false;
+        //    yield break;
+        //}
 
-        // mark done
-        AlgoEnd("[phase-end]");
+        //// mark done
+        //AlgoEnd("[phase-end]");
 
-        if (contDecision == false)
-        {
-            EndExperiment();
-            yield break;
-        }
+        //if (contDecision == false)
+        //{
+        //    EndExperiment();
+        //    yield break;
+        //}
 
         // Continue to next phase (unchanged)
         float nextHintInterval = currentHintInterval * 2f;
