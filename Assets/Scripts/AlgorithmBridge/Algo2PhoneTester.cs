@@ -123,7 +123,7 @@ public class Algo2PhoneTester : MonoBehaviour
             autoFinalizeCapture: false,
             saveInputs: true,           // MovementTracker will save actionSignal & rowData
             saveResult: true,           // MovementTracker will save result
-            alsoCopyToDownloads: false, // keep false for speed; you can export later
+            alsoCopyToDownloads: false, 
             onComplete: (r) => { result = r; },
             onError: (ex) => { err = ex; }
         ));
@@ -165,96 +165,74 @@ public class Algo2PhoneTester : MonoBehaviour
     private IEnumerator RunFakeOnPhoneAsync()
     {
 #if UNITY_ANDROID && !UNITY_EDITOR
-        if (_busy) { Print("[FAKE] Busy..."); yield break; }
-        _busy = true;
+    if (_busy) { Print("[FAKE] Busy..."); yield break; }
+    _busy = true;
 
-        if (!movementTracker)
-        {
-            Print("[FAKE] MovementTracker missing.");
-            _busy = false;
-            yield break;
-        }
-
-        // ensure we have a fake provider
-        if (!fakeProvider)
-        {
-            var go = new GameObject("Algo2FakeDataProvider(Auto)");
-            fakeProvider = go.AddComponent<Algo2FakeDataProvider>();
-            fakeProvider.sniffCount   = fakeSniffCount;
-            fakeProvider.sniffStepMs  = fakeSniffStepMs;
-            fakeProvider.totalSeconds = fakeTotalSeconds;
-            fakeProvider.onSeconds    = fakeOnSeconds;
-            fakeProvider.offSeconds   = fakeOffSeconds;
-            fakeProvider.startWithOne = fakeStartWithOne;
-            fakeProvider.randomAction = fakeRandomAction;
-            fakeProvider.probOne      = fakeProbOne;
-            fakeProvider.randomSeed   = fakeSeed;
-        }
-
-        // SNAPSHOT fake inputs on main thread
-        string actionSnapshot = fakeProvider.BuildActionSignalStrict();
-        string rowSnapshot    = fakeProvider.BuildRowDataJsonStrict();
-
-        float t0 = Time.realtimeSinceStartup;
-        string result = string.Empty;
-        System.Exception err = null;
-
-        // Do the heavy part off the main thread
-        bool done = false;
-        Task<string> task = Task.Run(() =>
-        {
-            try
-            {
-                return Algo2Bridge.CallRunAlgorithmFromJson(
-                    actionSnapshot, rowSnapshot,
-                    movementTracker.binSizeSec,
-                    movementTracker.preSec,
-                    movementTracker.actSec,
-                    movementTracker.postSec,
-                    movementTracker.startPaddingSplitSec,
-                    movementTracker.testTimeShiftSec,
-                    movementTracker.endPaddingSec,
-                    movementTracker.manualNoActPeriodSec,
-                    movementTracker.maxLag,
-                    movementTracker.minPThreshold,
-                    movementTracker.minRequiredSpikes,
-                    movementTracker.earlyStopPatience,
-                    movementTracker.defaultIntervalSec,
-                    movementTracker.defaultNumActions
-                ) ?? string.Empty;
-            }
-            catch (System.Exception ex)
-            {
-                err = ex;
-                return string.Empty;
-            }
-            finally { done = true; }
-        });
-
-        while (!done) yield return null;
-        result = task.Result;
-        float dt = Time.realtimeSinceStartup - t0;
-
-        if (err != null)
-        {
-            Print("[FAKE] Error: " + err.Message);
-            if (savemsg_output) savemsg_output.text = "Save skipped due to error.";
-            _busy = false;
-            yield break;
-        }
-
-        // Save the exact fake snapshots + result (main thread, quick)
-        movementTracker.SaveAlgoInputsFromSnapshot(actionSnapshot, rowSnapshot, alsoCopyToDownloads: false);
-        movementTracker.SaveAlgoResultToLocal(result, alsoCopyToDownloads: false, filenameSuffix: "fake");
-        if (savemsg_output) savemsg_output.text = $"Saved under:\n{Application.persistentDataPath}/debug_dumps";
-
-        Print($"[FAKE] resultLen={SafeLen(result)}, took {dt:0.000}s\n{Trunc(result)}");
+    if (!movementTracker)
+    {
+        Print("[FAKE] MovementTracker missing.");
         _busy = false;
+        yield break;
+    }
+
+    // ensure we have a provider (or use a scene one)
+    if (!fakeProvider)
+    {
+        var go = new GameObject("Algo2FakeDataProvider(Auto)");
+        fakeProvider = go.AddComponent<Algo2FakeDataProvider>();
+
+        // Optional: seed defaults to mirror your old inspector fields
+        // (tweak or remove as you like)
+        fakeProvider.startPeriodSec = 300;
+        fakeProvider.actionSec      = 8;
+        fakeProvider.intervalSec    = 34;
+        fakeProvider.numActions     = 4;
+        fakeProvider.endPaddingSec  = 10;
+
+        fakeProvider.backgroundMacCount = 4000;
+        fakeProvider.primaryOnPerSec    = 40;
+        fakeProvider.primaryOffPerSec   = 2;
+        fakeProvider.backgroundPerSec   = 10;
+        fakeProvider.jitterMsPerEvent   = 12;
+        fakeProvider.randomSeed         = 1234;
+        // fakeProvider.targetTotalEvents = 0; // optional
+    }
+
+    float t0 = Time.realtimeSinceStartup;
+    string result = null;
+    Exception err = null;
+
+    yield return StartCoroutine(movementTracker.RunAlgoFakeNowAsync(
+        fake: fakeProvider,
+        saveInputs: true,
+        saveResult: true,
+        alsoCopyToDownloads: false,
+        onComplete: r => result = r,
+        onError: e => err = e,
+        resultLabel: "fake"
+    ));
+
+    float dt = Time.realtimeSinceStartup - t0;
+
+    if (err != null)
+    {
+        Print("[FAKE] Error: " + err.Message);
+        if (savemsg_output) savemsg_output.text = "Save skipped due to error.";
+        _busy = false;
+        yield break;
+    }
+
+    if (savemsg_output)
+        savemsg_output.text = $"Saved under:\n{Application.persistentDataPath}/debug_dumps";
+
+    Print($"[FAKE] resultLen={SafeLen(result)}, took {dt:0.000}s\n{Trunc(result)}");
+    _busy = false;
 #else
         Print("[FAKE] Not running: build to Android.");
         yield break;
 #endif
     }
+
 
     // ---- helpers ----
     private void Print(string msg)

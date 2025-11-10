@@ -214,7 +214,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         {
             usbBridge.SendString("SNIFF STOP");
             usbBridge.EndCapture();                // appends ']'
-            sniffBlobAtEnd = usbBridge.GetCaptured();
+            //sniffBlobAtEnd = usbBridge.GetCaptured();
         }
 
         // Optional debug dump
@@ -274,12 +274,6 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         return sb.ToString();
     }
 
-    private string BuildRowDataJsonRaw(bool autoFinalizeCapture = true)
-    {
-        if (!usbBridge) return string.Empty;
-        if (autoFinalizeCapture) usbBridge.EndCapture();  // idempotent
-        return usbBridge.GetCaptured();                   // e.g., [ {...}, {...}, ]
-    }
 
     // STRICT: trims trailing comma in CSV and the comma before ']' in JSON
     private static string TrimTrailingComma(string s)
@@ -306,22 +300,18 @@ public class MovementTracker : MonoBehaviour, IDragHandler
     private string BuildRowDataJsonStrict(bool autoFinalizeCapture = false)
     {
         if (!usbBridge) return "[]";
-
-        string raw;
         if (autoFinalizeCapture)
         {
             usbBridge.EndCapture();
-            raw = usbBridge.GetCaptured();
+            return TrimCommaBeforeClosingBracket(usbBridge.GetCaptured());
         }
         else
         {
-            // keep capturing, but take a closed, valid JSON snapshot
-            raw = usbBridge.GetCapturedSnapshot();
+            // keep capturing while we snapshot
+            return usbBridge.GetCapturedSnapshotFast();
         }
-
-        // Defensive: if something left a trailing comma before ']', trim it
-        return TrimCommaBeforeClosingBracket(raw);
     }
+
 
     #endregion
 
@@ -548,8 +538,8 @@ public class MovementTracker : MonoBehaviour, IDragHandler
      Action<Exception> onError = null,
      string resultLabel = null)                 // <— NEW: optional suffix like "phase1_end"
     {
-        if (_algoBusy) { Debug.LogWarning("[MovementTracker] Algo already running."); yield break; }
-        _algoBusy = true;
+        //if (_algoBusy) { Debug.LogWarning("[MovementTracker] Algo already running."); yield break; }
+        //_algoBusy = true;
 
         // 1) SNAPSHOT on main thread
         //string actionSnapshot, rowSnapshot;
@@ -574,7 +564,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         // If either is completely unusable, surface an error
         if (actionSnapshot.Length == 0 || rowSnapshot.Length < 2)
         {
-            _algoBusy = false;
+            //_algoBusy = false;
             onError?.Invoke(new Exception("Sanity check failed: empty action/row payload."));
             yield break;
         }
@@ -584,12 +574,6 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         int sPad = startPaddingSplitSec, tShift = testTimeShiftSec, ePad = endPaddingSec, noAct = manualNoActPeriodSec;
         int mLag = maxLag, minSpk = minRequiredSpikes, patience = earlyStopPatience, defInt = defaultIntervalSec, defNA = defaultNumActions;
         double pthr = minPThreshold;
-
-        // just before Task.Run(...)
-        var actdebug = actionSnapshot ?? "";
-        var row = rowSnapshot ?? "";
-        var actTail = Tail(actdebug, 12);
-        var rowTail = Tail(row, 12);
 
         
 
@@ -622,7 +606,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         if (task.IsFaulted)
         {
             var ex = task.Exception.Flatten().InnerException ?? task.Exception;
-            _algoBusy = false;
+            //_algoBusy = false;
             onError?.Invoke(ex);
             yield break;
         }
@@ -641,12 +625,12 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         catch (Exception saveEx)
         {
             // Surface save errors too (so you can see paths/permission issues)
-            _algoBusy = false;
+            //_algoBusy = false;
             onError?.Invoke(saveEx);
             yield break;
         }
 
-        _algoBusy = false;
+        //_algoBusy = false;
         onComplete?.Invoke(result);
     }
 
@@ -677,6 +661,100 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         string msg = $"[SaveAlgoInputsFromSnapshot]\n{actionPath}\n{rowPath}\n";
         Debug.Log(msg);
         return msg;
+    }
+
+    public IEnumerator RunAlgoFakeNowAsync(
+    Algo2FakeDataProvider fake,
+    bool saveInputs = true,
+    bool saveResult = true,
+    bool alsoCopyToDownloads = false,
+    Action<string> onComplete = null,
+    Action<Exception> onError = null,
+    string resultLabel = "fake")
+    {
+        if (fake == null) { onError?.Invoke(new ArgumentNullException(nameof(fake))); yield break; }
+        if (_algoBusy) { onError?.Invoke(new InvalidOperationException("[MovementTracker] Algo already running.")); yield break; }
+        _algoBusy = true;
+
+        // Build FAKE snapshots (strict)
+        string actRaw, rowRaw;
+        try
+        {
+            actRaw = fake.BuildActionSignalPhasedStrict();
+            rowRaw = fake.BuildRowDataJsonPhasedStrict();
+        }
+        catch (Exception e)
+        {
+            _algoBusy = false;
+            onError?.Invoke(e);
+            yield break;
+        }
+
+        // Sanity + auto-fix (reuses your helpers)
+        float tSanity0 = Time.realtimeSinceStartup;
+        bool actOk = TryMakeStrictAction(actRaw, out string actionSnapshot, out string actRep, autoFix: true);
+        bool rowOk = TryMakeStrictRow(rowRaw, out string rowSnapshot, out string rowRep, autoFix: true);
+        float tSanity = Time.realtimeSinceStartup - tSanity0;
+        Diag($"[FAKE/SANITY] {actRep}\n[FAKE/SANITY] {rowRep}\n[FAKE/SANITY] time={tSanity:0.000}s");
+
+        if (actionSnapshot.Length == 0 || rowSnapshot.Length < 2)
+        {
+            _algoBusy = false;
+            onError?.Invoke(new Exception("Sanity check failed: empty action/row payload."));
+            yield break;
+        }
+
+        // Cache params
+        int bin = binSizeSec, pre = preSec, act = actSec, post = postSec;
+        int sPad = startPaddingSplitSec, tShift = testTimeShiftSec, ePad = endPaddingSec, noAct = manualNoActPeriodSec;
+        int mLag = maxLag, minSpk = minRequiredSpikes, patience = earlyStopPatience, defInt = defaultIntervalSec, defNA = defaultNumActions;
+        double pthr = minPThreshold;
+
+        // Heavy work off main thread
+        var task = System.Threading.Tasks.Task.Run(() =>
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        AndroidJNI.AttachCurrentThread();
+        try
+        {
+#endif
+            return Algo2Bridge.CallRunAlgorithmFromJson(
+                actionSnapshot, rowSnapshot,
+                bin, pre, act, post, sPad, tShift, ePad, noAct,
+                mLag, pthr, minSpk, patience, defInt, defNA
+            ) ?? string.Empty;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        }
+        finally { try { AndroidJNI.DetachCurrentThread(); } catch { } }
+#endif
+        });
+
+        while (!task.IsCompleted) yield return null;
+
+        if (task.IsFaulted)
+        {
+            var ex = task.Exception.Flatten().InnerException ?? task.Exception;
+            _algoBusy = false;
+            onError?.Invoke(ex);
+            yield break;
+        }
+
+        string result = task.Result ?? string.Empty;
+
+        try
+        {
+            if (saveInputs) SaveAlgoInputsFromSnapshot(actionSnapshot, rowSnapshot, alsoCopyToDownloads);
+            if (saveResult) SaveAlgoResultToLocal(result, alsoCopyToDownloads, resultLabel);
+        }
+        catch (Exception saveEx)
+        {
+            _algoBusy = false;
+            onError?.Invoke(saveEx);
+            yield break;
+        }
+
+        _algoBusy = false;
+        onComplete?.Invoke(result);
     }
 
 

@@ -23,10 +23,12 @@ public class UsbBridgeClient : MonoBehaviour
     private readonly StringBuilder _sb = new StringBuilder(16384);
 
     // ==== RAW CAPTURE (export) ====
-    private readonly StringBuilder _capture = new StringBuilder(5_000_000);
+    private StringBuilder _capture = new StringBuilder(1_000_000);
+    private StringBuilder _spare = new StringBuilder(1_000_000);
     private readonly object _capLock = new object();
     private bool _capturing = false;
-    private bool _captureOpen = false; // between '[' and ']'
+    private bool _captureOpen = false;
+
 
     void Awake()
     {
@@ -71,7 +73,8 @@ public class UsbBridgeClient : MonoBehaviour
             var callback = new RFUsbLineOnlyProxy(
                 line =>
                 {
-                    UI($"[USB] RX: {line}");
+                    // disable it for performance
+                    //UI($"[USB] RX: {line}");
                     AppendToCapture(line);
                 }
             );
@@ -163,21 +166,115 @@ public class UsbBridgeClient : MonoBehaviour
 
     private void AppendToCapture(string line)
     {
+        if (!_capturing) return;
+        if (line == null) line = string.Empty;
+
+        // Normalize before locking (avoid doing this in the critical section)
+        line = line.Replace("\r\n", "\n");
+        var parts = line.Split('\n');
+
         lock (_capLock)
         {
-            if (!_capturing) return;
-            // Normalize line breaks to single line items
-            if (line == null) line = string.Empty;
-            line = line.Replace("\r\n", "\n");
-            var parts = line.Split('\n');
+            // Keep the critical section short: just append
             foreach (var p in parts)
             {
-                // Append item + comma (as requested)
                 _capture.Append(p);
-                _capture.Append(',');   // will leave a trailing comma before ']'
+                _capture.Append(','); // one JSON item per line, comma-separated
             }
         }
     }
+
+    /// <summary>
+    /// Swap out the active buffer and immediately continue capturing in a fresh one.
+    /// Trailing comma is trimmed on the snapshot OUTSIDE the lock.
+    /// Returns a CLOSED JSON array string (e.g., "[{...},{...}]").
+    /// </summary>
+    public string GetCapturedSnapshotFast()
+    {
+        StringBuilder snap;
+
+        lock (_capLock)
+        {
+            // Swap active and spare buffers in O(1)
+            snap = _capture;
+            _capture = _spare ?? new StringBuilder(Math.Max(1024, snap.Capacity));
+            _capture.Length = 0;
+            _capture.Append('[');
+            _captureOpen = true;
+            _capturing = true;
+        }
+
+        // Post-process snapshot OUTSIDE the lock
+        if (snap.Length == 0)
+        {
+            // put it back in the pool and return "[]"
+            lock (_capLock)
+            {
+                _spare = snap;
+                _spare.Length = 0;
+            }
+            return "[]";
+        }
+
+        // If last char is comma, drop it; then ensure we close with ']'
+        if (snap[snap.Length - 1] == ',') snap.Length -= 1;
+        if (snap[snap.Length - 1] != ']') snap.Append(']');
+
+        string json = snap.ToString(); // One copy here, but no lock held during it
+
+        // Recycle the snapshot builder for next time
+        lock (_capLock)
+        {
+            _spare = snap;
+            _spare.Length = 0; // clear for reuse
+        }
+
+        return json;
+    }
+
+    public void GetCapturedSnapshotFastTest()
+    {
+        StringBuilder snap;
+
+        lock (_capLock)
+        {
+            // Swap active and spare buffers in O(1)
+            snap = _capture;
+            _capture = _spare ?? new StringBuilder(Math.Max(1024, snap.Capacity));
+            _capture.Length = 0;
+            _capture.Append('[');
+            _captureOpen = true;
+            _capturing = true;
+        }
+
+        // Post-process snapshot OUTSIDE the lock
+        if (snap.Length == 0)
+        {
+            // put it back in the pool and return "[]"
+            lock (_capLock)
+            {
+                _spare = snap;
+                _spare.Length = 0;
+            }
+            return;
+        }
+
+        // If last char is comma, drop it; then ensure we close with ']'
+        if (snap[snap.Length - 1] == ',') snap.Length -= 1;
+        if (snap[snap.Length - 1] != ']') snap.Append(']');
+
+        string json = snap.ToString(); // One copy here, but no lock held during it
+
+        // Recycle the snapshot builder for next time
+        lock (_capLock)
+        {
+            _spare = snap;
+            _spare.Length = 0; // clear for reuse
+        }
+
+        return;
+    }
+
     public bool IsCapturing
     {
         get { lock (_capLock) return _capturing; }

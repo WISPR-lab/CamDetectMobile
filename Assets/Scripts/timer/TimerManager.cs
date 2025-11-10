@@ -69,8 +69,8 @@ public class TimerManager : MonoBehaviour
     private void BeginTimer()
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        starttimeText.text = "start: " + now.ToString();
-        Debug.Log($"[Timer] Start @ {now}");
+        //starttimeText.text = "start: " + now.ToString();
+        //Debug.Log($"[Timer] Start @ {now}");
 
         // parse initial hint interval (default 34s)
         if (!float.TryParse(intervalInputField.text, out currentHintInterval) || currentHintInterval <= 0f)
