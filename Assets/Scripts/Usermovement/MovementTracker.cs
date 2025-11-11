@@ -92,7 +92,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
 
     [Header("Algo Input Debug")]
     public TextMeshProUGUI diagTMP;      // drag a TMP here in the Inspector
-    [Range(1, 200)] public int diagMaxLines = 30;
+    [Range(1, 200)] public int diagMaxLines = 7;
 
     private readonly System.Collections.Generic.Queue<string> _diagLines
         = new System.Collections.Generic.Queue<string>();
@@ -303,14 +303,15 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         if (autoFinalizeCapture)
         {
             usbBridge.EndCapture();
-            return TrimCommaBeforeClosingBracket(usbBridge.GetCaptured());
+            return usbBridge.GetCaptured(); 
         }
         else
         {
-            // keep capturing while we snapshot
-            return usbBridge.GetCapturedSnapshotFast();
+            // Full snapshot since BeginCapture, include live tail
+            return usbBridge.GetCapturedSnapshotFull();
         }
     }
+
 
 
     #endregion
@@ -765,15 +766,10 @@ public class MovementTracker : MonoBehaviour, IDragHandler
     {
         // timestamp the line
         string line = $"[{DateTime.Now:HH:mm:ss}] {msg}";
-        _diagLines.Enqueue(line);
-        while (_diagLines.Count > diagMaxLines) _diagLines.Dequeue();
 
         if (diagTMP)
         {
-            // rebuild (cheap: at most diagMaxLines lines)
-            var sb = new System.Text.StringBuilder(2048);
-            foreach (var l in _diagLines) sb.AppendLine(l);
-            diagTMP.text = sb.ToString();
+            diagTMP.text = line;
         }
     }
 

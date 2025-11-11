@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using TMPro;
 using UnityEngine;
@@ -28,6 +29,15 @@ public class UsbBridgeClient : MonoBehaviour
     private readonly object _capLock = new object();
     private bool _capturing = false;
     private bool _captureOpen = false;
+
+
+    // ==== FULL SNAPSHOT (append-only copy; never swaps) ====
+    private StringBuilder _fullCopy = new StringBuilder(1_000_000);
+    private int _fullCursor = 0; // number of chars from _capture that have been copied into _fullCopy
+
+    // ---- Streaming JSON object assembler (for rowData) ----
+    private readonly StringBuilder _objBuf = new StringBuilder(64 * 1024);
+    private const int OBJBUF_SOFT_LIMIT = 8 * 1024 * 1024; // 8MB guard
 
 
     void Awake()
@@ -126,12 +136,22 @@ public class UsbBridgeClient : MonoBehaviour
     {
         lock (_capLock)
         {
-            if (clearFirst) _capture.Length = 0;
+            if (clearFirst)
+            {
+                _capture.Length = 0;
+                _fullCopy.Length = 0;
+                _fullCursor = 0;
+            }
+            _objBuf.Length = 0;          // <-- add this
             _capture.Append('[');
+            if (_fullCopy.Length == 0) _fullCopy.Append('[');
             _capturing = true;
             _captureOpen = true;
+            _fullCursor = _capture.Length;  // typically 1
         }
     }
+
+
 
     /// <summary>Stop buffering RX lines. Writes ']' at the end.</summary>
     public void EndCapture()
@@ -146,6 +166,56 @@ public class UsbBridgeClient : MonoBehaviour
             }
         }
     }
+    /// <summary>
+    /// Returns the FULL JSON array from BeginCapture() up to "now",
+    /// without disturbing _capture. Internally keeps an open array
+    /// string in _fullCopy and only appends the new slice of _capture
+    /// since the last call.
+    /// </summary>
+    public string GetCapturedSnapshotFull()
+    {
+        int end;
+        string slice = null;
+
+        lock (_capLock)
+        {
+            if (_capture.Length == 0)
+            {
+                // No capture yet; make sure copy at least has an open bracket
+                if (_fullCopy.Length == 0) _fullCopy.Append('[');
+                // Return a closed empty array from the copy
+                var empty = new StringBuilder(2);
+                empty.Append('[').Append(']');
+                return empty.ToString();
+            }
+
+            // Don't copy the final ']' if EndCapture has been called
+            end = _capture[_capture.Length - 1] == ']' ? _capture.Length - 1 : _capture.Length;
+
+            // Safety: if something reset capture, clamp cursor
+            if (_fullCursor < 0 || _fullCursor > end) _fullCursor = 1; // skip '['
+
+            int count = end - _fullCursor;
+            if (count > 0)
+            {
+                // Copy just the delta since last time
+                slice = _capture.ToString(_fullCursor, count);
+                _fullCopy.Append(slice);
+                _fullCursor = end;
+            }
+        }
+
+        // Build a CLOSED snapshot to return (do NOT mutate _fullCopy)
+        var ret = new StringBuilder(_fullCopy.Length + 1);
+        ret.Append(_fullCopy);
+        if (ret.Length == 0) { ret.Append("[]"); return ret.ToString(); }
+
+        // Trim trailing comma if present, then close with ']'
+        if (ret[ret.Length - 1] == ',') ret.Length -= 1;
+        if (ret[ret.Length - 1] != ']') ret.Append(']');
+        return ret.ToString();
+    }
+
 
     /// <summary>Return the capture buffer as-is (with brackets if EndCapture() was called).</summary>
     public string GetCaptured()
@@ -164,25 +234,97 @@ public class UsbBridgeClient : MonoBehaviour
         }
     }
 
-    private void AppendToCapture(string line)
+    private void AppendToCapture(string chunk)
     {
-        if (!_capturing) return;
-        if (line == null) line = string.Empty;
-
-        // Normalize before locking (avoid doing this in the critical section)
-        line = line.Replace("\r\n", "\n");
-        var parts = line.Split('\n');
+        if (!_capturing || string.IsNullOrEmpty(chunk)) return;
+        chunk = chunk.Replace("\r\n", "\n").Replace('\r', '\n');
 
         lock (_capLock)
         {
-            // Keep the critical section short: just append
-            foreach (var p in parts)
+            // A) append new bytes
+            _objBuf.Append(chunk);
+
+            // B) scan inside the lock
+            var complete = new List<(int from, int len)>(32);
+            string raw = _objBuf.ToString();                 // snapshot while locked
+            int tailStart = FindCompleteObjects(raw, complete);
+
+            // C) move complete objects to _capture
+            for (int i = 0; i < complete.Count; i++)
             {
-                _capture.Append(p);
-                _capture.Append(','); // one JSON item per line, comma-separated
+                var (from, len) = complete[i];
+                _capture.Append(raw, from, len);
+                _capture.Append(',');
             }
+
+            // D) keep only the unconsumed tail; DO NOT Clear() (would drop new bytes)
+            if (tailStart > 0)
+                _objBuf.Remove(0, tailStart);
+
+            // guard mega tails
+            if (_objBuf.Length > OBJBUF_SOFT_LIMIT)
+                _objBuf.Length = 0; // drop pathological garbage to avoid OOM
         }
     }
+
+
+    /// <summary>
+    /// Scans 's' for complete top-level JSON objects `{ ... }`.
+    /// Returns the start index of the remaining tail (incomplete part).
+    /// </summary>
+    private static int FindCompleteObjects(string s, List<(int from, int len)> outObjects)
+    {
+        if (string.IsNullOrEmpty(s)) return 0;
+
+        bool inString = false;
+        bool escape = false;
+        int depth = 0;
+
+        int objStart = -1;
+        int lastConsumed = 0;
+
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+
+            if (inString)
+            {
+                if (escape) { escape = false; continue; }
+                if (c == '\\') { escape = true; continue; }
+                if (c == '"') { inString = false; }
+                continue;
+            }
+
+            if (c == '"') { inString = true; continue; }
+            if (c == '{')
+            {
+                if (depth == 0) objStart = i;
+                depth++;
+                continue;
+            }
+            if (c == '}')
+            {
+                if (depth > 0)
+                {
+                    depth--;
+                    if (depth == 0 && objStart >= 0)
+                    {
+                        int len = i - objStart + 1;
+                        outObjects.Add((objStart, len));
+                        lastConsumed = i + 1;
+                        objStart = -1;
+                    }
+                }
+                continue;
+            }
+            // other chars ignored
+        }
+
+        // tail starts at lastConsumed (everything after last complete object)
+        return lastConsumed;
+    }
+
+
 
     /// <summary>
     /// Swap out the active buffer and immediately continue capturing in a fresh one.
