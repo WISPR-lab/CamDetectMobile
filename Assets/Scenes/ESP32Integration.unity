@@ -2646,6 +2646,13 @@ MonoBehaviour:
   unitsPerMeter: 100
   lineThickness: 5
   lineColor: {r: 0, g: 0, b: 0, a: 1}
+  hasDoor: 1
+  doorWall: 3
+  doorWidthMeters: 0.9
+  doorCenterMeters: 3.5
+  doorMatchesWallThickness: 0
+  doorThicknessPixels: 15
+  doorColor: {r: 0.1, g: 0.6, b: 0.9, a: 1}
 --- !u!1 &633712517
 GameObject:
   m_ObjectHideFlags: 0
