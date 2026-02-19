@@ -998,6 +998,7 @@ GameObject:
   - component: {fileID: 316116088}
   - component: {fileID: 316116087}
   - component: {fileID: 316116086}
+  - component: {fileID: 316116089}
   m_Layer: 5
   m_Name: UserRepresent
   m_TagString: Untagged
@@ -1031,7 +1032,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 316116084}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: b20ad51215212674790b7d9ba8c11817, type: 3}
   m_Name: 
@@ -1040,7 +1041,29 @@ MonoBehaviour:
   confirmButton: {fileID: 1465525133}
   endButton: {fileID: 113132072}
   instructionText: {fileID: 1712079739}
+  usbBridge: {fileID: 0}
   recordInterval: 0.1
+  algoResultText: {fileID: 0}
+  binSizeSec: 1
+  preSec: 3
+  actSec: 8
+  postSec: 30
+  startPaddingSplitSec: 0
+  testTimeShiftSec: 0
+  endPaddingSec: 0
+  manualNoActPeriodSec: 0
+  maxLag: 10
+  minPThreshold: 0.05
+  minRequiredSpikes: 3
+  earlyStopPatience: 5
+  defaultIntervalSec: 30
+  defaultNumActions: 4
+  inRoomFlagsText: {fileID: 0}
+  autoPrintInRoomFlags: 0
+  debugRefreshInterval: 0.5
+  debugLastN: 120
+  diagTMP: {fileID: 0}
+  diagMaxLines: 7
 --- !u!114 &316116087
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1079,6 +1102,20 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 316116084}
   m_CullTransparentMesh: 1
+--- !u!114 &316116089
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 316116084}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1deab62fcf1489442b13e10d3361fe30, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  roomRenderer: {fileID: 564933252}
+  recordInterval: 0.1
 --- !u!1 &378274674
 GameObject:
   m_ObjectHideFlags: 0
@@ -1734,6 +1771,13 @@ MonoBehaviour:
   unitsPerMeter: 100
   lineThickness: 5
   lineColor: {r: 0, g: 0, b: 0, a: 1}
+  hasDoor: 1
+  doorWall: 2
+  doorWidthMeters: 0.9
+  doorCenterMeters: 1
+  doorMatchesWallThickness: 0
+  doorThicknessPixels: 8
+  doorColor: {r: 0.1, g: 0.6, b: 0.9, a: 1}
 --- !u!1 &633712517
 GameObject:
   m_ObjectHideFlags: 0
@@ -2383,8 +2427,11 @@ MonoBehaviour:
   startButton: {fileID: 1465525133}
   finishButton: {fileID: 879372678}
   maxCooldown: 10
-  experimentEndDelay: 10
+  endPadding: 10
+  postActionAlgoDelay: 10
+  algoPollInterval: 1
   moveTracker: {fileID: 316116086}
+  algoStatusText: {fileID: 0}
 --- !u!1 &1354540554
 GameObject:
   m_ObjectHideFlags: 0
