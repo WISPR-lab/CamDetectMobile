@@ -76,7 +76,7 @@ public class MonitorServerClient : MonoBehaviour
     public string baseUrl = "http://192.168.0.156:8000";
 
     [Header("Timeout")]
-    public int timeoutSeconds = 60;
+    public int timeoutSeconds = 300;
 
     public IEnumerator Health(Action<bool, string> cb)
     {
@@ -135,6 +135,36 @@ public class MonitorServerClient : MonoBehaviour
             cb(true, req.downloadHandler.text);
     }
 
+
+    // upload rowdata.json
+    public IEnumerator UploadSignals(
+    string sessionId,
+    string metadataJson,
+    byte[] actionBin,
+    byte[] networkBin,
+    string rowJson,                 // NEW
+    Action<bool, string> cb)
+    {
+        var form = new WWWForm();
+        form.AddField("metadata_json", metadataJson);
+
+        form.AddBinaryData("files", actionBin, "action.bin", "application/octet-stream");
+        form.AddBinaryData("files", networkBin, "network.bin", "application/octet-stream");
+
+        // NEW: upload rowData.json
+        if (!string.IsNullOrEmpty(rowJson))
+            form.AddBinaryData("files", Encoding.UTF8.GetBytes(rowJson), "rowData.json", "application/json");
+
+        using var req = UnityWebRequest.Post($"{baseUrl}/v1/sessions/{sessionId}/upload", form);
+        req.timeout = timeoutSeconds;
+
+        yield return req.SendWebRequest();
+        if (req.result != UnityWebRequest.Result.Success)
+            cb(false, req.downloadHandler.text);
+        else
+            cb(true, req.downloadHandler.text);
+    }
+
     public IEnumerator Analyze(string sessionId, Action<bool, string> cb)
     {
         using var req = new UnityWebRequest($"{baseUrl}/v1/sessions/{sessionId}/analyze", "POST");
@@ -159,6 +189,18 @@ public class MonitorServerClient : MonoBehaviour
         else
             cb(true, req.downloadHandler.text);
     }
+
+    public bool TryUpdateSharedMacStateFromResultsJson(string resultsJson, out string error)
+    {
+        error = null;
+
+        if (!TryExtractClfSpikeMacs(resultsJson, out var monitoringMacs, out var tbdMacs, out error))
+            return false;
+
+        MonitoringSharedState.UpdateFromServer(monitoringMacs, tbdMacs);
+        return true;
+    }
+
 
     public bool TryExtractClfSpikeMacs(string resultsJson,
                                       out List<string> monitoringMacs,
@@ -213,4 +255,77 @@ public class MonitorServerClient : MonoBehaviour
 
         return true;
     }
+
+    private static bool IsTerminalStatus(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return false;
+        s = s.Trim().ToLowerInvariant();
+        return s == "done" || s == "ok" || s == "complete" || s == "completed" || s == "success";
+    }
+
+    private static bool IsPendingStatus(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return true; // treat missing as pending
+        s = s.Trim().ToLowerInvariant();
+        return s == "pending" || s == "running" || s == "processing" || s == "queued" || s == "started";
+    }
+
+    /// Poll /results until terminal status or timeout.
+    /// Returns (ok=true, msg=full results json) on success.
+    public IEnumerator PollResultsUntilReady(
+        string sessionId,
+        float timeoutSec,
+        float pollIntervalSec,
+        Action<bool, string> cb)
+    {
+        float t0 = Time.realtimeSinceStartup;
+
+        while (true)
+        {
+            // timeout
+            if (Time.realtimeSinceStartup - t0 > timeoutSec)
+            {
+                cb(false, $"Timeout waiting for results after {timeoutSec:0}s");
+                yield break;
+            }
+
+            bool got = false;
+            string json = "";
+            yield return GetResults(sessionId, (ok, msg) =>
+            {
+                got = ok;
+                json = msg;
+            });
+
+            if (!got)
+            {
+                // treat transient errors as retryable until timeout
+                yield return new WaitForSeconds(pollIntervalSec);
+                continue;
+            }
+
+            // Try to parse status from json
+            ResultsResponseDTO dto = null;
+            try { dto = JsonUtility.FromJson<ResultsResponseDTO>(json); } catch { }
+
+            string status = dto != null ? dto.status : null;
+
+            if (IsTerminalStatus(status))
+            {
+                cb(true, json);
+                yield break;
+            }
+
+            if (!IsPendingStatus(status))
+            {
+                // unknown / error status, stop
+                cb(false, $"Non-pending status='{status ?? "null"}' with body: {json}");
+                yield break;
+            }
+
+            // still pending
+            yield return new WaitForSeconds(pollIntervalSec);
+        }
+    }
+
 }

@@ -249,13 +249,36 @@ public class UsbBridgeClient : MonoBehaviour
             string raw = _objBuf.ToString();                 // snapshot while locked
             int tailStart = FindCompleteObjects(raw, complete);
 
-            // C) move complete objects to _capture
+            // C) move complete objects to _capture (with TBD filtering)
             for (int i = 0; i < complete.Count; i++)
             {
                 var (from, len) = complete[i];
-                _capture.Append(raw, from, len);
-                _capture.Append(',');
+
+                // If clfspike never ran, keep everything.
+                // If clfspike has run, keep only packets whose frame.sa is in TBD.
+                if (!MonitoringSharedState.HasExecutedClfSpikeOnce)
+                {
+                    _capture.Append(raw, from, len);
+                    _capture.Append(',');
+                    continue;
+                }
+
+                // Extract "sa" quickly from this JSON object slice
+                if (TryExtractSaFromJsonObjectSlice(raw, from, len, out var sa))
+                {
+                    if (MonitoringSharedState.AllowPacketFromSender(sa))
+                    {
+                        _capture.Append(raw, from, len);
+                        _capture.Append(',');
+                    }
+                }
+                else
+                {
+                    // If can't parse SA, drop it once filtering is active (sa is required for TBD tracking)
+                    // If you'd rather keep unknowns, change this behavior.
+                }
             }
+
 
             // D) keep only the unconsumed tail; DO NOT Clear() (would drop new bytes)
             if (tailStart > 0)
@@ -503,6 +526,33 @@ public class UsbBridgeClient : MonoBehaviour
         for (int i = 0; i < _ring.Length; i++) _ring[i] = null;
         if (logText) logText.text = string.Empty;
     }
+
+    private static bool TryExtractSaFromJsonObjectSlice(string s, int from, int len, out string sa)
+    {
+        sa = null;
+        if (string.IsNullOrEmpty(s) || len <= 0) return false;
+
+        // We search within the object substring range [from, from+len)
+        int end = from + len;
+
+        // Look for: "sa":"AA:BB:..."
+        // This assumes your schema always uses "frame":{"...","sa":"..."}
+        // and that "sa" appears only once. (Good for your rowData.)
+        const string key = "\"sa\":\"";
+
+        int k = s.IndexOf(key, from, end - from, StringComparison.Ordinal);
+        if (k < 0) return false;
+
+        int v0 = k + key.Length;
+        if (v0 >= end) return false;
+
+        int v1 = s.IndexOf('"', v0, end - v0);
+        if (v1 < 0) return false;
+
+        sa = s.Substring(v0, v1 - v0);
+        return !string.IsNullOrEmpty(sa);
+    }
+
 
 #if UNITY_EDITOR
     /// <summary>
