@@ -28,11 +28,24 @@ public class AnalyzeResponse
     public string message;
 }
 
-// =====================
-// NEW: Results DTOs
-// =====================
+[Serializable]
+public class SnifferStartRequestDTO
+{
+    public string @interface;
+}
 
-// Top-level /results response
+[Serializable]
+public class SnifferStatusResponseDTO
+{
+    public string status;
+    public string message;
+    public string @interface;
+    public string capture_path;
+    public int pid;
+    public string started_at;
+    public string stopped_at;
+}
+
 [Serializable]
 public class ResultsResponseDTO
 {
@@ -52,8 +65,6 @@ public class DeviceDTO
 {
     public string device_id;
 
-    // JsonUtility doesn't support arbitrary dictionaries,
-    // so we only model what we need: "ClfSpike"
     public AlgorithmsDTO algorithms;
 }
 
@@ -66,14 +77,13 @@ public class AlgorithmsDTO
 [Serializable]
 public class AlgoOutDTO
 {
-    public string monitoring; // "Monitoring" / "Not Monitoring" / "TBD"
-    // public object details; // omit unless you need it
+    public string monitoring;
 }
 
 public class MonitorServerClient : MonoBehaviour
 {
     [Header("Server")]
-    public string baseUrl = "http://192.168.0.156:8000";
+    public string baseUrl = "http://192.168.0.245:8000";
 
     [Header("Timeout")]
     public int timeoutSeconds = 300;
@@ -85,7 +95,7 @@ public class MonitorServerClient : MonoBehaviour
         yield return req.SendWebRequest();
 
         if (req.result != UnityWebRequest.Result.Success)
-            cb(false, req.error);
+            cb(false, ReadErrorBody(req));
         else
             cb(true, req.downloadHandler.text);
     }
@@ -104,7 +114,7 @@ public class MonitorServerClient : MonoBehaviour
         yield return req.SendWebRequest();
         if (req.result != UnityWebRequest.Result.Success)
         {
-            cb(false, req.error);
+            cb(false, ReadErrorBody(req));
             yield break;
         }
 
@@ -112,55 +122,64 @@ public class MonitorServerClient : MonoBehaviour
         cb(true, resp.session_id);
     }
 
-    public IEnumerator UploadSignals(
-        string sessionId,
-        string metadataJson,
-        byte[] actionBin,
-        byte[] networkBin,
-        Action<bool, string> cb)
+    public IEnumerator StartSniffer(Action<bool, string> cb, string interfaceName = null)
     {
-        var form = new WWWForm();
-        form.AddField("metadata_json", metadataJson);
+        yield return StartSniffing(cb, interfaceName);
+    }
 
-        form.AddBinaryData("files", actionBin, "action.bin", "application/octet-stream");
-        form.AddBinaryData("files", networkBin, "network.bin", "application/octet-stream");
+    public IEnumerator StartSniffing(Action<bool, string> cb, string interfaceName = null)
+    {
+        var body = new SnifferStartRequestDTO { @interface = interfaceName };
+        string json = JsonUtility.ToJson(body);
 
-        using var req = UnityWebRequest.Post($"{baseUrl}/v1/sessions/{sessionId}/upload", form);
+        using var req = new UnityWebRequest($"{baseUrl}/v1/sniffer/start", "POST");
         req.timeout = timeoutSeconds;
+        req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
+        req.downloadHandler = new DownloadHandlerBuffer();
+        req.SetRequestHeader("Content-Type", "application/json");
 
         yield return req.SendWebRequest();
         if (req.result != UnityWebRequest.Result.Success)
-            cb(false, req.downloadHandler.text);
+            cb(false, ReadErrorBody(req));
         else
             cb(true, req.downloadHandler.text);
     }
 
+    public IEnumerator StopSniffer(Action<bool, string> cb)
+    {
+        yield return StopSniffing(cb);
+    }
 
-    // upload rowdata.json
-    public IEnumerator UploadSignals(
-    string sessionId,
-    string metadataJson,
-    byte[] actionBin,
-    byte[] networkBin,
-    string rowJson,                 // NEW
-    Action<bool, string> cb)
+    public IEnumerator StopSniffing(Action<bool, string> cb)
+    {
+        using var req = new UnityWebRequest($"{baseUrl}/v1/sniffer/stop", "POST");
+        req.timeout = timeoutSeconds;
+        req.uploadHandler = new UploadHandlerRaw(Array.Empty<byte>());
+        req.downloadHandler = new DownloadHandlerBuffer();
+
+        yield return req.SendWebRequest();
+        if (req.result != UnityWebRequest.Result.Success)
+            cb(false, ReadErrorBody(req));
+        else
+            cb(true, req.downloadHandler.text);
+    }
+
+    public IEnumerator UploadActionSignal(
+        string sessionId,
+        string metadataJson,
+        byte[] actionBin,
+        Action<bool, string> cb)
     {
         var form = new WWWForm();
         form.AddField("metadata_json", metadataJson);
-
         form.AddBinaryData("files", actionBin, "action.bin", "application/octet-stream");
-        form.AddBinaryData("files", networkBin, "network.bin", "application/octet-stream");
-
-        // NEW: upload rowData.json
-        if (!string.IsNullOrEmpty(rowJson))
-            form.AddBinaryData("files", Encoding.UTF8.GetBytes(rowJson), "rowData.json", "application/json");
 
         using var req = UnityWebRequest.Post($"{baseUrl}/v1/sessions/{sessionId}/upload", form);
         req.timeout = timeoutSeconds;
 
         yield return req.SendWebRequest();
         if (req.result != UnityWebRequest.Result.Success)
-            cb(false, req.downloadHandler.text);
+            cb(false, ReadErrorBody(req));
         else
             cb(true, req.downloadHandler.text);
     }
@@ -173,7 +192,7 @@ public class MonitorServerClient : MonoBehaviour
         yield return req.SendWebRequest();
 
         if (req.result != UnityWebRequest.Result.Success)
-            cb(false, req.downloadHandler.text);
+            cb(false, ReadErrorBody(req));
         else
             cb(true, req.downloadHandler.text);
     }
@@ -185,7 +204,7 @@ public class MonitorServerClient : MonoBehaviour
         yield return req.SendWebRequest();
 
         if (req.result != UnityWebRequest.Result.Success)
-            cb(false, req.downloadHandler.text);
+            cb(false, ReadErrorBody(req));
         else
             cb(true, req.downloadHandler.text);
     }
@@ -244,7 +263,6 @@ public class MonitorServerClient : MonoBehaviour
             var status = spike != null ? spike.monitoring : null;
             if (string.IsNullOrEmpty(status)) continue;
 
-            // Normalize (just in case)
             status = status.Trim();
 
             if (status.Equals("Monitoring", StringComparison.OrdinalIgnoreCase))
@@ -270,8 +288,6 @@ public class MonitorServerClient : MonoBehaviour
         return s == "pending" || s == "running" || s == "processing" || s == "queued" || s == "started";
     }
 
-    /// Poll /results until terminal status or timeout.
-    /// Returns (ok=true, msg=full results json) on success.
     public IEnumerator PollResultsUntilReady(
         string sessionId,
         float timeoutSec,
@@ -282,7 +298,6 @@ public class MonitorServerClient : MonoBehaviour
 
         while (true)
         {
-            // timeout
             if (Time.realtimeSinceStartup - t0 > timeoutSec)
             {
                 cb(false, $"Timeout waiting for results after {timeoutSec:0}s");
@@ -299,12 +314,10 @@ public class MonitorServerClient : MonoBehaviour
 
             if (!got)
             {
-                // treat transient errors as retryable until timeout
                 yield return new WaitForSeconds(pollIntervalSec);
                 continue;
             }
 
-            // Try to parse status from json
             ResultsResponseDTO dto = null;
             try { dto = JsonUtility.FromJson<ResultsResponseDTO>(json); } catch { }
 
@@ -318,14 +331,20 @@ public class MonitorServerClient : MonoBehaviour
 
             if (!IsPendingStatus(status))
             {
-                // unknown / error status, stop
                 cb(false, $"Non-pending status='{status ?? "null"}' with body: {json}");
                 yield break;
             }
 
-            // still pending
             yield return new WaitForSeconds(pollIntervalSec);
         }
+    }
+
+    private static string ReadErrorBody(UnityWebRequest req)
+    {
+        if (req == null) return "Unknown request error";
+        if (!string.IsNullOrEmpty(req.downloadHandler?.text))
+            return req.downloadHandler.text;
+        return string.IsNullOrEmpty(req.error) ? "Unknown request error" : req.error;
     }
 
 }

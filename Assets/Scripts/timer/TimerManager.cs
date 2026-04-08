@@ -3,8 +3,8 @@ using UnityEngine.UI;
 using TMPro;
 using System.Collections;
 using System;
-using System.Text;
 using System.Collections.Generic;
+using System.Globalization;
 
 public class TimerManager : MonoBehaviour
 {
@@ -25,8 +25,10 @@ public class TimerManager : MonoBehaviour
 
     [Header("Trackers / Services")]
     public ActionSignalRecorder actionRecorder;
-    public Esp32CaptureService esp32Sniffer;
     public MonitorServerClient serverClient;
+
+    [Header("Server Capture")]
+    public string sniffingInterface;
 
     [Header("Monitoring UI")]
     public TextMeshProUGUI monitoringMacsText;   // displays monitoring list
@@ -47,6 +49,8 @@ public class TimerManager : MonoBehaviour
     private float currentHintInterval;
     private float startTime;
     private float nextEventTime;
+    private long experimentStartUnixMs;
+    private string currentSessionId;
 
     private Coroutine afterActionCheckCo;
 
@@ -117,8 +121,6 @@ public class TimerManager : MonoBehaviour
     // ------------------ Lifecycle control ------------------
     private void BeginTimer()
     {
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
         if (!float.TryParse(intervalInputField.text, out currentHintInterval) || currentHintInterval <= 0f)
             currentHintInterval = 34f;
 
@@ -130,14 +132,16 @@ public class TimerManager : MonoBehaviour
 
         startTime = Time.time;
         nextEventTime = startTime + maxCooldown;
+        experimentStartUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        currentSessionId = null;
 
         hintText.text = "";
         finishButton.interactable = false;
         startButton.interactable = false;
 
-        // start action recorder + sniffer at the same time
+        // Start local action tracking and server-side sniffing together.
         if (actionRecorder) actionRecorder.BeginTracking();
-        if (esp32Sniffer) esp32Sniffer.BeginCapture(clearFirst: true);
+        if (serverClient) StartCoroutine(StartSniffingCoroutine());
 
         MonitoringSharedState.Reset();
         RefreshMonitoringUI();
@@ -156,9 +160,10 @@ public class TimerManager : MonoBehaviour
         finishButton.interactable = false;
         if (afterActionCheckCo != null) { StopCoroutine(afterActionCheckCo); afterActionCheckCo = null; }
 
-        // stop recorder + sniffer
+        // Stop local action tracking and server-side sniffing.
         if (actionRecorder) actionRecorder.EndTracking();
-        if (esp32Sniffer) esp32Sniffer.EndCapture();
+        if (serverClient) StartCoroutine(StopSniffingCoroutine());
+        currentSessionId = null;
 
         // Optionally re-enable startButton:
         // startButton.interactable = true;
@@ -331,26 +336,12 @@ public class TimerManager : MonoBehaviour
             onErr?.Invoke(new Exception("actionRecorder is null."));
             yield break;
         }
-        if (esp32Sniffer == null)
-        {
-            onErr?.Invoke(new Exception("esp32Sniffer is null."));
-            yield break;
-        }
 
         _remoteBusy = true;
 
-        // 1) Snapshot signals
+        // 1) Snapshot the action signal.
         string actionCsv = actionRecorder.GetActionSignalStrict1Hz();
-
-        // if you want finalize capture only at experiment end, keep finalize=false here
-        string rowJson = esp32Sniffer.GetRowJsonStrict(finalize: false);
-
-        // Convert actionCsv to action.bin bytes (0/1 bytes)
         byte[] actionBin = ActionCsvToBin(actionCsv);
-
-        // TODO: replace with your real network.bin packing.
-        // For now, send dummy network.bin to keep the server contract.
-        byte[] networkBin = new byte[actionBin.Length];
 
         // 2) Health (optional but useful for debugging)
         bool healthOk = false;
@@ -363,32 +354,31 @@ public class TimerManager : MonoBehaviour
             yield break;
         }
 
-        // 3) Create session
+        // 3) Reuse the current experiment session, or create it on first upload.
         bool createOk = false;
-        string sessionId = "";
-        yield return serverClient.CreateSession((ok, msg) =>
+        string createMsg = "";
+        yield return EnsureSessionReadyCoroutine((ok, msg) =>
         {
             createOk = ok;
-            sessionId = ok ? msg : "";
-            if (!ok) healthMsg = msg;
+            createMsg = msg;
         });
-        if (!createOk || string.IsNullOrEmpty(sessionId))
+        if (!createOk || string.IsNullOrEmpty(currentSessionId))
         {
             _remoteBusy = false;
-            onErr?.Invoke(new Exception($"CreateSession failed: {healthMsg}"));
+            onErr?.Invoke(new Exception($"CreateSession failed: {createMsg}"));
             yield break;
         }
 
-        // 4) Upload
-        // NOTE: metadata_json must be JSON CONTENT, not a path.
-        // Escape quotes exactly like below.
+        // 4) Upload the action signal only. The server pairs it with its own capture snapshot.
         string metadataJson =
-        "{\"schema_version\":1,\"format\":\"rowdata_json_v1\",\"row_file\":\"rowData.json\",\"tag\":\"" + tag + "\"}";
+            "{\"schema_version\":1,\"action_file\":\"action.bin\",\"tag\":\"" + tag +
+            "\",\"t0_unix_ms\":" + experimentStartUnixMs.ToString(CultureInfo.InvariantCulture) +
+            ",\"dt_ms\":1000}";
 
 
         bool uploadOk = false;
         string uploadMsg = "";
-        yield return serverClient.UploadSignals(sessionId, metadataJson, actionBin, networkBin, rowJson, (ok, msg) =>
+        yield return serverClient.UploadActionSignal(currentSessionId, metadataJson, actionBin, (ok, msg) =>
         {
             uploadOk = ok;
             uploadMsg = msg;
@@ -403,7 +393,7 @@ public class TimerManager : MonoBehaviour
         // 5) Analyze
         bool analyzeOk = false;
         string analyzeMsg = "";
-        yield return serverClient.Analyze(sessionId, (ok, msg) =>
+        yield return serverClient.Analyze(currentSessionId, (ok, msg) =>
         {
             analyzeOk = ok;
             analyzeMsg = msg;
@@ -415,25 +405,11 @@ public class TimerManager : MonoBehaviour
             yield break;
         }
 
-        //// 6) Results
-        //bool resOk = false;
-        //string resMsg = "";
-        //yield return serverClient.GetResults(sessionId, (ok, msg) =>
-        //{
-        //    resOk = ok;
-        //    resMsg = msg;
-        //});
-        //if (!resOk)
-        //{
-        //    _remoteBusy = false;
-        //    onErr?.Invoke(new Exception($"GetResults failed: {resMsg}"));
-        //    yield break;
-        //}
-        // 6) Results (poll until ready, no re-upload)
+        // 6) Results (poll until ready)
         bool resOk = false;
         string resMsg = "";
         yield return serverClient.PollResultsUntilReady(
-            sessionId,
+            currentSessionId,
             timeoutSec: 300f,                 // 5 mins overall wait
             pollIntervalSec: algoPollInterval, // from your TimerManager setting (e.g., 1s)
             cb: (ok, msg) => { resOk = ok; resMsg = msg; }
@@ -464,13 +440,79 @@ public class TimerManager : MonoBehaviour
         onDone?.Invoke(resMsg);
     }
 
+    private IEnumerator EnsureSessionReadyCoroutine(Action<bool, string> cb)
+    {
+        if (!string.IsNullOrEmpty(currentSessionId))
+        {
+            cb?.Invoke(true, currentSessionId);
+            yield break;
+        }
+
+        bool createOk = false;
+        string createMsg = "";
+        yield return serverClient.CreateSession((ok, msg) =>
+        {
+            createOk = ok;
+            createMsg = msg;
+        });
+
+        if (!createOk || string.IsNullOrEmpty(createMsg))
+        {
+            cb?.Invoke(false, createMsg);
+            yield break;
+        }
+
+        currentSessionId = createMsg;
+        cb?.Invoke(true, currentSessionId);
+    }
+
+    private IEnumerator StartSniffingCoroutine()
+    {
+        bool startOk = false;
+        string startMsg = "";
+        yield return serverClient.StartSniffing((ok, msg) =>
+        {
+            startOk = ok;
+            startMsg = msg;
+        }, sniffingInterface);
+
+        if (!startOk)
+        {
+            var errText = "Failed to start sniffing: " + startMsg;
+            Debug.LogError("[Timer] Failed to start server sniffing: " + startMsg);
+            EndExperiment();
+            hintText.text = errText;
+        }
+    }
+
+    private IEnumerator StopSniffingCoroutine()
+    {
+        bool stopOk = false;
+        string stopMsg = "";
+        yield return serverClient.StopSniffing((ok, msg) =>
+        {
+            stopOk = ok;
+            stopMsg = msg;
+        });
+
+        if (!stopOk)
+            Debug.LogError("[Timer] Failed to stop server sniffing: " + stopMsg);
+    }
+
     private static byte[] ActionCsvToBin(string csv)
     {
         if (string.IsNullOrWhiteSpace(csv)) return Array.Empty<byte>();
         var parts = csv.Split(',');
-        var buf = new byte[parts.Length];
+        var values = new float[parts.Length];
         for (int i = 0; i < parts.Length; i++)
-            buf[i] = (parts[i].Trim() == "1") ? (byte)1 : (byte)0;
+        {
+            var token = parts[i].Trim();
+            if (!float.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]))
+                values[i] = (token == "1") ? 1f : 0f;
+        }
+
+        var buf = new byte[values.Length * sizeof(float)];
+        Buffer.BlockCopy(values, 0, buf, 0, buf.Length);
         return buf;
     }
 
@@ -478,7 +520,7 @@ public class TimerManager : MonoBehaviour
     private void AlgoBegin(string tag)
     {
         _algoRunT0 = Time.realtimeSinceStartup;
-        if (algoStatusText) algoStatusText.text = $"Remote analysis running¡­ {tag}";
+        if (algoStatusText) algoStatusText.text = $"Remote analysis running... {tag}";
     }
 
     private void AlgoEnd(string tag, bool ok = true)
