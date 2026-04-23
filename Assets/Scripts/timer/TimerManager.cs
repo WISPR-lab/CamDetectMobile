@@ -5,9 +5,20 @@ using System.Collections;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using UnityEngine.Serialization;
 
 public class TimerManager : MonoBehaviour
 {
+    [Serializable]
+    private class ActionUploadMetadata
+    {
+        public int schema_version = 1;
+        public string action_file = "action.bin";
+        public string tag;
+        public long t0_unix_ms;
+        public int dt_ms = 1000;
+    }
+
     [Header("UI References")]
     public TMP_InputField intervalInputField;
     public TextMeshProUGUI timerText;
@@ -23,8 +34,9 @@ public class TimerManager : MonoBehaviour
     public float postActionAlgoDelay = 10f;
     public float algoPollInterval = 1f;
 
-    [Header("Trackers / Services")]
-    public ActionSignalRecorder actionRecorder;
+    [Header("Action Signal / Services")]
+    [FormerlySerializedAs("actionRecorder")]
+    public ActionSignalSourceBase actionSignalSource;
     public MonitorServerClient serverClient;
 
     [Header("Server Capture")]
@@ -65,7 +77,7 @@ public class TimerManager : MonoBehaviour
         finishButton.onClick.AddListener(OnFinishAction);
 
         timerText.text = "Timer: 00:00";
-        hintText.text = "Complete settings and move the User ICON to your Start Position";
+        hintText.text = GetPreparationHint();
         finishButton.interactable = false;
 
         MonitoringSharedState.OnChanged += RefreshMonitoringUI;
@@ -140,7 +152,23 @@ public class TimerManager : MonoBehaviour
         startButton.interactable = false;
 
         // Start local action tracking and server-side sniffing together.
-        if (actionRecorder) actionRecorder.BeginTracking();
+        if (!actionSignalSource)
+        {
+            timerActive = false;
+            startButton.interactable = true;
+            hintText.text = "Assign an action signal source before starting the experiment.";
+            return;
+        }
+
+        actionSignalSource.BeginTracking();
+        if (!actionSignalSource.IsTracking)
+        {
+            timerActive = false;
+            startButton.interactable = true;
+            hintText.text = "The selected action signal source could not start. Check its setup.";
+            return;
+        }
+
         if (serverClient) StartCoroutine(StartSniffingCoroutine());
 
         MonitoringSharedState.Reset();
@@ -161,7 +189,7 @@ public class TimerManager : MonoBehaviour
         if (afterActionCheckCo != null) { StopCoroutine(afterActionCheckCo); afterActionCheckCo = null; }
 
         // Stop local action tracking and server-side sniffing.
-        if (actionRecorder) actionRecorder.EndTracking();
+        if (actionSignalSource) actionSignalSource.EndTracking();
         if (serverClient) StartCoroutine(StopSniffingCoroutine());
         currentSessionId = null;
 
@@ -268,8 +296,15 @@ public class TimerManager : MonoBehaviour
         waitingForFinish = true;
         finishButton.interactable = true;
         int nextActionIndex = actionCountInPhase + 1;
-        hintText.text = $"It's time to do Action#{nextActionIndex}! Click Finish action after exit the room.";
+        hintText.text = actionSignalSource ? actionSignalSource.BuildActionPrompt(nextActionIndex)
+                                           : $"It's time to do Action#{nextActionIndex}! Press Finish after completing the action.";
         timeRemainText.text = "Time Remain for Next:";
+    }
+
+    private string GetPreparationHint()
+    {
+        return actionSignalSource ? actionSignalSource.PreparationHint
+                                  : "Complete the setup and get ready to start.";
     }
 
     private IEnumerator PhaseEndDecisionCoroutine()
@@ -331,16 +366,16 @@ public class TimerManager : MonoBehaviour
             onErr?.Invoke(new Exception("serverClient is null (assign MonitorServerClient in Inspector)."));
             yield break;
         }
-        if (actionRecorder == null)
+        if (actionSignalSource == null)
         {
-            onErr?.Invoke(new Exception("actionRecorder is null."));
+            onErr?.Invoke(new Exception("actionSignalSource is null."));
             yield break;
         }
 
         _remoteBusy = true;
 
         // 1) Snapshot the action signal.
-        string actionCsv = actionRecorder.GetActionSignalStrict1Hz();
+        string actionCsv = actionSignalSource.GetActionSignalStrict1Hz();
         byte[] actionBin = ActionCsvToBin(actionCsv);
 
         // 2) Health (optional but useful for debugging)
@@ -370,10 +405,11 @@ public class TimerManager : MonoBehaviour
         }
 
         // 4) Upload the action signal only. The server pairs it with its own capture snapshot.
-        string metadataJson =
-            "{\"schema_version\":1,\"action_file\":\"action.bin\",\"tag\":\"" + tag +
-            "\",\"t0_unix_ms\":" + experimentStartUnixMs.ToString(CultureInfo.InvariantCulture) +
-            ",\"dt_ms\":1000}";
+        string metadataJson = JsonUtility.ToJson(new ActionUploadMetadata
+        {
+            tag = tag,
+            t0_unix_ms = experimentStartUnixMs
+        });
 
 
         bool uploadOk = false;
