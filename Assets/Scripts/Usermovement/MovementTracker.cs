@@ -22,8 +22,6 @@ public class MovementTracker : MonoBehaviour, IDragHandler
     public Button endButton;
     public TextMeshProUGUI instructionText;
 
-    [Header("USB Bridge (optional)")]
-    public UsbBridgeClient usbBridge;
     #endregion
 
     #region === Inspector: Recording / Algo Params ===
@@ -81,12 +79,12 @@ public class MovementTracker : MonoBehaviour, IDragHandler
     // 1-second sampled stream of '0'/'1', comma-separated (may end with comma)
     private readonly StringBuilder inRoom1sStream = new(1_000_000);
 
-    // Optional snapshot (for your own inspection)
-    private string sniffBlobAtEnd = string.Empty;
-
     // non-blocking runner
     private volatile bool _algoBusy;
     #endregion
+
+    private const string RealRowDataUnsupportedMessage =
+        "Real phone-side rowData capture is no longer supported. Sniffing runs on the RPi/local server.";
 
     public bool IsAlgoBusy => _algoBusy;
 
@@ -179,13 +177,6 @@ public class MovementTracker : MonoBehaviour, IDragHandler
     #region === Start/Stop Tracking ===
     private void StartTracking()
     {
-        if (usbBridge)
-        {
-            Debug.Log("[MovementTracker] SNIFF START");
-            usbBridge.BeginCapture(clearFirst: true);  // writes '['
-            usbBridge.SendString("SNIFF START");
-        }
-
         if (!camTf && Camera.main) camTf = Camera.main.transform;
         startWorldPos = camTf ? camTf.position : Vector3.zero;
         startUIPos = circleRT.anchoredPosition;
@@ -209,13 +200,6 @@ public class MovementTracker : MonoBehaviour, IDragHandler
     {
         tracking = false;
         if (instructionText) instructionText.text = "Tracking stopped.";
-
-        if (usbBridge)
-        {
-            usbBridge.SendString("SNIFF STOP");
-            usbBridge.EndCapture();                // appends ']'
-            //sniffBlobAtEnd = usbBridge.GetCaptured();
-        }
 
         // Optional debug dump
         for (int i = 0; i < timestamps.Count; i++)
@@ -297,44 +281,18 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         return TrimTrailingComma(raw);
     }
 
-    private string BuildRowDataJsonStrict(bool autoFinalizeCapture = false)
-    {
-        if (!usbBridge) return "[]";
-        if (autoFinalizeCapture)
-        {
-            usbBridge.EndCapture();
-            return usbBridge.GetCaptured(); 
-        }
-        else
-        {
-            // Full snapshot since BeginCapture, include live tail
-            return usbBridge.GetCapturedSnapshotFull();
-        }
-    }
-
-
-
     #endregion
 
     #region === Algo2Bridge: Public Entry Points ===
     /// <summary>
-    /// Call Algo2 with REAL data (strict JSON/CSV).
+    /// Real phone-side rowData capture has been removed. Use the RPi/local-server
+    /// workflow for real capture/analysis, or call fake/offline test paths.
     /// </summary>
     public string RunAlgoRealNow(bool useOneSecondStream = true, bool autoFinalizeCapture = true)
     {
-        string actionSignal = BuildActionSignalStrict(useOneSecondStream);
-        string rowDataJson = BuildRowDataJsonStrict(autoFinalizeCapture);
-
-        string result = Algo2Bridge.CallRunAlgorithmFromJson(
-            actionSignal, rowDataJson,
-            binSizeSec, preSec, actSec, postSec,
-            startPaddingSplitSec, testTimeShiftSec, endPaddingSec, manualNoActPeriodSec,
-            maxLag, minPThreshold, minRequiredSpikes, earlyStopPatience,
-            defaultIntervalSec, defaultNumActions
-        );
-
-        if (algoResultText) algoResultText.text = result;
-        return result;
+        Debug.LogWarning("[MovementTracker] " + RealRowDataUnsupportedMessage);
+        if (algoResultText) algoResultText.text = RealRowDataUnsupportedMessage;
+        return RealRowDataUnsupportedMessage;
     }
 
     /// <summary>
@@ -366,48 +324,44 @@ public class MovementTracker : MonoBehaviour, IDragHandler
 
     #region === save action signal and network signal for debugging ===
     /// <summary>
-    /// Saves strict actionSignal and rowDataJson to persistentDataPath,
-    /// and (Android only) optionally copies both to the public Downloads folder.
+    /// Saves the strict action signal to persistentDataPath. Real phone-side rowData
+    /// capture has been removed; the server/RPi owns rowData collection.
     /// Returns a short summary string with where files were written.
     /// </summary>
     /// <param name="useOneSecondStream">Use the 1 Hz stream for actionSignal.</param>
-    /// <param name="autoFinalizeCapture">Finalize USB capture (safe / idempotent).</param>
-    /// <param name="alsoCopyToDownloads">Android only: copy to public Downloads via MediaStore.</param>
+    /// <param name="autoFinalizeCapture">Ignored; retained for old Inspector/button compatibility.</param>
+    /// <param name="alsoCopyToDownloads">Android only: copy the action CSV to public Downloads via MediaStore.</param>
     public string SaveAlgoInputsToLocal(bool useOneSecondStream = true,
                                         bool autoFinalizeCapture = true,
                                         bool alsoCopyToDownloads = false)
     {
-        // Build STRICT payloads (exactly what Algo2 consumes)
+        // Build the strict action payload used by server uploads.
         string actionSignal = BuildActionSignalStrict(useOneSecondStream);
-        string rowDataJson = BuildRowDataJsonStrict(autoFinalizeCapture);
 
         // Timestamped file names
         string ts = DateTime.Now.ToString("yyyyMMdd_HHmmss");
         string actionName = $"actionSignal_{ts}.csv";   // one-line comma-separated 0/1
-        string rowName = $"rowData_{ts}.json";
 
         // 1) Save into app-private persistentDataPath
         string dumpDir = Path.Combine(Application.persistentDataPath, "debug_dumps");
         Directory.CreateDirectory(dumpDir);
 
         string actionPath = Path.Combine(dumpDir, actionName);
-        string rowPath = Path.Combine(dumpDir, rowName);
 
         File.WriteAllText(actionPath, actionSignal, Encoding.UTF8);
-        File.WriteAllText(rowPath, rowDataJson, Encoding.UTF8);
 
         // 2) (Android) Copy to public Downloads via MediaStore
 #if UNITY_ANDROID && !UNITY_EDITOR
         if (alsoCopyToDownloads)
         {
             TrySaveToAndroidDownloads(actionName, Encoding.UTF8.GetBytes(actionSignal), "text/csv");
-            TrySaveToAndroidDownloads(rowName,    Encoding.UTF8.GetBytes(rowDataJson),  "application/json");
         }
 #endif
 
         string msg =
             $"Saved to:\n" +
-            $"{actionPath}\n{rowPath}\n";
+            $"{actionPath}\n" +
+            $"{RealRowDataUnsupportedMessage}\n";
         //if (algoResultText) algoResultText.text = msg;
         //Debug.Log("[MovementTracker] " + msg);
         return msg;
@@ -539,6 +493,12 @@ public class MovementTracker : MonoBehaviour, IDragHandler
      Action<Exception> onError = null,
      string resultLabel = null)                 // <— NEW: optional suffix like "phase1_end"
     {
+        Debug.LogWarning("[MovementTracker] " + RealRowDataUnsupportedMessage);
+        if (algoResultText) algoResultText.text = RealRowDataUnsupportedMessage;
+        onError?.Invoke(new NotSupportedException(RealRowDataUnsupportedMessage));
+        yield break;
+
+#if false
         //if (_algoBusy) { Debug.LogWarning("[MovementTracker] Algo already running."); yield break; }
         //_algoBusy = true;
 
@@ -547,7 +507,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
         //try
         //{
         string actRaw = BuildActionSignalStrict(useOneSecondStream);
-        string rowRaw = BuildRowDataJsonStrict(autoFinalizeCapture);
+        string rowRaw = "[]";
         //}
         //catch (Exception snapEx)
         //{
@@ -633,6 +593,7 @@ public class MovementTracker : MonoBehaviour, IDragHandler
 
         //_algoBusy = false;
         onComplete?.Invoke(result);
+#endif
     }
 
 

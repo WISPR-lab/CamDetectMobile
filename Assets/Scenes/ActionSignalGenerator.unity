@@ -1041,7 +1041,6 @@ MonoBehaviour:
   confirmButton: {fileID: 1465525133}
   endButton: {fileID: 113132072}
   instructionText: {fileID: 1712079739}
-  usbBridge: {fileID: 0}
   recordInterval: 0.1
   algoResultText: {fileID: 0}
   binSizeSec: 1

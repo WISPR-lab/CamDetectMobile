@@ -280,19 +280,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 97716341}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 2097092526}
-        m_TargetAssemblyTypeName: UsbBridgeClient, Assembly-CSharp
-        m_MethodName: SendString
-        m_Mode: 5
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: UnityEngine.Object, UnityEngine
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: SNIFF STOP
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &97716341
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -563,19 +551,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 104741764}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 0}
-        m_TargetAssemblyTypeName: UsbBridge, Assembly-CSharp
-        m_MethodName: SendString
-        m_Mode: 5
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: UnityEngine.Object, UnityEngine
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: SNIFF START
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &104741764
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1533,7 +1509,6 @@ MonoBehaviour:
   confirmButton: {fileID: 1465525133}
   endButton: {fileID: 113132072}
   instructionText: {fileID: 1712079739}
-  usbBridge: {fileID: 2097092526}
   recordInterval: 0.1
   algoResultText: {fileID: 1686747736}
   binSizeSec: 1
@@ -2565,19 +2540,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 436884272}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 2097092526}
-        m_TargetAssemblyTypeName: UsbBridgeClient, Assembly-CSharp
-        m_MethodName: SendString
-        m_Mode: 5
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: UnityEngine.Object, UnityEngine
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: SNIFF START
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &436884272
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -6803,7 +6766,6 @@ GameObject:
   m_Component:
   - component: {fileID: 2097092524}
   - component: {fileID: 2097092525}
-  - component: {fileID: 2097092526}
   - component: {fileID: 2097092531}
   - component: {fileID: 2097092528}
   m_Layer: 0
@@ -6851,21 +6813,6 @@ MonoBehaviour:
   labelTMP: {fileID: 1127888272}
   toSniffingLabel: Debug
   toDefaultLabel: Main
---- !u!114 &2097092526
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2097092523}
-  m_Enabled: 0
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 898c3420d73fff54588c53021ec47ef1, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
-  logText: {fileID: 0}
-  maxLines: 10
-  autoInit: 1
 --- !u!114 &2097092528
 MonoBehaviour:
   m_ObjectHideFlags: 0

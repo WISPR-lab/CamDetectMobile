@@ -1,1 +1,584 @@
 # CamDetectMobile
+
+## Overview
+
+CamDetectMobile is a Unity 2022 Android app for camera/device detection experiments. The app records an action signal from AR room-presence tracking, controls packet capture on a Raspberry Pi/local server through HTTP, uploads `action.bin`, and polls server-side analysis results.
+
+The current architecture is server-owned capture: the Unity Android app does not collect packet rows directly from a phone-attached sniffer. The RPi/local server owns packet capture and rowData collection, then pairs that capture with the action signal uploaded by Unity.
+
+Verified project facts:
+
+- Unity editor version: `2022.3.37f1`, from `ProjectSettings/ProjectVersion.txt`.
+- Android product name: `camdetectRpi`, from `ProjectSettings/ProjectSettings.asset`.
+- Android application identifier: `com.Rf.camdetectRpi`.
+- Android minimum SDK: `26`.
+- Android target SDK: `34`.
+- Android scripting backend: IL2CPP (`scriptingBackend.Android: 1`).
+- Android target architectures: `AndroidTargetArchitectures: 3`, which corresponds to ARMv7 + ARM64 in Unity's Android bitmask.
+- Active build scene: `Assets/Scenes/ESP32Integration.unity`. The scene filename is legacy; the scene now represents the RPi/local-server workflow.
+
+## System Architecture
+
+Major components:
+
+- Unity Android app: scenes, UI, experiment timer, AR camera tracking, and debug screens.
+- AR room/action-signal tracking: maps AR camera X/Z movement into a 2D room UI and records a strict 1 Hz `0/1` action signal.
+- RPi/local server capture: Unity starts and stops capture through HTTP endpoints. Packet rowData is collected on the server side.
+- Remote analysis flow: Unity uploads `action.bin` and action metadata, requests analysis, polls results, and updates Monitoring/TBD device lists.
+- Local Android algorithm bridge: retained for fake/offline testing through `AlgorithumTwoService.jar`. Real phone-side rowData capture is no longer supported unless an explicit offline rowData input path is added.
+
+```mermaid
+flowchart TD
+    User[User with Android phone] --> Unity[Unity app / main scene]
+    Unity --> Room[AR room tracking]
+    Room --> Action[1 Hz action signal]
+    Unity --> Server[RPi/local server HTTP API]
+    Server --> Capture[Server-side packet capture]
+    Capture --> RowData[rowData on server]
+    Action --> Upload[action.bin upload]
+    Upload --> Server
+    Server --> Analysis[Server-side analysis]
+    Analysis --> Results[results.devices / ClfSpike statuses]
+    Results --> Shared[MonitoringSharedState]
+    Shared --> UI[Monitoring/TBD UI]
+    Unity --> AlgoJar[Android Java algorithm JAR]
+    FakeData[Fake/offline test data] --> AlgoJar
+```
+
+## Repository Structure
+
+| Path | Purpose |
+| --- | --- |
+| `Assets/Scenes/ESP32Integration.unity` | Active build scene. Name is legacy; current workflow is RPi/local-server based. |
+| `Assets/Scenes/ActionSignalGenerator.unity` | AR room/action-signal prototype scene. |
+| `Assets/Scenes/IndoorPos.unity` | AR meshing and room bounds prototype scene. |
+| `Assets/Scenes/test.unity` | Legacy prototype scene, cleaned of direct phone capture bridge references. |
+| `Assets/Scenes/testForARonAndroid.unity` | AR camera/health test scene. |
+| `Assets/Scripts/timer/TimerManager.cs` | Main experiment timer and remote server analysis orchestration. |
+| `Assets/Scripts/ServerRelated/MonitorServerClient.cs` | HTTP client for server/RPi health, capture control, sessions, upload, analyze, and results. |
+| `Assets/Scripts/ServerRelated/ServerDebugUI.cs` | Server API debug UI. |
+| `Assets/Scripts/ServerRelated/ServerConnectionRowDataSmokeTest.cs` | Server API smoke test that uploads fake `action.bin` and `rowData.json`. |
+| `Assets/Scripts/ServerRelated/ActionSignal*.cs` | Action-signal source abstractions and AR/NFC-style sources. |
+| `Assets/Scripts/AlgorithmBridge/` | JNI algorithm bridge, fake data provider, smoke tester, phone tester, shared Monitoring/TBD state. |
+| `Assets/Scripts/Room/` | 2D room drawing and AR mesh scanning. |
+| `Assets/Scripts/Usermovement/` | AR camera movement/action-signal helpers and legacy movement tracker. |
+| `Assets/Plugins/Android/AlgorithumTwoService.jar` | Android Java algorithm bridge artifact retained for local fake/offline algorithm tests. |
+| `Assets/XR/` | XR/AR Foundation/Lightship settings and loaders. |
+| `data/` | Contains log output. Security note: committed logs include API-key-like entries. |
+| `Built/` | Committed APKs and Burst debug output. Treat as generated build artifacts. |
+
+## Main Scene and App Flow
+
+The active build scene is `Assets/Scenes/ESP32Integration.unity`.
+
+Current end-to-end flow:
+
+1. Open the app and load the main scene.
+2. Configure the 2D room and drag the `UserRepresent` icon to the starting location.
+3. Press the configured start/confirm button.
+4. `TimerManager.BeginTimer()` starts the selected action signal source.
+5. If a `MonitorServerClient` is assigned, Unity calls the server capture start endpoint.
+6. The app waits `maxCooldown` seconds before the first action prompt.
+7. The user performs an action and presses Finish.
+8. Four actions form a phase.
+9. At phase end, Unity snapshots the strict 1 Hz action CSV and converts it to float32 `action.bin`.
+10. Unity uploads `action.bin` plus metadata to the current server session.
+11. The server pairs the uploaded action data with its local packet capture/rowData.
+12. Unity requests analysis and polls results.
+13. Server results update `MonitoringSharedState` with Monitoring and TBD MAC lists.
+14. The experiment ends when `MonitoringSharedState.HasExecutedClfSpikeOnce` is true and the TBD set becomes empty, or when the doubled interval would exceed `maxCooldown`.
+
+`IsExperimentContinue(string resultJson)` in `TimerManager` currently always returns `true` and is marked TODO, so result content does not currently decide continuation except through the TBD-empty stop rule.
+
+Scene wiring notes from the static audit:
+
+- `Managers` has enabled `CanvasToggle`, `MonitorServerClient`, and `TimerManager` components.
+- `Managers.TimerManager` is wired to the `ActionSignalRecorder` on `UserRepresent` and to the `MonitorServerClient` on `Managers`.
+- A second `TimerManager` exists on the `timer` GameObject, but it is disabled and has null server/action-source references. Needs verification: this appears to be old or inactive wiring.
+- `UserRepresent` has an enabled `ActionSignalRecorder`; it also has a disabled legacy `MovementTracker`.
+- `room` has `Draw2DRoom` with width `8.5`, height `4.6`, `100` UI units per meter, and a right-wall door.
+- `ServerDebugging` has `ServerDebugUI` connected to the `MonitorServerClient`.
+- The inactive `test` GameObject contains fake/offline algorithm test helpers and a disabled server API smoke test.
+
+## Key Components
+
+| File path | Class | Responsibility | Notes / platform dependency |
+| --- | --- | --- | --- |
+| `Assets/Scripts/timer/TimerManager.cs` | `TimerManager` | Experiment timing, phase/action flow, server capture start/stop, upload/analyze/results pipeline, Monitoring/TBD UI. | Requires configured `ActionSignalSourceBase`; server integration requires `MonitorServerClient`. |
+| `Assets/Scripts/ServerRelated/MonitorServerClient.cs` | `MonitorServerClient` | UnityWebRequest client for `/health`, sessions, capture start/stop, upload, analyze, and results endpoints. | Uses Inspector `baseUrl`; HTTP is allowed by `insecureHttpOption: 2`. |
+| `Assets/Scripts/ServerRelated/ServerDebugUI.cs` | `ServerDebugUI` | Button/debug UI for health, session, server capture start/stop, analyze, results, and ClfSpike parsing. | Wired in main scene. |
+| `Assets/Scripts/ServerRelated/ServerConnectionRowDataSmokeTest.cs` | `ServerConnectionRowDataSmokeTest` | Generates fake `action.bin` and `rowData.json`, uploads both to the server API, analyzes, gets results. | Present but disabled/inactive in main scene. |
+| `Assets/Scripts/ServerRelated/ActionSignalRecorder.cs` | `ActionSignalRecorder` | Main AR-room-presence action source. Maps camera movement to UI icon and emits 1 Hz `0/1`. | Enabled on `UserRepresent` in main scene. |
+| `Assets/Scripts/ServerRelated/SampledActionSignalSourceBase.cs` | `SampledActionSignalSourceBase` | Base sampler for strict 1 Hz action signal and timeline CSV. | Appends commas internally, trims final comma for strict output. |
+| `Assets/Scripts/ServerRelated/NfcDoorScanActionSignalSource.cs` | `NfcDoorScanActionSignalSource` | NFC-style door scan action source with debounce and simulated scan button. | No Android NFC plugin found; callback target exists via `RegisterDoorScanPayload`. Needs verification. |
+| `Assets/Scripts/ServerRelated/ActionSignalSourceSelector.cs` | `ActionSignalSourceSelector` | Delegates to one selected action source. | Source file is present, but no scene wiring was found in the audited scenes. |
+| `Assets/Scripts/AlgorithmBridge/Algo2Bridge.cs` | `Algo2Bridge` | Calls `com.wispr.AlgorithumTwoService.runAlgorithmFromJson(...)` via JNI. | Android-only real call; Editor returns `{"status":"editor-mock"}`. |
+| `Assets/Scripts/AlgorithmBridge/Algo2FakeDataProvider.cs` | `Algo2FakeDataProvider` | Builds strict fake action CSV and synthetic rowData JSON. | Used by fake/offline algorithm tests. |
+| `Assets/Scripts/AlgorithmBridge/Algo2PhoneTester.cs` | `Algo2PhoneTester` | Button-driven Android phone tester for fake/offline algorithm runs. | The real phone-side rowData path now reports unsupported. |
+| `Assets/Scripts/AlgorithmBridge/Algo2SmokeTestRunner.cs` | `Algo2SmokeTestRunner` | Context-menu smoke test for algorithm bridge with synthetic inputs. | Editor returns mock result through `Algo2Bridge`. |
+| `Assets/Scripts/AlgorithmBridge/MonitoringSharedState.cs` | `MonitoringSharedState` | Static Monitoring/TBD MAC sets and experiment stop-state event. | Normalizes MACs to lowercase colonless form. |
+| `Assets/Scripts/Usermovement/MovementTracker.cs` | `MovementTracker` | Legacy AR room movement recorder and fake/offline local algorithm helper. | Direct real rowData capture path now fails gracefully. |
+| `Assets/Scripts/Room/Draw2DRoom.cs` | `Draw2DRoom` | Draws a rectangular room UI from real-world dimensions and door settings. | Uses Unity UI `Image` children. |
+| `Assets/Scripts/Room/RoomMeshScanner.cs` | `RoomMeshScanner` | Accumulates AR mesh vertices and calculates room bounds/relative camera position. | Used in `IndoorPos.unity`. Requires `ARMeshManager`. |
+| `Assets/Scripts/UIManager/CanvasToggle.cs` | `CanvasToggle` | Toggles default/debug canvases with CanvasGroup alpha/click behavior. | Wired on `Managers`. |
+
+## Requirements
+
+- Unity `2022.3.37f1`.
+- Android build support for Unity.
+- Android SDK compatible with min SDK `26` and target SDK `34`.
+- Android device with AR support for AR Foundation/ARCore/Lightship workflows.
+- A configured Lightship API key. Do not commit real keys.
+- A reachable RPi/local server endpoint, for example `http://<server-ip>:8000`.
+- A configured server-side capture interface if the server requires one, for example `<sniffing-interface>`.
+
+Packages verified from `Packages/manifest.json` and `Packages/packages-lock.json` include Niantic Lightship, AR Foundation `5.2.0`, ARCore `5.2.0`, ARKit `5.2.0`, OpenXR, TextMesh Pro, UGUI, Android JNI, Newtonsoft JSON, and Burst.
+
+## Setup
+
+1. Clone the repository:
+
+   ```bash
+   git clone https://github.com/WISPR-lab/CamDetectMobile.git
+   cd CamDetectMobile
+   git checkout "Android+RPi&localServer"
+   ```
+
+2. Open the project with Unity `2022.3.37f1`.
+
+3. Let Unity restore packages from `Packages/manifest.json`. Lightship is referenced from `https://github.com/niantic-lightship/ardk-upm.git`, so package restore needs network access.
+
+4. Configure credentials securely:
+
+   - Set the Lightship API key in Unity/XR settings using a lab-approved secure workflow.
+   - Use placeholders in documentation and scripts, such as `<lightship-api-key>`.
+   - Do not commit API keys, tokens, client secrets, or logs containing them.
+
+5. Configure Android:
+
+   - Switch Build Target to Android.
+   - Confirm package/application identifier: `com.Rf.camdetectRpi`.
+   - Confirm min SDK `26`, target SDK `34`.
+   - Confirm IL2CPP scripting backend.
+   - Confirm ARMv7 + ARM64 if the build target architecture bitmask remains `3`.
+
+6. Configure the local server base URL:
+
+   - In the main scene, select `Managers`.
+   - Set `MonitorServerClient.baseUrl` to `http://<server-ip>:8000`.
+   - The scene currently contains a concrete lab IP in this field. Replace it locally as needed; do not document or commit production/lab private values as canonical setup.
+
+7. Configure the server-side capture interface if needed:
+
+   - Set `TimerManager.sniffingInterface` to `<sniffing-interface>`.
+   - Leave blank only if the server accepts a null/empty interface.
+
+8. Open `Assets/Scenes/ESP32Integration.unity`.
+
+9. Build and deploy to an Android device.
+
+## Running in Unity Editor
+
+Some workflows can be inspected or partially tested in Editor:
+
+- UI layout, scene wiring, and serialized fields can be inspected.
+- `Algo2Bridge` returns an Editor mock string instead of calling the Android JAR.
+- Server HTTP calls may work from Editor if `baseUrl` is reachable from the workstation.
+- Fake/offline algorithm test data can be generated by `Algo2FakeDataProvider` and `Algo2SmokeTestRunner`.
+
+Workflows that generally require a physical Android device:
+
+- ARCore/Lightship device tracking and camera motion.
+- Android JNI call into `AlgorithumTwoService.jar`.
+- Android Downloads copy behavior from `MovementTracker`.
+
+## Building for Android
+
+Build settings verified from project settings:
+
+- Product name: `camdetectRpi`.
+- Application identifier: `com.Rf.camdetectRpi`.
+- Min SDK: `26`.
+- Target SDK: `34`.
+- Scripting backend: IL2CPP.
+- Target architectures: ARMv7 + ARM64 bitmask (`AndroidTargetArchitectures: 3`).
+- Active build scene: `Assets/Scenes/ESP32Integration.unity`.
+- Camera usage string: `Augmented Reality requires the camera`.
+- Location usage string: `Lightship VPS needs access to your location.`
+- Cleartext HTTP appears allowed (`insecureHttpOption: 2`), which matches the local `http://<server-ip>:8000` server workflow.
+
+Android plugin files retained:
+
+- `Assets/Plugins/Android/AlgorithumTwoService.jar`
+
+The old custom Android manifest under `Assets/Plugins/Android/` was removed during cleanup because `ProjectSettings/ProjectSettings.asset` has `useCustomMainManifest: 0` and the manifest only carried legacy direct-capture support plus a duplicate Unity activity declaration.
+
+Expected outputs are APK/AAB artifacts from Unity's Android build pipeline. This repo currently has committed APKs under `Built/`, but these should be treated as generated artifacts rather than authoritative build instructions.
+
+## Running with Local Server / Raspberry Pi
+
+Server/RPi implementation source was not found in this repository. The Unity client expects an HTTP service matching the API contract below.
+
+Configure `MonitorServerClient.baseUrl` in the Inspector:
+
+```text
+http://<server-ip>:8000
+```
+
+Expected lifecycle from `TimerManager` and `MonitorServerClient`:
+
+1. `GET /health`
+2. `POST /v1/sniffer/start`
+3. `POST /v1/sessions`
+4. `POST /v1/sessions/{sessionId}/upload`
+5. `POST /v1/sessions/{sessionId}/analyze`
+6. `GET /v1/sessions/{sessionId}/results` until terminal status
+7. `POST /v1/sniffer/stop` when ending
+
+### Client-Side API Contract
+
+`GET /health`
+
+- Request body: none.
+- Success body is not strongly typed by Unity; it is displayed/logged as raw text.
+
+`POST /v1/sessions`
+
+Request JSON:
+
+```json
+{
+  "schema_version": 1,
+  "client_session_id": null,
+  "notes": null
+}
+```
+
+Expected response JSON:
+
+```json
+{
+  "session_id": "<session-id>",
+  "schema_version": 1
+}
+```
+
+`POST /v1/sniffer/start`
+
+Request JSON:
+
+```json
+{
+  "interface": "<sniffing-interface-or-null>"
+}
+```
+
+Unity defines a response DTO with:
+
+- `status`
+- `message`
+- `interface`
+- `capture_path`
+- `pid`
+- `started_at`
+- `stopped_at`
+
+The current client does not require these fields beyond request success.
+
+`POST /v1/sniffer/stop`
+
+- Request body: empty raw upload.
+- Success body is displayed/logged as raw text.
+
+`POST /v1/sessions/{sessionId}/upload`
+
+Main timer flow uploads multipart form data:
+
+- Field `metadata_json`: JSON string.
+- File field `files`: `action.bin` with content type `application/octet-stream`.
+
+`TimerManager` metadata JSON:
+
+```json
+{
+  "schema_version": 1,
+  "action_file": "action.bin",
+  "tag": "phase-end",
+  "t0_unix_ms": 0,
+  "dt_ms": 1000
+}
+```
+
+`tag` can also be `post-action`.
+
+`ServerConnectionRowDataSmokeTest` uploads both `action.bin` and `rowData.json` as repeated `files` parts and uses metadata containing:
+
+```json
+{
+  "schema_version": 1,
+  "format": "rowdata_json_v1",
+  "action_file": "action.bin",
+  "row_file": "rowData.json"
+}
+```
+
+`POST /v1/sessions/{sessionId}/analyze`
+
+- Request body: none.
+- Unity defines response fields `session_id`, `status`, and `message`, but main flow treats success body as raw text.
+
+`GET /v1/sessions/{sessionId}/results`
+
+Expected response shape parsed by Unity:
+
+```json
+{
+  "session_id": "<session-id>",
+  "status": "done",
+  "results": {
+    "devices": [
+      {
+        "device_id": "<mac-address>",
+        "algorithms": {
+          "ClfSpike": {
+            "monitoring": "Monitoring"
+          }
+        }
+      }
+    ]
+  }
+}
+```
+
+Terminal statuses recognized by the Unity client: `done`, `ok`, `complete`, `completed`, `success`.
+
+Pending statuses recognized by the Unity client: missing/empty, `pending`, `running`, `processing`, `queued`, `started`.
+
+Only `results.devices[*].device_id` and `results.devices[*].algorithms.ClfSpike.monitoring` are currently parsed for Monitoring/TBD updates.
+
+## Data Formats
+
+### Action Signal CSV
+
+The strict action signal is a one-line comma-separated sequence sampled at 1 Hz:
+
+```text
+0,0,0,1,1,0,0
+```
+
+Rules:
+
+- One value per second.
+- Values are `0` or `1`.
+- Strict format has no trailing comma.
+- `ActionSignalRecorder` emits `1` when the UI user icon is inside the room rectangle and `0` when outside.
+- `NfcDoorScanActionSignalSource` toggles between `0` and `1` on accepted door scans.
+
+### action.bin
+
+`TimerManager.ActionCsvToBin(...)` converts the strict CSV to float32 binary values using `Buffer.BlockCopy`. The remote server is expected to read it as float32 samples at `dt_ms = 1000`.
+
+### rowData.json
+
+`rowData.json` is a JSON array of packet sniff objects owned by the RPi/local server in the real workflow. It is also used by fake/offline tests and `ServerConnectionRowDataSmokeTest`.
+
+Shape verified from `Algo2FakeDataProvider`, `Algo2SmokeTestRunner`, and `ServerConnectionRowDataSmokeTest`:
+
+```json
+[
+  {
+    "event": "sniff",
+    "meta": {
+      "timestamp_utc_ms": 0
+    },
+    "frame": {
+      "len": 1200,
+      "sa": "aa:bb:cc:dd:ee:ff",
+      "da": "ff:ff:ff:ff:ff:ff"
+    }
+  }
+]
+```
+
+The client accepts colon-separated or colonless MACs in generated smoke-test data; `MonitoringSharedState` normalizes to lowercase colonless MACs.
+
+### Result JSON
+
+The result JSON is parsed only far enough to extract device IDs and ClfSpike monitoring statuses. Status values recognized for device classification are:
+
+- `Monitoring`
+- `TBD`
+
+## Local Android Algorithm Bridge
+
+`Algo2Bridge.CallRunAlgorithmFromJson(...)` calls:
+
+```text
+com.wispr.AlgorithumTwoService.runAlgorithmFromJson(...)
+```
+
+The JNI arguments are:
+
+- `actionSignalString`
+- `rowDataJson`
+- `binSizeSec`
+- `preSec`
+- `actSec`
+- `postSec`
+- `startPaddingSplitSec`
+- `testTimeShiftSec`
+- `endPaddingSec`
+- `manualNoActPeriodSec`
+- `maxLag`
+- `minPThreshold`
+- `minRequiredSpikes`
+- `earlyStopPatience`
+- `defaultIntervalSec`
+- `defaultNumActions`
+
+Default values in `Algo2Bridge`:
+
+- `binSizeSec = 1`
+- `preSec = 3`
+- `actSec = 8`
+- `postSec = 30`
+- `startPaddingSplitSec = 0`
+- `testTimeShiftSec = 0`
+- `endPaddingSec = 0`
+- `manualNoActPeriodSec = 0`
+- `maxLag = 10`
+- `minPThreshold = 0.05`
+- `minRequiredSpikes = 3`
+- `earlyStopPatience = 5`
+- `defaultIntervalSec = 30`
+- `defaultNumActions = 4`
+
+Editor behavior:
+
+- `Algo2Bridge` returns `{"status":"editor-mock"}`.
+
+Current real-data behavior:
+
+- Real server-side experiments should use `TimerManager` and `MonitorServerClient`.
+- `MovementTracker.RunAlgoRealNow(...)` and `RunAlgoRealNowAsync(...)` now fail gracefully with a clear unsupported message because real rowData is not captured by the phone.
+- Fake/offline tests remain available through `Algo2FakeDataProvider`, `Algo2SmokeTestRunner`, and the fake path in `Algo2PhoneTester`.
+
+## Testing and Debugging
+
+- `ServerDebugUI`: Button UI for `/health`, session creation, server capture start/stop, analyze, get results, poll results, and parse ClfSpike MACs.
+- `ServerConnectionRowDataSmokeTest`: Generates fake `action.bin` and `rowData.json`, uploads both, analyzes, and fetches results. It is present but disabled/inactive in the main scene.
+- `Algo2SmokeTestRunner`: Context-menu local algorithm smoke test. Editor returns the mock response.
+- `Algo2PhoneTester`: Android phone UI for fake/offline algorithm runs. The real rowData path now reports unsupported.
+- `Algo2FakeDataProvider`: Builds phased fake action and rowData inputs.
+- `MovementTracker.SaveAlgoInputsToLocal(...)`: Saves the strict action signal under `Application.persistentDataPath/debug_dumps` and reports that real rowData is server-owned.
+- `MovementTracker.SaveAlgoResultToLocal(...)`: Saves algorithm output under `Application.persistentDataPath/debug_dumps`.
+- Android-only optional Downloads copy behavior exists via MediaStore/legacy external storage code in `MovementTracker`.
+
+## Troubleshooting
+
+Unity version mismatch:
+
+- Open with Unity `2022.3.37f1`. Package or scene serialization may differ in other versions.
+
+Package restore issues:
+
+- Lightship is pulled from a Git URL. Confirm network access and Unity Package Manager permissions.
+
+Lightship/API key missing:
+
+- Configure the key securely in Unity settings. Do not commit keys or logs.
+
+AR session not tracking:
+
+- Test with `testForARonAndroid.unity`, `ARHealthCheck`, and `ARCamPositionToText`.
+- Confirm camera permission, ARCore support, and Lightship/AR loader settings.
+
+Server unreachable:
+
+- Verify `MonitorServerClient.baseUrl` uses `http://<server-ip>:8000`.
+- Confirm Android device and server/RPi are on the same reachable network.
+- Use `ServerDebugUI.OnClickHealthCheck()`.
+
+Server capture start/stop failure:
+
+- Confirm `TimerManager.sniffingInterface` matches the server's expected interface name, or leave it null only if the server supports that.
+- Use `ServerDebugUI` start/stop buttons to isolate server issues from the timer flow.
+
+Upload/analyze/results timeout:
+
+- `MonitorServerClient.timeoutSeconds` controls request timeout.
+- `TimerManager` polls results for up to 300 seconds using `algoPollInterval`.
+- Confirm server returns a recognized pending or terminal status.
+
+Action signal empty:
+
+- Confirm `TimerManager.actionSignalSource` points to an enabled source.
+- In the main scene, the enabled source is `ActionSignalRecorder` on `UserRepresent`.
+- Confirm tracking has started and enough seconds have elapsed to collect 1 Hz samples.
+
+rowData empty or malformed:
+
+- In the current real workflow, rowData is a server-side artifact. Check the RPi/local server capture logs and generated `rowData.json`.
+- Use `ServerConnectionRowDataSmokeTest` to verify upload/analyze/results behavior with fake rowData.
+
+JNI/AndroidJavaException from `Algo2Bridge`:
+
+- Confirm `Assets/Plugins/Android/AlgorithumTwoService.jar` is included in the Android build.
+- Confirm calls are running on Android, not Editor.
+- Inspect Android logs for the Java stack trace and input preview lengths.
+
+Duplicate or ambiguous scene wiring:
+
+- Main scene has two `TimerManager` components, one enabled on `Managers` and one disabled on `timer`.
+- Main scene has a disabled `MovementTracker` and enabled `ActionSignalRecorder` on `UserRepresent`.
+- Treat this as Needs verification before changing runtime behavior.
+
+## Security Notes
+
+- Do not commit API keys, OAuth secrets, tokens, passwords, private credentials, or logs containing them.
+- Use placeholders in docs and examples: `<lightship-api-key>`, `http://<server-ip>:8000`, and `<sniffing-interface>`.
+- Rotate any key or credential that has previously been committed.
+- Remove generated logs/build outputs from version control when practical.
+- `Assets/XR/Settings/LightshipSettings.asset` contains a committed `_apiKey` setting. The value is intentionally not documented here.
+- `data/log.txt` contains committed API-key-like log entries. The values are intentionally not documented here.
+- `Assets/UnityGoogleDrive/Resources/GoogleDriveSettings.asset` contains Google Drive OAuth client identifier fields and token preference key names. Review whether these should be committed for the lab workflow.
+
+## Known Gaps / Needs Verification
+
+- Exact Raspberry Pi/local-server deployment steps: server source was not found in this repository.
+- Exact server-side capture interface name.
+- Exact server packet-capture implementation and rowData production path.
+- The main scene filename is legacy and still references the previous experiment naming.
+- Which `TimerManager` is intended long term; the enabled one is on `Managers`, while a disabled duplicate exists on `timer`.
+- Whether `MovementTracker` is still needed in the production workflow; it is disabled in the main scene, while `ActionSignalRecorder` is enabled.
+- Whether `NfcDoorScanActionSignalSource` is meant to be wired to a real Android NFC plugin; no such plugin/source was found.
+- Expected production server IP/port.
+- Expected result schema beyond the fields currently parsed by `MonitorServerClient`.
+- Whether Google Drive settings are used by any current workflow; no script references were found in this audit.
+- Several C# files under `Assets/Scripts/ServerRelated/` were found with untracked `.meta` files in the working tree: `ActionSignalSourceBase.cs`, `SampledActionSignalSourceBase.cs`, `ActionSignalSourceSelector.cs`, and `NfcDoorScanActionSignalSource.cs`. Unity metadata should be reviewed and committed or regenerated intentionally.
+
+## References
+
+- `ProjectSettings/ProjectVersion.txt`
+- `ProjectSettings/EditorBuildSettings.asset`
+- `ProjectSettings/ProjectSettings.asset`
+- `Packages/manifest.json`
+- `Packages/packages-lock.json`
+- `Assets/Scenes/ESP32Integration.unity`
+- `Assets/Scripts/timer/TimerManager.cs`
+- `Assets/Scripts/ServerRelated/MonitorServerClient.cs`
+- `Assets/Scripts/ServerRelated/ActionSignalRecorder.cs`
+- `Assets/Scripts/ServerRelated/SampledActionSignalSourceBase.cs`
+- `Assets/Scripts/ServerRelated/NfcDoorScanActionSignalSource.cs`
+- `Assets/Scripts/ServerRelated/ActionSignalSourceSelector.cs`
+- `Assets/Scripts/ServerRelated/ServerDebugUI.cs`
+- `Assets/Scripts/ServerRelated/ServerConnectionRowDataSmokeTest.cs`
+- `Assets/Scripts/AlgorithmBridge/Algo2Bridge.cs`
+- `Assets/Scripts/AlgorithmBridge/Algo2FakeDataProvider.cs`
+- `Assets/Scripts/AlgorithmBridge/Algo2PhoneTester.cs`
+- `Assets/Scripts/AlgorithmBridge/Algo2SmokeTestRunner.cs`
+- `Assets/Scripts/AlgorithmBridge/MonitoringSharedState.cs`
+- `Assets/Scripts/Room/Draw2DRoom.cs`
+- `Assets/Scripts/Room/RoomMeshScanner.cs`
+- `Assets/Scripts/Usermovement/MovementTracker.cs`
+- `Assets/Plugins/Android/AlgorithumTwoService.jar`
