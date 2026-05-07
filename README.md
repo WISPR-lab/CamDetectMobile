@@ -50,6 +50,7 @@ flowchart TD
 | Path | Purpose |
 | --- | --- |
 | `Assets/Scenes/ESP32Integration.unity` | Active build scene. Name is legacy; current workflow is RPi/local-server based. |
+| `Assets/Scenes/NfcTagTest.unity` | Standalone Android NFC tag test scene for NTAG215 / NFC Forum Type 2 tags. |
 | `Assets/Scenes/ActionSignalGenerator.unity` | AR room/action-signal prototype scene. |
 | `Assets/Scenes/IndoorPos.unity` | AR meshing and room bounds prototype scene. |
 | `Assets/Scenes/test.unity` | Legacy prototype scene, cleaned of direct phone capture bridge references. |
@@ -60,9 +61,12 @@ flowchart TD
 | `Assets/Scripts/ServerRelated/ServerConnectionRowDataSmokeTest.cs` | Server API smoke test that uploads fake `action.bin` and `rowData.json`. |
 | `Assets/Scripts/ServerRelated/ActionSignal*.cs` | Action-signal source abstractions and AR/NFC-style sources. |
 | `Assets/Scripts/AlgorithmBridge/` | JNI algorithm bridge, fake data provider, smoke tester, phone tester, shared Monitoring/TBD state. |
+| `Assets/Scripts/NFC/` | Standalone NFC bridge, tag data model, and test-scene controller. |
 | `Assets/Scripts/Room/` | 2D room drawing and AR mesh scanning. |
 | `Assets/Scripts/Usermovement/` | AR camera movement/action-signal helpers and legacy movement tracker. |
 | `Assets/Plugins/Android/AlgorithumTwoService.jar` | Android Java algorithm bridge artifact retained for local fake/offline algorithm tests. |
+| `Assets/Plugins/Android/NfcUnityBridge.java` | Minimal Android reader-mode NFC bridge for the standalone test scene. |
+| `Assets/Plugins/Android/NfcManifest.androidlib/AndroidManifest.xml` | NFC permission and optional NFC hardware feature declaration. |
 | `Assets/XR/` | XR/AR Foundation/Lightship settings and loaders. |
 | `data/` | Contains log output. Security note: committed logs include API-key-like entries. |
 | `Built/` | Committed APKs and Burst debug output. Treat as generated build artifacts. |
@@ -110,7 +114,10 @@ Scene wiring notes from the static audit:
 | `Assets/Scripts/ServerRelated/ServerConnectionRowDataSmokeTest.cs` | `ServerConnectionRowDataSmokeTest` | Generates fake `action.bin` and `rowData.json`, uploads both to the server API, analyzes, gets results. | Present but disabled/inactive in main scene. |
 | `Assets/Scripts/ServerRelated/ActionSignalRecorder.cs` | `ActionSignalRecorder` | Main AR-room-presence action source. Maps camera movement to UI icon and emits 1 Hz `0/1`. | Enabled on `UserRepresent` in main scene. |
 | `Assets/Scripts/ServerRelated/SampledActionSignalSourceBase.cs` | `SampledActionSignalSourceBase` | Base sampler for strict 1 Hz action signal and timeline CSV. | Appends commas internally, trims final comma for strict output. |
-| `Assets/Scripts/ServerRelated/NfcDoorScanActionSignalSource.cs` | `NfcDoorScanActionSignalSource` | NFC-style door scan action source with debounce and simulated scan button. | No Android NFC plugin found; callback target exists via `RegisterDoorScanPayload`. Needs verification. |
+| `Assets/Scripts/ServerRelated/NfcDoorScanActionSignalSource.cs` | `NfcDoorScanActionSignalSource` | NFC-style door scan action source with debounce and simulated scan button. | Not wired to the standalone NFC test bridge or production recorder flow. Needs verification before integration. |
+| `Assets/Scripts/NFC/NfcBridge.cs` | `NfcBridge` | Unity wrapper around the Android NFC reader-mode plugin. | Android-only real scanning; Editor shows a clear Android-only message and supports simulated tag data. |
+| `Assets/Scripts/NFC/NfcTagTestController.cs` | `NfcTagTestController` | Runtime UI for the standalone NFC tag test scene. | Builds the Canvas at runtime and displays status, UID, technologies, NDEF data, and raw JSON. |
+| `Assets/Scripts/NFC/NfcTagInfo.cs` | `NfcTagInfo` | Serializable tag scan DTO for UID, technologies, NDEF metadata, records, and raw JSON. | Intended to be reusable by future action-source integration. |
 | `Assets/Scripts/ServerRelated/ActionSignalSourceSelector.cs` | `ActionSignalSourceSelector` | Delegates to one selected action source. | Source file is present, but no scene wiring was found in the audited scenes. |
 | `Assets/Scripts/AlgorithmBridge/Algo2Bridge.cs` | `Algo2Bridge` | Calls `com.wispr.AlgorithumTwoService.runAlgorithmFromJson(...)` via JNI. | Android-only real call; Editor returns `{"status":"editor-mock"}`. |
 | `Assets/Scripts/AlgorithmBridge/Algo2FakeDataProvider.cs` | `Algo2FakeDataProvider` | Builds strict fake action CSV and synthetic rowData JSON. | Used by fake/offline algorithm tests. |
@@ -128,6 +135,7 @@ Scene wiring notes from the static audit:
 - Android build support for Unity.
 - Android SDK compatible with min SDK `26` and target SDK `34`.
 - Android device with AR support for AR Foundation/ARCore/Lightship workflows.
+- Android device with NFC hardware for the standalone NFC tag test scene.
 - A configured Lightship API key. Do not commit real keys.
 - A reachable RPi/local server endpoint, for example `http://<server-ip>:8000`.
 - A configured server-side capture interface if the server requires one, for example `<sniffing-interface>`.
@@ -210,10 +218,55 @@ Build settings verified from project settings:
 Android plugin files retained:
 
 - `Assets/Plugins/Android/AlgorithumTwoService.jar`
+- `Assets/Plugins/Android/NfcUnityBridge.java`
+- `Assets/Plugins/Android/NfcManifest.androidlib/AndroidManifest.xml`
 
-The old custom Android manifest under `Assets/Plugins/Android/` was removed during cleanup because `ProjectSettings/ProjectSettings.asset` has `useCustomMainManifest: 0` and the manifest only carried legacy direct-capture support plus a duplicate Unity activity declaration.
+`ProjectSettings/ProjectSettings.asset` has `useCustomMainManifest: 0`. The NFC manifest lives under `Assets/Plugins/Android/NfcManifest.androidlib/AndroidManifest.xml` as a small Android library manifest so it contributes only `android.permission.NFC` and `android.hardware.nfc` with `android:required="false"` during manifest merge. It does not replace Unity's launcher activity and does not declare USB host support.
 
 Expected outputs are APK/AAB artifacts from Unity's Android build pipeline. This repo currently has committed APKs under `Built/`, but these should be treated as generated artifacts rather than authoritative build instructions.
+
+## NFC Tag Test Scene
+
+`Assets/Scenes/NfcTagTest.unity` is a standalone Android test harness for physical NFC tags. It is intended for SummerBrite NTAG215 tags, treated as standard NTAG215 / NFC Forum Type 2 / ISO-14443 Type A tags.
+
+This scene is not wired into `TimerManager`, `ActionSignalRecorder`, or the production action-signal workflow. It is a safe place to verify phone hardware, Android NFC settings, tag UID reads, Android technology lists, and NDEF text/URI records before future integration.
+
+How to run:
+
+1. Open `Assets/Scenes/NfcTagTest.unity`.
+2. Switch the Unity build target to Android.
+3. Build and run on an NFC-capable Android phone.
+4. Tap `Start NFC Reader`.
+5. Hold the NTAG215 tag near the phone's NFC antenna.
+6. Verify that UID, raw UID length, technologies, NDEF metadata, decoded text/URI records, and raw JSON appear.
+7. Tap `Stop NFC Reader` when finished.
+
+Expected output:
+
+- Platform, bridge initialization, NFC hardware, NFC enabled, reader mode, and last error status.
+- UID as uppercase colon-separated hex.
+- Android technologies such as `android.nfc.tech.NfcA`, `android.nfc.tech.Ndef`, `android.nfc.tech.NdefFormatable`, or `android.nfc.tech.MifareUltralight` when reported by the phone.
+- NDEF support/formatting/writability/max-size metadata when Android exposes it.
+- NDEF record TNF, type, ID, payload hex, decoded text, and decoded URI when records are present.
+- A compact JSON payload suitable for later use by a real action-source integration.
+
+Editor behavior:
+
+- The scene does not crash in Editor.
+- The status panel reports: `NFC is Android-only. Build and run this scene on an NFC-capable Android phone.`
+- `Simulate Tag` generates fake NTAG-style data for UI testing.
+
+Troubleshooting:
+
+- Phone has no NFC: the scene should show NFC hardware unavailable.
+- NFC disabled: enable NFC in Android settings and tap `Start NFC Reader` again.
+- Tag not detected: move the tag slowly around the phone's NFC antenna area and remove thick cases or metal surfaces.
+- Blank or unformatted tag: UID and technologies should still appear; NDEF may show unsupported or formatable with no records.
+- No NDEF text/URI appears: confirm the tag actually contains NDEF records.
+- App lacks NFC permission: confirm `Assets/Plugins/Android/NfcManifest.androidlib/AndroidManifest.xml` is included in the Android build merge.
+- Reader mode not active: tap `Start NFC Reader` and watch the status panel for the last error.
+
+Future integration note: `NfcTagInfo` and `NfcBridge` are intentionally small enough to feed `NfcDoorScanActionSignalSource` later. That future work should map validated tag scans into `ActionSignalRecorder` or another 1 Hz `ActionSignalSourceBase` implementation, but this sample scene does not implement that integration.
 
 ## Running with Local Server / Raspberry Pi
 
@@ -551,7 +604,7 @@ Duplicate or ambiguous scene wiring:
 - The main scene filename is legacy and still references the previous experiment naming.
 - Which `TimerManager` is intended long term; the enabled one is on `Managers`, while a disabled duplicate exists on `timer`.
 - Whether `MovementTracker` is still needed in the production workflow; it is disabled in the main scene, while `ActionSignalRecorder` is enabled.
-- Whether `NfcDoorScanActionSignalSource` is meant to be wired to a real Android NFC plugin; no such plugin/source was found.
+- Whether and how `NfcDoorScanActionSignalSource` should consume `NfcBridge`/`NfcTagInfo`; the standalone NFC test scene is not yet wired into production action recording.
 - Expected production server IP/port.
 - Expected result schema beyond the fields currently parsed by `MonitorServerClient`.
 - Whether Google Drive settings are used by any current workflow; no script references were found in this audit.
@@ -571,6 +624,12 @@ Duplicate or ambiguous scene wiring:
 - `Assets/Scripts/ServerRelated/SampledActionSignalSourceBase.cs`
 - `Assets/Scripts/ServerRelated/NfcDoorScanActionSignalSource.cs`
 - `Assets/Scripts/ServerRelated/ActionSignalSourceSelector.cs`
+- `Assets/Scripts/NFC/NfcTagInfo.cs`
+- `Assets/Scripts/NFC/NfcBridge.cs`
+- `Assets/Scripts/NFC/NfcTagTestController.cs`
+- `Assets/Scenes/NfcTagTest.unity`
+- `Assets/Plugins/Android/NfcUnityBridge.java`
+- `Assets/Plugins/Android/NfcManifest.androidlib/AndroidManifest.xml`
 - `Assets/Scripts/ServerRelated/ServerDebugUI.cs`
 - `Assets/Scripts/ServerRelated/ServerConnectionRowDataSmokeTest.cs`
 - `Assets/Scripts/AlgorithmBridge/Algo2Bridge.cs`
