@@ -5,9 +5,12 @@ EditorBuildSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 2
   m_Scenes:
-  - enabled: 1
+  - enabled: 0
     path: Assets/Scenes/NfcTagTest.unity
     guid: d5b0fa0b4a9a4b808c0bca27deaa4ed9
+  - enabled: 1
+    path: Assets/Scenes/BluetoothRfcommDebug.unity
+    guid: 505df8f214d1edc43ae8ce10aac89cf3
   m_configObjects:
     Niantic.Lightship.AR.LightshipSettings: {fileID: 11400000, guid: b5bc0213b4235ff4a8b1a42f1f6b9e0c, type: 2}
     UnityEditor.XR.ARCore.ARCoreSettings: {fileID: 11400000, guid: 279df6042466bde48aba82236f9edd50, type: 2}
