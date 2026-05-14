@@ -80,3 +80,55 @@ Button: Ping; state=...
 Request op=ping id=...
 SendFrame invoked for op=ping
 ```
+
+## Detection Smoke Test Over Bluetooth
+
+Run the Raspberry Pi gateway with the real RFCOMM smoke-test operations:
+
+```bash
+python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123 --auto-agent --allowed-device <PHONE_MAC>
+```
+
+Unity Android flow:
+
+1. Build and run the Android app with `BluetoothRfcommDebug`.
+2. Grant Bluetooth permission.
+3. Enter the Raspberry Pi Bluetooth MAC, or assign a `CamDetectBluetoothConfig` asset with `DefaultRpiBluetoothMac`.
+4. Enter the token, for example `dev123`.
+5. Press `Connect`.
+6. Press `Create Session`.
+7. Press `Start Sniffer`.
+8. Press `Run Scheduled Smoke Test`.
+9. Verify uploads create pair files on the Raspberry Pi.
+10. Press `Analyze Session`.
+11. Press `Get Results`.
+12. Press `Stop Sniffer`.
+
+The smoke-test uploads are cumulative. With schedule `60,120,180` and sample rate `1.0`, the first upload sends 60 float32 samples, the second sends 120 samples including the earlier action windows, and the third sends 180 samples.
+
+Expected Raspberry Pi session files:
+
+```text
+data/sessions/<session_id>/meta.json
+data/sessions/<session_id>/results.json
+data/sessions/<session_id>/signals/pair_0001_action.bin
+data/sessions/<session_id>/signals/pair_0001_network.bin
+data/sessions/<session_id>/signals/pair_0001_network_snapshot.pcapng
+data/sessions/<session_id>/signals/pair_0002_action.bin
+data/sessions/<session_id>/signals/pair_0002_network.bin
+data/sessions/<session_id>/signals/pair_0002_network_snapshot.pcapng
+```
+
+Expected logs:
+
+- `sniffer.start` response includes `sniffer_t0_unix_ms`.
+- `session.upload_action` response includes `pair_id`.
+- Pair ids increment across uploads.
+- `meta.json` `upload_pairs` length equals the number of uploads.
+
+To make a per-device black-box config:
+
+1. In Unity Project view, create `CamDetect > Bluetooth Config`.
+2. Set `DefaultRpiBluetoothMac`.
+3. Optionally set `DefaultToken` and `AutoConnectOnStart`.
+4. Assign the asset to the `BluetoothRfcommDebugController` in the generated scene.

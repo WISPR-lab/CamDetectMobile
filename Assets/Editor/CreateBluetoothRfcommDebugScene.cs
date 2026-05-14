@@ -30,13 +30,33 @@ public static class CreateBluetoothRfcommDebugScene
         scaler.matchWidthOrHeight = 0.5f;
         canvasObject.AddComponent<GraphicRaycaster>();
 
-        GameObject root = CreateRect("Root", canvasObject.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-        Stretch(root.GetComponent<RectTransform>(), 18, 18, 18, 18);
+        GameObject formScrollObject = CreateRect("FormScroll", canvasObject.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+        Stretch(formScrollObject.GetComponent<RectTransform>(), 18, 18, 18, 18);
+        ScrollRect formScroll = formScrollObject.AddComponent<ScrollRect>();
+        formScroll.horizontal = false;
+        formScroll.vertical = true;
+
+        GameObject formViewport = CreateRect("Viewport", formScrollObject.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+        Stretch(formViewport.GetComponent<RectTransform>(), 0, 0, 0, 0);
+        Mask formMask = formViewport.AddComponent<Mask>();
+        formMask.showMaskGraphic = false;
+        Image formViewportImage = formViewport.AddComponent<Image>();
+        formViewportImage.color = Color.white;
+        formViewportImage.raycastTarget = false;
+
+        GameObject root = CreateRect("Content", formViewport.transform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0, 1600), Vector2.zero);
+        RectTransform rootRect = root.GetComponent<RectTransform>();
+        rootRect.pivot = new Vector2(0f, 1f);
+        formScroll.viewport = formViewport.GetComponent<RectTransform>();
+        formScroll.content = rootRect;
+
         VerticalLayoutGroup layout = root.AddComponent<VerticalLayoutGroup>();
         layout.padding = new RectOffset(12, 12, 12, 12);
         layout.spacing = 8;
         layout.childForceExpandWidth = true;
         layout.childForceExpandHeight = false;
+        ContentSizeFitter rootFitter = root.AddComponent<ContentSizeFitter>();
+        rootFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
         Text title = CreateText("Title", root.transform, "Bluetooth RFCOMM Debug", 30, FontStyle.Bold);
         AddLayout(title.gameObject, -1, 44);
@@ -64,6 +84,43 @@ public static class CreateBluetoothRfcommDebugScene
         InputField echoInput = CreateInput(root.transform, "Echo text", "hello from Unity");
         InputField binarySizeInput = CreateInput(root.transform, "Binary size bytes", "1024");
 
+        Text smokeTitle = CreateText("SmokeTitle", root.transform, "Detection Smoke Test", 24, FontStyle.Bold);
+        AddLayout(smokeTitle.gameObject, -1, 34);
+
+        InputField sessionIdInput = CreateInput(root.transform, "Session ID (blank = auto bt-test timestamp)", "");
+        InputField notesInput = CreateInput(root.transform, "Notes", "Unity Bluetooth RFCOMM smoke test");
+        InputField snifferInterfaceInput = CreateInput(root.transform, "Sniffer interface (optional)", "");
+        InputField sampleRateInput = CreateInput(root.transform, "Sample rate Hz", "1.0");
+        InputField uploadScheduleInput = CreateInput(root.transform, "Upload schedule seconds", "60,120,180");
+        InputField firstActionDelayInput = CreateInput(root.transform, "First action delay seconds", "10");
+        InputField actionIntervalInput = CreateInput(root.transform, "Action interval seconds", "20");
+        InputField actionDurationInput = CreateInput(root.transform, "Action duration seconds", "5");
+
+        GameObject toggleRow = CreateButtonRow(root.transform);
+        Toggle autoAnalyzeToggle = CreateToggle(toggleRow.transform, "Auto Analyze", 0, 2, false);
+        Toggle stopSnifferToggle = CreateToggle(toggleRow.transform, "Stop Sniffer After Run", 1, 2, true);
+
+        Text currentSessionText = CreateText("CurrentSessionText", root.transform, "Session: (none)", 18, FontStyle.Normal);
+        AddLayout(currentSessionText.gameObject, -1, 28);
+        Text currentT0Text = CreateText("CurrentT0Text", root.transform, "Sniffer t0: (none)", 18, FontStyle.Normal);
+        AddLayout(currentT0Text.gameObject, -1, 28);
+        Text pairProgressText = CreateText("PairProgressText", root.transform, "Uploads: 0", 18, FontStyle.Normal);
+        AddLayout(pairProgressText.gameObject, -1, 28);
+
+        GameObject smokeRow1 = CreateButtonRow(root.transform);
+        Button createSession = CreateButton(smokeRow1.transform, "Create Session", 0, 3);
+        Button startSniffer = CreateButton(smokeRow1.transform, "Start Sniffer", 1, 3);
+        Button uploadNow = CreateButton(smokeRow1.transform, "Upload Pair Now", 2, 3);
+
+        GameObject smokeRow2 = CreateButtonRow(root.transform);
+        Button runScheduled = CreateButton(smokeRow2.transform, "Run Scheduled Smoke Test", 0, 2);
+        Button stopSniffer = CreateButton(smokeRow2.transform, "Stop Sniffer", 1, 2);
+
+        GameObject smokeRow3 = CreateButtonRow(root.transform);
+        Button analyze = CreateButton(smokeRow3.transform, "Analyze Session", 0, 3);
+        Button getResults = CreateButton(smokeRow3.transform, "Get Results", 1, 3);
+        Button debugFiles = CreateButton(smokeRow3.transform, "Debug Files", 2, 3);
+
         ScrollRect scrollRect = CreateLog(root.transform, out Text logText);
 
         GameObject controllerObject = new GameObject("BluetoothRfcommDebugController");
@@ -84,6 +141,27 @@ public static class CreateBluetoothRfcommDebugScene
         controller.binarySha256Button = binary;
         controller.disconnectButton = disconnect;
         controller.clearLogButton = clear;
+        controller.sessionIdInput = sessionIdInput;
+        controller.notesInput = notesInput;
+        controller.snifferInterfaceInput = snifferInterfaceInput;
+        controller.sampleRateInput = sampleRateInput;
+        controller.uploadScheduleInput = uploadScheduleInput;
+        controller.firstActionDelayInput = firstActionDelayInput;
+        controller.actionIntervalInput = actionIntervalInput;
+        controller.actionDurationInput = actionDurationInput;
+        controller.autoAnalyzeAfterUploadToggle = autoAnalyzeToggle;
+        controller.stopSnifferAfterRunToggle = stopSnifferToggle;
+        controller.currentSessionText = currentSessionText;
+        controller.currentT0Text = currentT0Text;
+        controller.pairUploadProgressText = pairProgressText;
+        controller.createSessionButton = createSession;
+        controller.startSnifferButton = startSniffer;
+        controller.uploadFakeActionButton = uploadNow;
+        controller.runScheduledSmokeTestButton = runScheduled;
+        controller.analyzeSessionButton = analyze;
+        controller.getResultsButton = getResults;
+        controller.stopSnifferButton = stopSniffer;
+        controller.debugFilesButton = debugFiles;
 
         Selection.activeGameObject = controllerObject;
         EditorSceneManager.MarkSceneDirty(scene);
@@ -151,6 +229,47 @@ public static class CreateBluetoothRfcommDebugScene
         layout.flexibleWidth = 1;
         layout.preferredHeight = ButtonHeight;
         return button;
+    }
+
+    private static Toggle CreateToggle(Transform parent, string label, int index, int count, bool isOn)
+    {
+        GameObject toggleObject = CreateRect(label, parent, Vector2.zero, Vector2.zero, new Vector2(1, ButtonHeight), Vector2.zero);
+        RectTransform rect = toggleObject.GetComponent<RectTransform>();
+        float gap = 8f;
+        float cellStart = (float)index / count;
+        float cellEnd = (float)(index + 1) / count;
+        rect.anchorMin = new Vector2(cellStart, 0f);
+        rect.anchorMax = new Vector2(cellEnd, 1f);
+        rect.offsetMin = new Vector2(index == 0 ? 0f : gap * 0.5f, 0f);
+        rect.offsetMax = new Vector2(index == count - 1 ? 0f : -gap * 0.5f, 0f);
+
+        Image bg = toggleObject.AddComponent<Image>();
+        bg.color = new Color(0.92f, 0.94f, 0.96f);
+        bg.raycastTarget = true;
+
+        Toggle toggle = toggleObject.AddComponent<Toggle>();
+        toggle.targetGraphic = bg;
+        toggle.isOn = isOn;
+
+        GameObject box = CreateRect("Box", toggleObject.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(28, 28), new Vector2(20, 0));
+        Image boxImage = box.AddComponent<Image>();
+        boxImage.color = Color.white;
+        boxImage.raycastTarget = false;
+
+        GameObject check = CreateRect("Checkmark", box.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+        Stretch(check.GetComponent<RectTransform>(), 5, 5, 5, 5);
+        Image checkImage = check.AddComponent<Image>();
+        checkImage.color = new Color(0.03f, 0.36f, 0.72f);
+        checkImage.raycastTarget = false;
+        toggle.graphic = checkImage;
+
+        Text text = CreateText("Text", toggleObject.transform, label, 15, FontStyle.Bold);
+        Stretch(text.rectTransform, 58, 4, 8, 4);
+        text.alignment = TextAnchor.MiddleLeft;
+        text.color = new Color(0.08f, 0.08f, 0.08f);
+        text.raycastTarget = false;
+
+        return toggle;
     }
 
     private static GameObject CreateButtonRow(Transform parent)

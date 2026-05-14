@@ -23,6 +23,11 @@ namespace CamDetect.BluetoothDebug
             return Build("server_info", token, "{}");
         }
 
+        public static RequestFrame Health(string token)
+        {
+            return Build("health", token, "{}");
+        }
+
         public static RequestFrame Ping(string token)
         {
             return Build("ping", token, "{}");
@@ -43,6 +48,61 @@ namespace CamDetect.BluetoothDebug
         public static RequestFrame Close(string token)
         {
             return Build("close", token, "{}");
+        }
+
+        public static RequestFrame SnifferStatus(string token)
+        {
+            return Build("sniffer.status", token, "{}");
+        }
+
+        public static RequestFrame SnifferStart(string interfaceName, string token)
+        {
+            string interfaceJson = string.IsNullOrWhiteSpace(interfaceName)
+                ? "null"
+                : "\"" + EscapeJson(interfaceName.Trim()) + "\"";
+            return Build("sniffer.start", token, "{\"interface\":" + interfaceJson + "}");
+        }
+
+        public static RequestFrame SnifferStop(string token)
+        {
+            return Build("sniffer.stop", token, "{}");
+        }
+
+        public static RequestFrame SessionCreate(string clientSessionId, string notes, string token)
+        {
+            string sessionIdJson = string.IsNullOrWhiteSpace(clientSessionId)
+                ? "null"
+                : "\"" + EscapeJson(clientSessionId.Trim()) + "\"";
+            string notesJson = string.IsNullOrWhiteSpace(notes)
+                ? "null"
+                : "\"" + EscapeJson(notes) + "\"";
+
+            return Build("session.create", token, "{\"schema_version\":1,\"client_session_id\":" + sessionIdJson + ",\"notes\":" + notesJson + "}");
+        }
+
+        public static RequestFrame SessionUploadAction(string sessionId, string filename, string metadataJsonObjectString, byte[] actionBytes, string token)
+        {
+            string metadataJson = string.IsNullOrWhiteSpace(metadataJsonObjectString) ? "{}" : metadataJsonObjectString;
+            return Build(
+                "session.upload_action",
+                token,
+                "{\"session_id\":\"" + EscapeJson(sessionId) + "\",\"filename\":\"" + EscapeJson(filename) + "\",\"metadata\":" + metadataJson + "}",
+                actionBytes ?? Array.Empty<byte>());
+        }
+
+        public static RequestFrame SessionAnalyze(string sessionId, string token)
+        {
+            return Build("session.analyze", token, "{\"session_id\":\"" + EscapeJson(sessionId) + "\"}");
+        }
+
+        public static RequestFrame SessionResults(string sessionId, string token)
+        {
+            return Build("session.results", token, "{\"session_id\":\"" + EscapeJson(sessionId) + "\"}");
+        }
+
+        public static RequestFrame SessionDebugFiles(string sessionId, string token)
+        {
+            return Build("session.debug_files", token, "{\"session_id\":\"" + EscapeJson(sessionId) + "\"}");
         }
 
         public static byte[] GenerateDeterministicBytes(int byteCount)

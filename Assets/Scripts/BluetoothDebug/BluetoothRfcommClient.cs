@@ -20,11 +20,21 @@ namespace CamDetect.BluetoothDebug
 
         private readonly Queue<Action> mainThreadQueue = new Queue<Action>();
         private readonly object queueLock = new object();
+        private readonly Dictionary<string, PendingRequest> pendingRequests = new Dictionary<string, PendingRequest>();
+        private readonly object pendingLock = new object();
 
 #if UNITY_ANDROID && !UNITY_EDITOR
         private AndroidJavaClass pluginClass;
 #endif
         private bool mockConnected;
+
+        private class PendingRequest
+        {
+            public string Id;
+            public string Operation;
+            public Action<RfcommResponse> Callback;
+            public float Deadline;
+        }
 
         public void Initialize(GameObject callbackTarget)
         {
@@ -192,6 +202,34 @@ namespace CamDetect.BluetoothDebug
 #endif
         }
 
+        public string SendRequest(string op, string json, byte[] binary, Action<RfcommResponse> onDone, float timeoutSeconds = 60f)
+        {
+            string id = null;
+            RfcommResponse.TryGetStringField(json, "id", out id);
+            if (string.IsNullOrEmpty(id))
+            {
+                id = Guid.NewGuid().ToString("N");
+                EnqueueError("SendRequest could not find request id in JSON for op=" + op + ". Callback correlation may fail.");
+            }
+
+            if (onDone != null)
+            {
+                lock (pendingLock)
+                {
+                    pendingRequests[id] = new PendingRequest
+                    {
+                        Id = id,
+                        Operation = op,
+                        Callback = onDone,
+                        Deadline = Time.realtimeSinceStartup + Mathf.Max(1f, timeoutSeconds)
+                    };
+                }
+            }
+
+            SendFrame(json, binary);
+            return id;
+        }
+
         public string GetDebugState()
         {
             string javaState = "unavailable";
@@ -230,6 +268,7 @@ namespace CamDetect.BluetoothDebug
 
         public void OnBtMessage(string responseJson)
         {
+            DispatchResponse(responseJson);
             EnqueueMessage(responseJson);
         }
 
@@ -249,6 +288,7 @@ namespace CamDetect.BluetoothDebug
 
         private void Update()
         {
+            CheckRequestTimeouts();
             while (true)
             {
                 Action action;
@@ -308,6 +348,82 @@ namespace CamDetect.BluetoothDebug
             lock (queueLock)
             {
                 mainThreadQueue.Enqueue(action);
+            }
+        }
+
+        private void DispatchResponse(string responseJson)
+        {
+            RfcommResponse response = RfcommResponse.Parse(responseJson);
+            PendingRequest pending = null;
+            if (!string.IsNullOrEmpty(response.Id))
+            {
+                lock (pendingLock)
+                {
+                    if (pendingRequests.TryGetValue(response.Id, out pending))
+                    {
+                        pendingRequests.Remove(response.Id);
+                    }
+                }
+            }
+
+            if (pending != null)
+            {
+                Enqueue(() => pending.Callback?.Invoke(response));
+            }
+            else
+            {
+                EnqueueStatus("No pending request callback for response id=" + (response.Id ?? "(none)") + " op=" + (response.Operation ?? "(none)"));
+            }
+        }
+
+        private void CheckRequestTimeouts()
+        {
+            List<PendingRequest> timedOut = null;
+            float now = Time.realtimeSinceStartup;
+            lock (pendingLock)
+            {
+                foreach (PendingRequest pending in pendingRequests.Values)
+                {
+                    if (now >= pending.Deadline)
+                    {
+                        if (timedOut == null)
+                        {
+                            timedOut = new List<PendingRequest>();
+                        }
+
+                        timedOut.Add(pending);
+                    }
+                }
+
+                if (timedOut != null)
+                {
+                    for (int i = 0; i < timedOut.Count; i++)
+                    {
+                        pendingRequests.Remove(timedOut[i].Id);
+                    }
+                }
+            }
+
+            if (timedOut == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < timedOut.Count; i++)
+            {
+                PendingRequest pending = timedOut[i];
+                RfcommResponse response = new RfcommResponse
+                {
+                    Id = pending.Id,
+                    Operation = pending.Operation,
+                    Ok = false,
+                    Status = 0,
+                    Error = "RFCOMM request timed out.",
+                    RawJson = string.Empty,
+                    BodyRawJson = string.Empty
+                };
+                EnqueueError("Request timed out id=" + pending.Id + " op=" + pending.Operation);
+                pending.Callback?.Invoke(response);
             }
         }
 
