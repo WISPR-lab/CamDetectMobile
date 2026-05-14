@@ -122,17 +122,28 @@ public final class CamDetectRfcommClient {
     public static boolean isConnected() {
         try {
             BluetoothSocket localSocket = socket;
-            boolean socketConnected = localSocket != null && localSocket.isConnected();
-            boolean connected = running && localSocket != null && outputStream != null;
-            Log.i(TAG, "isConnected connected=" + connected + " running=" + running
-                    + " socketNull=" + (localSocket == null)
-                    + " socketIsConnected=" + socketConnected
-                    + " outNull=" + (outputStream == null));
-            return connected;
+            return running && localSocket != null && outputStream != null;
         } catch (Throwable ex) {
             logError("isConnected failed.", ex);
             return false;
         }
+    }
+
+    public static String getDebugState() {
+        BluetoothSocket localSocket = socket;
+        boolean socketConnected = false;
+        try {
+            socketConnected = localSocket != null && localSocket.isConnected();
+        } catch (Throwable ex) {
+            Log.i(TAG, "getDebugState socket.isConnected diagnostic failed: " + ex.getMessage());
+        }
+
+        return "connected=" + (running && localSocket != null && outputStream != null)
+                + " running=" + running
+                + " socketNull=" + (localSocket == null)
+                + " socketIsConnected=" + socketConnected
+                + " outNull=" + (outputStream == null)
+                + " inNull=" + (inputStream == null);
     }
 
     public static void sendFrameJsonOnly(final String jsonUtf8) {
@@ -141,7 +152,7 @@ public final class CamDetectRfcommClient {
         Thread writeThread = new Thread(new Runnable() {
             @Override
             public void run() {
-                sendFrameBlocking(jsonUtf8, new byte[0]);
+                sendFrameBlocking("", "", jsonUtf8, new byte[0]);
             }
         }, "CamDetectRfcommWriteJson");
         writeThread.start();
@@ -158,12 +169,51 @@ public final class CamDetectRfcommClient {
                     byte[] decodedBytes = binaryBase64 == null || binaryBase64.length() == 0
                             ? new byte[0]
                             : Base64.decode(binaryBase64, Base64.DEFAULT);
-                    sendFrameBlocking(jsonUtf8, decodedBytes);
+                    sendFrameBlocking("", "", jsonUtf8, decodedBytes);
                 } catch (Throwable ex) {
                     logError("Failed to decode Base64 binary payload.", ex);
                 }
             }
         }, "CamDetectRfcommWriteBase64");
+        writeThread.start();
+    }
+
+    public static void sendRequestJsonOnly(final String requestId, final String op, final String jsonUtf8) {
+        logStatus("sendRequestJsonOnly called: id=" + requestId
+                + " op=" + op
+                + " jsonChars=" + safeLength(jsonUtf8)
+                + " preview=" + shortJsonPreview(jsonUtf8));
+        Thread writeThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                sendFrameBlocking(requestId, op, jsonUtf8, new byte[0]);
+            }
+        }, "CamDetectRfcommReqJson");
+        writeThread.start();
+    }
+
+    public static void sendRequestBase64(final String requestId, final String op, final String jsonUtf8, final String binaryBase64) {
+        logStatus("sendRequestBase64 called: id=" + requestId
+                + " op=" + op
+                + " jsonChars=" + safeLength(jsonUtf8)
+                + " base64Chars=" + safeLength(binaryBase64)
+                + " preview=" + shortJsonPreview(jsonUtf8));
+        Thread writeThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    byte[] decodedBytes = binaryBase64 == null || binaryBase64.length() == 0
+                            ? new byte[0]
+                            : Base64.decode(binaryBase64, Base64.DEFAULT);
+                    sendFrameBlocking(requestId, op, jsonUtf8, decodedBytes);
+                } catch (Throwable ex) {
+                    String error = "Failed to decode Base64 binary payload. "
+                            + ex.getClass().getSimpleName() + ": " + ex.getMessage();
+                    logError(error, ex);
+                    sendFrameSendError(requestId, op, error);
+                }
+            }
+        }, "CamDetectRfcommReqBase64");
         writeThread.start();
     }
 
@@ -180,7 +230,7 @@ public final class CamDetectRfcommClient {
         Thread writeThread = new Thread(new Runnable() {
             @Override
             public void run() {
-                sendFrameBlocking(jsonUtf8, binary);
+                sendFrameBlocking("", "", jsonUtf8, binary);
             }
         }, "CamDetectRfcommWriteLegacy");
         writeThread.start();
@@ -275,6 +325,7 @@ public final class CamDetectRfcommClient {
                     throw new EOFException("Input stream is closed.");
                 }
 
+                logStatus("readLoop waiting for response header...");
                 readFully(in, header, 0, HEADER_LENGTH);
                 long jsonLength = readUint32(header, 0);
                 long binaryLength = readUint32(header, 4);
@@ -319,7 +370,7 @@ public final class CamDetectRfcommClient {
         closeConnection(false, "read loop ended");
     }
 
-    private static void sendFrameBlocking(String jsonUtf8, byte[] binary) {
+    private static boolean sendFrameBlocking(String requestId, String op, String jsonUtf8, byte[] binary) {
         byte[] jsonBytes = jsonUtf8 == null ? new byte[0] : jsonUtf8.getBytes(StandardCharsets.UTF_8);
         byte[] binaryBytes = binary == null ? new byte[0] : binary;
 
@@ -332,7 +383,9 @@ public final class CamDetectRfcommClient {
             Log.i(TAG, "socket.isConnected diagnostic failed: " + ex.getMessage());
         }
 
-        logStatus("sendFrameBlocking start: jsonBytes=" + jsonBytes.length
+        logStatus("sendFrameBlocking start id=" + safeString(requestId)
+                + " op=" + safeString(op)
+                + " jsonBytes=" + jsonBytes.length
                 + " binaryBytes=" + binaryBytes.length
                 + " running=" + running
                 + " socketNull=" + (localSocket == null)
@@ -341,17 +394,20 @@ public final class CamDetectRfcommClient {
 
         if (jsonUtf8 == null) {
             logError("Cannot send RFCOMM frame: JSON is null.", null);
-            return;
+            sendFrameSendError(requestId, op, "JSON is null.");
+            return false;
         }
 
         if (jsonBytes.length > MAX_JSON_BYTES) {
             logError("Request JSON is too large: " + jsonBytes.length + " bytes.", null);
-            return;
+            sendFrameSendError(requestId, op, "Request JSON is too large: " + jsonBytes.length + " bytes.");
+            return false;
         }
 
         if (binaryBytes.length > MAX_BINARY_BYTES) {
             logError("Request binary payload is too large: " + binaryBytes.length + " bytes.", null);
-            return;
+            sendFrameSendError(requestId, op, "Request binary payload is too large: " + binaryBytes.length + " bytes.");
+            return false;
         }
 
         synchronized (writeLock) {
@@ -359,10 +415,12 @@ public final class CamDetectRfcommClient {
                 out = outputStream;
                 localSocket = socket;
                 if (!running || out == null || localSocket == null) {
-                    logError("Cannot send RFCOMM frame: running=" + running
+                    String error = "Cannot send RFCOMM frame: running=" + running
                             + " socketNull=" + (localSocket == null)
-                            + " outNull=" + (out == null), null);
-                    return;
+                            + " outNull=" + (out == null);
+                    logError(error, null);
+                    sendFrameSendError(requestId, op, error);
+                    return false;
                 }
 
                 byte[] header = new byte[HEADER_LENGTH];
@@ -379,9 +437,14 @@ public final class CamDetectRfcommClient {
                 }
                 out.flush();
                 logStatus("sendFrameBlocking complete: json=" + jsonBytes.length + " binary=" + binaryBytes.length);
+                sendFrameSent(requestId, op, jsonBytes.length, binaryBytes.length);
+                return true;
             } catch (Throwable ex) {
+                String error = "RFCOMM send failed. " + ex.getClass().getSimpleName() + ": " + ex.getMessage();
                 logError("RFCOMM send failed.", ex);
+                sendFrameSendError(requestId, op, error);
                 closeConnection(false, "send failed");
+                return false;
             }
         }
     }
@@ -492,6 +555,7 @@ public final class CamDetectRfcommClient {
         }
 
         String compact = json.replace('\n', ' ').replace('\r', ' ');
+        compact = compact.replaceAll("\"token\"\\s*:\\s*\"[^\"]*\"", "\"token\":\"<redacted>\"");
         if (compact.length() > 200) {
             return compact.substring(0, 200) + "...";
         }
@@ -501,6 +565,10 @@ public final class CamDetectRfcommClient {
 
     private static int safeLength(String value) {
         return value == null ? 0 : value.length();
+    }
+
+    private static String safeString(String value) {
+        return value == null ? "" : value;
     }
 
     private static String bondStateToString(int bondState) {
@@ -537,6 +605,23 @@ public final class CamDetectRfcommClient {
 
     private static void sendDisconnected(String message) {
         sendUnity("OnBtDisconnected", message);
+    }
+
+    private static void sendFrameSent(String requestId, String op, int jsonBytes, int binaryBytes) {
+        if ((requestId == null || requestId.length() == 0) && (op == null || op.length() == 0)) {
+            return;
+        }
+
+        sendUnity("OnBtFrameSent", "id=" + safeString(requestId)
+                + " op=" + safeString(op)
+                + " jsonBytes=" + jsonBytes
+                + " binaryBytes=" + binaryBytes);
+    }
+
+    private static void sendFrameSendError(String requestId, String op, String error) {
+        sendUnity("OnBtFrameSendError", "id=" + safeString(requestId)
+                + " op=" + safeString(op)
+                + " error=" + safeString(error));
     }
 
     private static void sendUnity(String methodName, String message) {

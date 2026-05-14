@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -96,6 +97,8 @@ namespace CamDetect.BluetoothDebug
             client.OnMessage += HandleMessage;
             client.OnConnected += HandleConnected;
             client.OnDisconnected += HandleDisconnected;
+            client.OnFrameSent += HandleFrameSent;
+            client.OnFrameSendError += HandleFrameSendError;
             client.Initialize(gameObject);
 
             LoadPrefs();
@@ -121,6 +124,8 @@ namespace CamDetect.BluetoothDebug
                 client.OnMessage -= HandleMessage;
                 client.OnConnected -= HandleConnected;
                 client.OnDisconnected -= HandleDisconnected;
+                client.OnFrameSent -= HandleFrameSent;
+                client.OnFrameSendError -= HandleFrameSendError;
             }
         }
 
@@ -135,7 +140,7 @@ namespace CamDetect.BluetoothDebug
             string configUuid = bluetoothConfig && !string.IsNullOrWhiteSpace(bluetoothConfig.DefaultServiceUuid)
                 ? bluetoothConfig.DefaultServiceUuid
                 : RfcommDebugProtocol.DefaultServiceUuid;
-            string configToken = bluetoothConfig ? bluetoothConfig.DefaultToken : string.Empty;
+            string configToken = bluetoothConfig ? bluetoothConfig.DefaultToken : "dev123";
 
             string savedMac = PlayerPrefs.GetString(PrefMac, string.Empty);
             if (macAddressInput) macAddressInput.text = string.IsNullOrWhiteSpace(savedMac) ? configMac : savedMac;
@@ -163,7 +168,7 @@ namespace CamDetect.BluetoothDebug
         {
             if (macAddressInput) PlayerPrefs.SetString(PrefMac, macAddressInput.text.Trim());
             if (serviceUuidInput) PlayerPrefs.SetString(PrefUuid, serviceUuidInput.text.Trim());
-            if (tokenInput) PlayerPrefs.SetString(PrefToken, tokenInput.text);
+            if (tokenInput) PlayerPrefs.SetString(PrefToken, tokenInput.text.Trim());
             if (binarySizeInput && int.TryParse(binarySizeInput.text, out int size)) PlayerPrefs.SetInt(PrefBinarySize, Mathf.Max(0, size));
             PlayerPrefs.Save();
         }
@@ -303,10 +308,13 @@ namespace CamDetect.BluetoothDebug
         {
             int jsonLength = string.IsNullOrEmpty(request.Json) ? 0 : request.Json.Length;
             int binaryLength = request.Binary == null ? 0 : request.Binary.Length;
-            AppendLog("Request op=" + request.Operation + " id=" + request.Id
+            string token = ReadToken();
+            AppendLog("Request queued op=" + request.Operation + " id=" + request.Id
                 + " jsonChars=" + jsonLength
                 + " binaryBytes=" + binaryLength
-                + " tokenPresent=" + (!string.IsNullOrEmpty(ReadToken()) ? "yes" : "no"));
+                + " tokenPresent=" + (!string.IsNullOrEmpty(token) ? "true" : "false")
+                + " tokenLength=" + token.Length
+                + " connectedState=" + client.GetDebugState());
             AppendLog("Request JSON preview=" + ShortJsonPreview(request.Json));
             SetRequestState("Sending op=" + request.Operation + " id=" + request.Id);
 
@@ -333,7 +341,7 @@ namespace CamDetect.BluetoothDebug
                 SetRequestState("Response op=" + response.Operation + " id=" + response.Id + " ok=" + response.Ok + " status=" + response.Status);
                 onDone?.Invoke(response);
             }, timeoutSeconds);
-            AppendLog("SendFrame invoked for op=" + request.Operation);
+            AppendLog("Request handed to Java writer op=" + request.Operation + " id=" + request.Id + ". Waiting for FRAME SENT CALLBACK.");
             return requestId;
         }
 
@@ -351,7 +359,14 @@ namespace CamDetect.BluetoothDebug
 
         private string ReadToken()
         {
-            return tokenInput ? tokenInput.text : string.Empty;
+            string token = tokenInput ? tokenInput.text.Trim() : string.Empty;
+            if (tokenInput)
+            {
+                PlayerPrefs.SetString(PrefToken, token);
+                PlayerPrefs.Save();
+            }
+
+            return token;
         }
 
         private void HandleStatus(string message)
@@ -391,6 +406,16 @@ namespace CamDetect.BluetoothDebug
             AppendLog("DISCONNECTED CALLBACK: " + message);
         }
 
+        private void HandleFrameSent(string message)
+        {
+            AppendLog("FRAME SENT CALLBACK: " + message);
+        }
+
+        private void HandleFrameSendError(string message)
+        {
+            AppendLog("FRAME SEND ERROR CALLBACK: " + message);
+        }
+
         private void CreateSession()
         {
             AppendLog("Button: Create Session; state=" + client.GetDebugState());
@@ -399,6 +424,12 @@ namespace CamDetect.BluetoothDebug
 
         private IEnumerator CreateSessionCoroutine(Action<bool> done)
         {
+            string token = ReadToken();
+            if (string.IsNullOrEmpty(token))
+            {
+                AppendLog("WARNING: Token is empty. If RPi was started with --token, session.create will return 401.");
+            }
+
             string requestedSessionId = sessionIdInput ? sessionIdInput.text.Trim() : string.Empty;
             if (string.IsNullOrWhiteSpace(requestedSessionId))
             {
@@ -408,14 +439,14 @@ namespace CamDetect.BluetoothDebug
 
             string notes = notesInput ? notesInput.text : "Unity Bluetooth RFCOMM smoke test";
             RfcommResponse response = null;
-            yield return SendAndWait(RfcommDebugProtocol.SessionCreate(requestedSessionId, notes, ReadToken()), r => response = r, 60f);
+            yield return SendAndWait(RfcommDebugProtocol.SessionCreate(requestedSessionId, notes, token), r => response = r, 60f);
 
             bool ok = response != null && response.Ok;
             if (ok && RfcommResponse.TryGetStringField(response.RawJson, "session_id", out string sessionId))
             {
                 currentSessionId = sessionId;
                 if (sessionIdInput) sessionIdInput.text = sessionId;
-                AppendLog("Session created: " + currentSessionId);
+                AppendLog("Created RFCOMM session: " + currentSessionId);
             }
             else
             {
@@ -884,11 +915,22 @@ namespace CamDetect.BluetoothDebug
                 return;
             }
 
-            AppendLog("Response callback id=" + response.Id
-                + " op=" + response.Operation
+            AppendLog("Response op=" + response.Operation
+                + " id=" + response.Id
                 + " ok=" + response.Ok
                 + " status=" + response.Status
                 + " error=" + (string.IsNullOrEmpty(response.Error) ? "null" : response.Error));
+            if (response.Status == 401)
+            {
+                AppendAuthError401();
+            }
+        }
+
+        private void AppendAuthError401()
+        {
+            AppendLog("AUTH ERROR 401: token missing or wrong.");
+            AppendLog("RPi was probably started with --token dev123.");
+            AppendLog("Enter dev123 in the token field, or restart the RPi gateway without --token for lab testing.");
         }
 
         private void SetRequestState(string message)
@@ -1017,6 +1059,7 @@ namespace CamDetect.BluetoothDebug
             }
 
             string compact = json.Replace('\n', ' ').Replace('\r', ' ');
+            compact = Regex.Replace(compact, "\"token\"\\s*:\\s*\"[^\"]*\"", "\"token\":\"<redacted>\"");
             return compact.Length > 200 ? compact.Substring(0, 200) + "..." : compact;
         }
     }

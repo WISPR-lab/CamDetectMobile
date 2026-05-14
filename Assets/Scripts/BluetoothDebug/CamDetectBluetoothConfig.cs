@@ -7,7 +7,7 @@ namespace CamDetect.BluetoothDebug
     {
         public string DefaultRpiBluetoothMac = "";
         public string DefaultServiceUuid = RfcommDebugProtocol.DefaultServiceUuid;
-        public string DefaultToken = "";
+        public string DefaultToken = "dev123";
         public bool AutoConnectOnStart = false;
         public bool HideAdvancedConnectionFields = false;
     }

@@ -14,6 +14,8 @@ namespace CamDetect.BluetoothDebug
         public event Action<string> OnMessage;
         public event Action<string> OnConnected;
         public event Action<string> OnDisconnected;
+        public event Action<string> OnFrameSent;
+        public event Action<string> OnFrameSendError;
 
         public bool LastKnownConnected { get; private set; }
         public string LastError { get; private set; }
@@ -156,8 +158,8 @@ namespace CamDetect.BluetoothDebug
             {
                 EnsurePlugin();
                 bool javaConnected = pluginClass.CallStatic<bool>("isConnected");
-                LastKnownConnected = javaConnected || LastKnownConnected;
-                return javaConnected || LastKnownConnected;
+                LastKnownConnected = javaConnected;
+                return javaConnected;
             }
             catch (Exception ex)
             {
@@ -212,6 +214,21 @@ namespace CamDetect.BluetoothDebug
                 EnqueueError("SendRequest could not find request id in JSON for op=" + op + ". Callback correlation may fail.");
             }
 
+            if (!IsConnected())
+            {
+                onDone?.Invoke(new RfcommResponse
+                {
+                    Id = id,
+                    Operation = op,
+                    Ok = false,
+                    Status = 0,
+                    Error = "Not connected before send.",
+                    RawJson = string.Empty,
+                    BodyRawJson = string.Empty
+                });
+                return null;
+            }
+
             if (onDone != null)
             {
                 lock (pendingLock)
@@ -226,7 +243,39 @@ namespace CamDetect.BluetoothDebug
                 }
             }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                EnsurePlugin();
+                if (binary == null || binary.Length == 0)
+                {
+                    pluginClass.CallStatic("sendRequestJsonOnly", id, op, json);
+                }
+                else
+                {
+                    pluginClass.CallStatic("sendRequestBase64", id, op, json, Convert.ToBase64String(binary));
+                }
+            }
+            catch (Exception ex)
+            {
+                RemovePendingRequest(id);
+                string error = "Java send call failed: " + ex.GetType().Name + ": " + ex.Message;
+                ReportException("SendRequest", ex);
+                onDone?.Invoke(new RfcommResponse
+                {
+                    Id = id,
+                    Operation = op,
+                    Ok = false,
+                    Status = 0,
+                    Error = error,
+                    RawJson = string.Empty,
+                    BodyRawJson = string.Empty
+                });
+                return null;
+            }
+#else
             SendFrame(json, binary);
+#endif
             return id;
         }
 
@@ -255,6 +304,23 @@ namespace CamDetect.BluetoothDebug
                 + " jsonChars=" + jsonLength
                 + " binaryBytes=" + binaryLength);
 
+            if (!IsConnected())
+            {
+                RfcommResponse response = new RfcommResponse
+                {
+                    Id = request.Id,
+                    Operation = request.Operation,
+                    Ok = false,
+                    Status = 0,
+                    Error = "Not connected before send.",
+                    RawJson = string.Empty,
+                    BodyRawJson = string.Empty
+                };
+                EnqueueError("Not connected before send op=" + request.Operation + " id=" + request.Id);
+                onDone?.Invoke(response);
+                return null;
+            }
+
             if (onDone != null)
             {
                 lock (pendingLock)
@@ -269,7 +335,57 @@ namespace CamDetect.BluetoothDebug
                 }
             }
 
-            SendFrame(request.Json, request.Binary);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                EnsurePlugin();
+                if (request.Binary == null || request.Binary.Length == 0)
+                {
+                    pluginClass.CallStatic("sendRequestJsonOnly", request.Id, request.Operation, request.Json);
+                }
+                else
+                {
+                    string base64 = Convert.ToBase64String(request.Binary);
+                    pluginClass.CallStatic("sendRequestBase64", request.Id, request.Operation, request.Json, base64);
+                }
+            }
+            catch (Exception ex)
+            {
+                RemovePendingRequest(request.Id);
+                string error = "Java send call failed: " + ex.GetType().Name + ": " + ex.Message;
+                ReportException("SendRequest", ex);
+                onDone?.Invoke(new RfcommResponse
+                {
+                    Id = request.Id,
+                    Operation = request.Operation,
+                    Ok = false,
+                    Status = 0,
+                    Error = error,
+                    RawJson = string.Empty,
+                    BodyRawJson = string.Empty
+                });
+                return null;
+            }
+#else
+            if (!mockConnected)
+            {
+                RemovePendingRequest(request.Id);
+                onDone?.Invoke(new RfcommResponse
+                {
+                    Id = request.Id,
+                    Operation = request.Operation,
+                    Ok = false,
+                    Status = 0,
+                    Error = "Mock RFCOMM is not connected.",
+                    RawJson = string.Empty,
+                    BodyRawJson = string.Empty
+                });
+                return null;
+            }
+
+            EnqueueFrameSent("id=" + request.Id + " op=" + request.Operation + " jsonBytes=" + jsonLength + " binaryBytes=" + binaryLength);
+            EnqueueMessage(BuildMockResponse(request.Json, request.Binary));
+#endif
             return request.Id;
         }
 
@@ -280,7 +396,7 @@ namespace CamDetect.BluetoothDebug
             try
             {
                 EnsurePlugin();
-                javaState = pluginClass.CallStatic<bool>("isConnected").ToString();
+                javaState = pluginClass.CallStatic<string>("getDebugState");
             }
             catch (Exception ex)
             {
@@ -327,6 +443,41 @@ namespace CamDetect.BluetoothDebug
             LastKnownConnected = false;
             EnqueueStatus(message);
             EnqueueDisconnected(message);
+            CancelAllPendingRequests("Disconnected before response");
+        }
+
+        public void OnBtFrameSent(string message)
+        {
+            EnqueueStatus("FRAME SENT CALLBACK: " + message);
+            EnqueueFrameSent(message);
+        }
+
+        public void OnBtFrameSendError(string message)
+        {
+            EnqueueError("FRAME SEND ERROR CALLBACK: " + message);
+            EnqueueFrameSendError(message);
+
+            string id;
+            RfcommResponse.TryGetStringField(JsonishMessage(message), "id", out id);
+            if (string.IsNullOrEmpty(id))
+            {
+                id = ExtractKeyValue(message, "id");
+            }
+
+            PendingRequest pending = RemovePendingRequest(id);
+            if (pending != null)
+            {
+                pending.Callback?.Invoke(new RfcommResponse
+                {
+                    Id = pending.Id,
+                    Operation = pending.Operation,
+                    Ok = false,
+                    Status = 0,
+                    Error = "FRAME SEND ERROR: " + message,
+                    RawJson = string.Empty,
+                    BodyRawJson = string.Empty
+                });
+            }
         }
 
         private void Update()
@@ -386,6 +537,16 @@ namespace CamDetect.BluetoothDebug
             Enqueue(() => OnDisconnected?.Invoke(message ?? string.Empty));
         }
 
+        private void EnqueueFrameSent(string message)
+        {
+            Enqueue(() => OnFrameSent?.Invoke(message ?? string.Empty));
+        }
+
+        private void EnqueueFrameSendError(string message)
+        {
+            Enqueue(() => OnFrameSendError?.Invoke(message ?? string.Empty));
+        }
+
         private void Enqueue(Action action)
         {
             lock (queueLock)
@@ -416,6 +577,50 @@ namespace CamDetect.BluetoothDebug
             else
             {
                 EnqueueStatus("Unmatched RFCOMM response id=" + (response.Id ?? "(none)") + " op=" + (response.Operation ?? "(none)"));
+            }
+        }
+
+        private PendingRequest RemovePendingRequest(string id)
+        {
+            if (string.IsNullOrEmpty(id))
+            {
+                return null;
+            }
+
+            lock (pendingLock)
+            {
+                if (pendingRequests.TryGetValue(id, out PendingRequest pending))
+                {
+                    pendingRequests.Remove(id);
+                    return pending;
+                }
+            }
+
+            return null;
+        }
+
+        private void CancelAllPendingRequests(string error)
+        {
+            List<PendingRequest> pending;
+            lock (pendingLock)
+            {
+                pending = new List<PendingRequest>(pendingRequests.Values);
+                pendingRequests.Clear();
+            }
+
+            for (int i = 0; i < pending.Count; i++)
+            {
+                PendingRequest request = pending[i];
+                request.Callback?.Invoke(new RfcommResponse
+                {
+                    Id = request.Id,
+                    Operation = request.Operation,
+                    Ok = false,
+                    Status = 0,
+                    Error = error,
+                    RawJson = string.Empty,
+                    BodyRawJson = string.Empty
+                });
             }
         }
 
@@ -461,7 +666,7 @@ namespace CamDetect.BluetoothDebug
                     Operation = pending.Operation,
                     Ok = false,
                     Status = 0,
-                    Error = "TIMEOUT op=" + pending.Operation + " id=" + pending.Id + ". Check RPi log for 'RFCOMM request id=" + pending.Id + "'. If the RPi log has no request, Unity did not send over Bluetooth.",
+                    Error = "TIMEOUT op=" + pending.Operation + " id=" + pending.Id + ". If there is no FRAME SENT CALLBACK for this id, Android never confirmed the write. If there is FRAME SENT CALLBACK but RPi has no 'RFCOMM request id=" + pending.Id + "', the issue is between Android OutputStream and RPi read. If RPi has request+response logs but app has no response, the issue is Android readLoop or Unity OnBtMessage.",
                     RawJson = string.Empty,
                     BodyRawJson = string.Empty
                 };
@@ -533,6 +738,28 @@ namespace CamDetect.BluetoothDebug
         private static string EscapeJson(string value)
         {
             return RfcommDebugProtocol.EscapeJson(value);
+        }
+
+        private static string ExtractKeyValue(string message, string key)
+        {
+            if (string.IsNullOrEmpty(message) || string.IsNullOrEmpty(key))
+            {
+                return string.Empty;
+            }
+
+            Match match = Regex.Match(message, "(^|\\s)" + Regex.Escape(key) + "=([^\\s]+)");
+            return match.Success ? match.Groups[2].Value : string.Empty;
+        }
+
+        private static string JsonishMessage(string message)
+        {
+            if (string.IsNullOrEmpty(message))
+            {
+                return "{}";
+            }
+
+            string id = ExtractKeyValue(message, "id");
+            return "{\"id\":\"" + EscapeJson(id) + "\"}";
         }
 
         private static string UnescapeSimpleJson(string value)

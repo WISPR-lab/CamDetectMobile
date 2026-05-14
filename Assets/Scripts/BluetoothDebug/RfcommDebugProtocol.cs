@@ -201,7 +201,8 @@ namespace CamDetect.BluetoothDebug
         {
             string id = Guid.NewGuid().ToString("N");
             long sentUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            string tokenJson = string.IsNullOrEmpty(token) ? string.Empty : ",\"token\":\"" + EscapeJson(token) + "\"";
+            string trimmedToken = string.IsNullOrWhiteSpace(token) ? string.Empty : token.Trim();
+            string tokenJson = string.IsNullOrEmpty(trimmedToken) ? string.Empty : ",\"token\":\"" + EscapeJson(trimmedToken) + "\"";
 
             return new RequestFrame
             {

@@ -77,8 +77,9 @@ Expected app log after `Ping` includes:
 
 ```text
 Button: Ping; state=...
-Request op=ping id=...
-SendFrame invoked for op=ping
+Request queued op=ping id=...
+Request handed to Java writer op=ping id=...
+FRAME SENT CALLBACK: id=... op=ping ...
 ```
 
 ## Detection Smoke Test Over Bluetooth
@@ -86,7 +87,7 @@ SendFrame invoked for op=ping
 Run the Raspberry Pi gateway with the real RFCOMM smoke-test operations:
 
 ```bash
-python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123 --auto-agent --allowed-device <PHONE_MAC>
+python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123 --auto-agent --allowed-device <PHONE_MAC> --fd-mode file
 ```
 
 For a minimal token-protected test:
@@ -95,13 +96,21 @@ For a minimal token-protected test:
 python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123
 ```
 
+For the current lab setup with the Pixel phone:
+
+```bash
+python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123 --auto-agent --allowed-device 58:CB:52:8F:9A:92
+```
+
+For this BlueZ Profile API path, `--fd-mode file` is recommended. After the Android app connects, the Raspberry Pi should log `Waiting for RFCOMM frame header...` and stay connected. If it immediately logs `stream closed with 8 bytes remaining`, the RFCOMM connection died before Unity wrote a request frame.
+
 Unity Android flow:
 
 1. Build and run the Android app with `BluetoothRfcommDebug`.
 2. Grant Bluetooth permission.
 3. Enter the Raspberry Pi Bluetooth MAC, or assign a `CamDetectBluetoothConfig` asset with `DefaultRpiBluetoothMac`.
 4. Enter UUID `8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21`.
-5. Enter the token, for example `dev123`, if the Raspberry Pi uses `--token dev123`.
+5. Enter `dev123` in the token field if the Raspberry Pi uses `--token dev123`.
 6. Press `Connect`.
 7. Press `Server Info` or `Ping`.
 8. Press `Create Session`.
@@ -118,6 +127,34 @@ Expected Raspberry Pi log for Create Session:
 RFCOMM request id=<id> op=session.create ...
 RFCOMM response id=<id> op=session.create status=200
 ```
+
+Token behavior:
+
+- `Server Info` may work without a token.
+- `Health` may work without a token.
+- `Ping`, `Echo`, `Binary SHA256 Test`, `session.create`, sniffer commands, uploads, analyze, results, and debug files should include the token when the Raspberry Pi gateway was started with `--token dev123`.
+- If the token field says `dev123`, Unity sends top-level JSON like `"token":"dev123"`. The app log reports token presence and length, but does not print the token value.
+
+Expected failed token log:
+
+```text
+RFCOMM request id=<id> op=session.create ...
+RFCOMM response id=<id> op=session.create status=401
+```
+
+If Unity shows `AUTH ERROR 401`, enter `dev123` in the token field or restart the Raspberry Pi gateway without `--token` for lab testing.
+
+Android Logcat:
+
+```bash
+adb logcat -s CamDetectRfcomm Unity
+```
+
+Unity request lifecycle:
+
+- `Request queued ...` means Unity created a correlated RFCOMM request.
+- `FRAME SENT CALLBACK: id=<id> op=<op> ...` means Android flushed the frame to the Bluetooth `OutputStream`.
+- `RESPONSE: ...` means Android read a length-prefixed response frame and delivered it to Unity.
 
 The smoke-test uploads are cumulative. With schedule `60,120,180` and sample rate `1.0`, the first upload sends 60 float32 samples, the second sends 120 samples including the earlier action windows, and the third sends 180 samples.
 
@@ -144,7 +181,10 @@ Expected logs:
 Create Session troubleshooting:
 
 - If Create Session times out and the Raspberry Pi has no `op=session.create` log, Unity did not send it over RFCOMM. Check the app log for the timeout request id.
-- If the Raspberry Pi shows `status=401`, the token does not match.
+- If there is no `FRAME SENT CALLBACK` for the timed-out id, Android never confirmed the write.
+- If there is a `FRAME SENT CALLBACK` but the Raspberry Pi has no `RFCOMM request id=<id>` log, the issue is between Android `OutputStream` and the Raspberry Pi read loop.
+- If the Raspberry Pi has request and response logs but Unity has no response, inspect Java `readLoop` logs in Logcat.
+- If the Raspberry Pi shows `session.create status=401`, the token is missing or wrong.
 - If the Raspberry Pi shows unsupported `op=session.create`, the wrong or old Raspberry Pi gateway is running.
 - If Unity uses `UnityWebRequest`, it is still the HTTP path and will timeout without LAN. The Bluetooth debug scene should use `BluetoothRfcommClient.SendRequest`.
 

@@ -80,7 +80,9 @@ public static class CreateBluetoothRfcommDebugScene
         Button clear = CreateButton(row3.transform, "Clear Log", 1, 2);
 
         InputField uuidInput = CreateInput(root.transform, "Service UUID", RfcommDebugProtocol.DefaultServiceUuid);
-        InputField tokenInput = CreateInput(root.transform, "Optional debug token", "");
+        InputField tokenInput = CreateInput(root.transform, "Token, required if RPi uses --token", "dev123");
+        Text tokenHint = CreateText("TokenHint", root.transform, "RPi command uses --token dev123, so token is required for session.create.", 15, FontStyle.Normal);
+        AddLayout(tokenHint.gameObject, -1, 24);
         InputField echoInput = CreateInput(root.transform, "Echo text", "hello from Unity");
         InputField binarySizeInput = CreateInput(root.transform, "Binary size bytes", "1024");
 
