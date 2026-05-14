@@ -230,6 +230,49 @@ namespace CamDetect.BluetoothDebug
             return id;
         }
 
+        public string SendRequest(RfcommDebugProtocol.RequestFrame request, Action<RfcommResponse> onDone, float timeoutSeconds = 30f)
+        {
+            if (string.IsNullOrEmpty(request.Id))
+            {
+                EnqueueError("SendRequest rejected request with empty id op=" + request.Operation);
+                onDone?.Invoke(new RfcommResponse
+                {
+                    Id = request.Id,
+                    Operation = request.Operation,
+                    Ok = false,
+                    Status = 0,
+                    Error = "Request id is empty.",
+                    RawJson = string.Empty,
+                    BodyRawJson = string.Empty
+                });
+                return null;
+            }
+
+            int jsonLength = string.IsNullOrEmpty(request.Json) ? 0 : request.Json.Length;
+            int binaryLength = request.Binary == null ? 0 : request.Binary.Length;
+            EnqueueStatus("RFCOMM SendRequest op=" + request.Operation
+                + " id=" + request.Id
+                + " jsonChars=" + jsonLength
+                + " binaryBytes=" + binaryLength);
+
+            if (onDone != null)
+            {
+                lock (pendingLock)
+                {
+                    pendingRequests[request.Id] = new PendingRequest
+                    {
+                        Id = request.Id,
+                        Operation = request.Operation,
+                        Callback = onDone,
+                        Deadline = Time.realtimeSinceStartup + Mathf.Max(1f, timeoutSeconds)
+                    };
+                }
+            }
+
+            SendFrame(request.Json, request.Binary);
+            return request.Id;
+        }
+
         public string GetDebugState()
         {
             string javaState = "unavailable";
@@ -353,7 +396,7 @@ namespace CamDetect.BluetoothDebug
 
         private void DispatchResponse(string responseJson)
         {
-            RfcommResponse response = RfcommResponse.Parse(responseJson);
+            RfcommResponse response = RfcommResponse.ParseTopLevel(responseJson);
             PendingRequest pending = null;
             if (!string.IsNullOrEmpty(response.Id))
             {
@@ -372,7 +415,7 @@ namespace CamDetect.BluetoothDebug
             }
             else
             {
-                EnqueueStatus("No pending request callback for response id=" + (response.Id ?? "(none)") + " op=" + (response.Operation ?? "(none)"));
+                EnqueueStatus("Unmatched RFCOMM response id=" + (response.Id ?? "(none)") + " op=" + (response.Operation ?? "(none)"));
             }
         }
 
@@ -418,11 +461,11 @@ namespace CamDetect.BluetoothDebug
                     Operation = pending.Operation,
                     Ok = false,
                     Status = 0,
-                    Error = "RFCOMM request timed out.",
+                    Error = "TIMEOUT op=" + pending.Operation + " id=" + pending.Id + ". Check RPi log for 'RFCOMM request id=" + pending.Id + "'. If the RPi log has no request, Unity did not send over Bluetooth.",
                     RawJson = string.Empty,
                     BodyRawJson = string.Empty
                 };
-                EnqueueError("Request timed out id=" + pending.Id + " op=" + pending.Operation);
+                EnqueueError(response.Error);
                 pending.Callback?.Invoke(response);
             }
         }

@@ -102,15 +102,18 @@ public static class CreateBluetoothRfcommDebugScene
 
         Text currentSessionText = CreateText("CurrentSessionText", root.transform, "Session: (none)", 18, FontStyle.Normal);
         AddLayout(currentSessionText.gameObject, -1, 28);
+        Text requestStateText = CreateText("RequestStateText", root.transform, "Request: idle", 18, FontStyle.Normal);
+        AddLayout(requestStateText.gameObject, -1, 28);
         Text currentT0Text = CreateText("CurrentT0Text", root.transform, "Sniffer t0: (none)", 18, FontStyle.Normal);
         AddLayout(currentT0Text.gameObject, -1, 28);
         Text pairProgressText = CreateText("PairProgressText", root.transform, "Uploads: 0", 18, FontStyle.Normal);
         AddLayout(pairProgressText.gameObject, -1, 28);
 
         GameObject smokeRow1 = CreateButtonRow(root.transform);
-        Button createSession = CreateButton(smokeRow1.transform, "Create Session", 0, 3);
-        Button startSniffer = CreateButton(smokeRow1.transform, "Start Sniffer", 1, 3);
-        Button uploadNow = CreateButton(smokeRow1.transform, "Upload Pair Now", 2, 3);
+        Button health = CreateButton(smokeRow1.transform, "Health", 0, 4);
+        Button createSession = CreateButton(smokeRow1.transform, "Create Session", 1, 4);
+        Button startSniffer = CreateButton(smokeRow1.transform, "Start Sniffer", 2, 4);
+        Button uploadNow = CreateButton(smokeRow1.transform, "Upload Pair Now", 3, 4);
 
         GameObject smokeRow2 = CreateButtonRow(root.transform);
         Button runScheduled = CreateButton(smokeRow2.transform, "Run Scheduled Smoke Test", 0, 2);
@@ -152,8 +155,10 @@ public static class CreateBluetoothRfcommDebugScene
         controller.autoAnalyzeAfterUploadToggle = autoAnalyzeToggle;
         controller.stopSnifferAfterRunToggle = stopSnifferToggle;
         controller.currentSessionText = currentSessionText;
+        controller.requestStateText = requestStateText;
         controller.currentT0Text = currentT0Text;
         controller.pairUploadProgressText = pairProgressText;
+        controller.healthButton = health;
         controller.createSessionButton = createSession;
         controller.startSnifferButton = startSniffer;
         controller.uploadFakeActionButton = uploadNow;

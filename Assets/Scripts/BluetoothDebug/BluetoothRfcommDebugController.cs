@@ -54,10 +54,12 @@ namespace CamDetect.BluetoothDebug
 
         [Header("Detection Smoke Test Status")]
         public Text currentSessionText;
+        public Text requestStateText;
         public Text currentT0Text;
         public Text pairUploadProgressText;
 
         [Header("Detection Smoke Test Buttons")]
+        public Button healthButton;
         public Button createSessionButton;
         public Button startSnifferButton;
         public Button uploadFakeActionButton;
@@ -176,6 +178,7 @@ namespace CamDetect.BluetoothDebug
             BindButton(binarySha256Button, "Binary SHA256 Test", SendBinarySha256);
             BindButton(disconnectButton, "Disconnect", Disconnect);
             BindButton(clearLogButton, "Clear Log", ClearLog);
+            BindButton(healthButton, "Health", SendHealth);
             BindButton(createSessionButton, "Create Session", CreateSession);
             BindButton(startSnifferButton, "Start Sniffer", StartSniffer);
             BindButton(uploadFakeActionButton, "Upload Fake Action Pair Now", UploadFakeActionPairNow);
@@ -301,12 +304,16 @@ namespace CamDetect.BluetoothDebug
             int jsonLength = string.IsNullOrEmpty(request.Json) ? 0 : request.Json.Length;
             int binaryLength = request.Binary == null ? 0 : request.Binary.Length;
             AppendLog("Request op=" + request.Operation + " id=" + request.Id
-                + " jsonChars=" + jsonLength + " binaryBytes=" + binaryLength);
+                + " jsonChars=" + jsonLength
+                + " binaryBytes=" + binaryLength
+                + " tokenPresent=" + (!string.IsNullOrEmpty(ReadToken()) ? "yes" : "no"));
             AppendLog("Request JSON preview=" + ShortJsonPreview(request.Json));
+            SetRequestState("Sending op=" + request.Operation + " id=" + request.Id);
 
             if (!client.IsConnected())
             {
                 AppendLog("ERROR: Not connected. " + client.GetDebugState());
+                SetRequestState("Not connected for op=" + request.Operation);
                 onDone?.Invoke(new RfcommResponse
                 {
                     Id = request.Id,
@@ -320,9 +327,10 @@ namespace CamDetect.BluetoothDebug
                 return null;
             }
 
-            string requestId = client.SendRequest(request.Operation, request.Json, request.Binary, response =>
+            string requestId = client.SendRequest(request, response =>
             {
                 AppendResponseSummary(response);
+                SetRequestState("Response op=" + response.Operation + " id=" + response.Id + " ok=" + response.Ok + " status=" + response.Status);
                 onDone?.Invoke(response);
             }, timeoutSeconds);
             AppendLog("SendFrame invoked for op=" + request.Operation);
@@ -679,6 +687,17 @@ namespace CamDetect.BluetoothDebug
             StartCoroutine(DebugFilesCoroutine());
         }
 
+        private void SendHealth()
+        {
+            AppendLog("Button: Health; state=" + client.GetDebugState());
+            SendBluetoothRequest(RfcommDebugProtocol.Health(ReadToken()), response =>
+            {
+                AppendLog(response != null && response.Ok
+                    ? "Health ok: " + Truncate(response.RawJson, 1000)
+                    : "ERROR: health failed: " + DescribeResponse(response));
+            }, 30f);
+        }
+
         private IEnumerator DebugFilesCoroutine()
         {
             if (!EnsureSessionReady())
@@ -754,6 +773,11 @@ namespace CamDetect.BluetoothDebug
             if (currentSessionText)
             {
                 currentSessionText.text = "Session: " + (string.IsNullOrEmpty(currentSessionId) ? "(none)" : currentSessionId);
+            }
+
+            if (requestStateText && string.IsNullOrEmpty(requestStateText.text))
+            {
+                requestStateText.text = "Request: idle";
             }
 
             if (currentT0Text)
@@ -865,6 +889,14 @@ namespace CamDetect.BluetoothDebug
                 + " ok=" + response.Ok
                 + " status=" + response.Status
                 + " error=" + (string.IsNullOrEmpty(response.Error) ? "null" : response.Error));
+        }
+
+        private void SetRequestState(string message)
+        {
+            if (requestStateText)
+            {
+                requestStateText.text = "Request: " + message;
+            }
         }
 
         private static string DescribeResponse(RfcommResponse response)

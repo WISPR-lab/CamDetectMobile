@@ -89,20 +89,35 @@ Run the Raspberry Pi gateway with the real RFCOMM smoke-test operations:
 python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123 --auto-agent --allowed-device <PHONE_MAC>
 ```
 
+For a minimal token-protected test:
+
+```bash
+python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123
+```
+
 Unity Android flow:
 
 1. Build and run the Android app with `BluetoothRfcommDebug`.
 2. Grant Bluetooth permission.
 3. Enter the Raspberry Pi Bluetooth MAC, or assign a `CamDetectBluetoothConfig` asset with `DefaultRpiBluetoothMac`.
-4. Enter the token, for example `dev123`.
-5. Press `Connect`.
-6. Press `Create Session`.
-7. Press `Start Sniffer`.
-8. Press `Run Scheduled Smoke Test`.
-9. Verify uploads create pair files on the Raspberry Pi.
-10. Press `Analyze Session`.
-11. Press `Get Results`.
-12. Press `Stop Sniffer`.
+4. Enter UUID `8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21`.
+5. Enter the token, for example `dev123`, if the Raspberry Pi uses `--token dev123`.
+6. Press `Connect`.
+7. Press `Server Info` or `Ping`.
+8. Press `Create Session`.
+9. Press `Start Sniffer`.
+10. Press `Run Scheduled Smoke Test`.
+11. Verify uploads create pair files on the Raspberry Pi.
+12. Press `Analyze Session`.
+13. Press `Get Results`.
+14. Press `Stop Sniffer`.
+
+Expected Raspberry Pi log for Create Session:
+
+```text
+RFCOMM request id=<id> op=session.create ...
+RFCOMM response id=<id> op=session.create status=200
+```
 
 The smoke-test uploads are cumulative. With schedule `60,120,180` and sample rate `1.0`, the first upload sends 60 float32 samples, the second sends 120 samples including the earlier action windows, and the third sends 180 samples.
 
@@ -125,6 +140,13 @@ Expected logs:
 - `session.upload_action` response includes `pair_id`.
 - Pair ids increment across uploads.
 - `meta.json` `upload_pairs` length equals the number of uploads.
+
+Create Session troubleshooting:
+
+- If Create Session times out and the Raspberry Pi has no `op=session.create` log, Unity did not send it over RFCOMM. Check the app log for the timeout request id.
+- If the Raspberry Pi shows `status=401`, the token does not match.
+- If the Raspberry Pi shows unsupported `op=session.create`, the wrong or old Raspberry Pi gateway is running.
+- If Unity uses `UnityWebRequest`, it is still the HTTP path and will timeout without LAN. The Bluetooth debug scene should use `BluetoothRfcommClient.SendRequest`.
 
 To make a per-device black-box config:
 

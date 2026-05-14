@@ -24,7 +24,7 @@ namespace CamDetect.BluetoothDebug
             public string error;
         }
 
-        public static RfcommResponse Parse(string rawJson)
+        public static RfcommResponse ParseTopLevel(string rawJson)
         {
             RfcommResponse response = new RfcommResponse
             {
@@ -54,6 +54,11 @@ namespace CamDetect.BluetoothDebug
             }
 
             return response;
+        }
+
+        public static RfcommResponse Parse(string rawJson)
+        {
+            return ParseTopLevel(rawJson);
         }
 
         public static bool TryGetStringField(string rawJson, string fieldName, out string value)
@@ -96,6 +101,18 @@ namespace CamDetect.BluetoothDebug
 
             value = (int)longValue;
             return true;
+        }
+
+        public static bool TryGetBoolField(string rawJson, string fieldName, out bool value)
+        {
+            value = false;
+            if (string.IsNullOrEmpty(rawJson) || string.IsNullOrEmpty(fieldName))
+            {
+                return false;
+            }
+
+            Match match = Regex.Match(rawJson, "\"" + Regex.Escape(fieldName) + "\"\\s*:\\s*(true|false)", RegexOptions.IgnoreCase);
+            return match.Success && bool.TryParse(match.Groups[1].Value, out value);
         }
 
         public static string ExtractRawJsonMember(string rawJson, string fieldName)
