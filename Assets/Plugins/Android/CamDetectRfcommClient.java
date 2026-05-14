@@ -7,6 +7,8 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.util.Base64;
+import android.util.Log;
 
 import com.unity3d.player.UnityPlayer;
 
@@ -18,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 public final class CamDetectRfcommClient {
+    private static final String TAG = "CamDetectRfcomm";
     private static final int REQUEST_BT_PERMISSIONS = 8421;
     private static final int HEADER_LENGTH = 8;
     private static final int MAX_JSON_BYTES = 64 * 1024;
@@ -37,35 +40,41 @@ public final class CamDetectRfcommClient {
 
     public static void initialize(String unityGameObjectNameValue) {
         unityGameObjectName = unityGameObjectNameValue;
-        sendStatus("RFCOMM client initialized.");
+        logStatus("RFCOMM client initialized. unityGameObjectName=" + unityGameObjectNameValue);
     }
 
     public static boolean hasBluetoothSupport() {
-        return BluetoothAdapter.getDefaultAdapter() != null;
+        boolean supported = BluetoothAdapter.getDefaultAdapter() != null;
+        Log.i(TAG, "hasBluetoothSupport=" + supported);
+        return supported;
     }
 
     public static boolean hasRequiredPermissions() {
         Activity activity = UnityPlayer.currentActivity;
         if (activity == null) {
+            Log.i(TAG, "hasRequiredPermissions=false activity=null");
             return false;
         }
 
+        boolean granted = true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+            granted = activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
                     == PackageManager.PERMISSION_GRANTED;
         }
 
-        return true;
+        Log.i(TAG, "hasRequiredPermissions=" + granted + " sdk=" + Build.VERSION.SDK_INT);
+        return granted;
     }
 
     public static void requestRequiredPermissions() {
         final Activity activity = UnityPlayer.currentActivity;
         if (activity == null) {
-            sendError("Cannot request Bluetooth permission: Unity activity is null.");
+            logError("Cannot request Bluetooth permission: Unity activity is null.", null);
             return;
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasRequiredPermissions()) {
+            logStatus("Requesting BLUETOOTH_CONNECT runtime permission.");
             activity.runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
@@ -75,23 +84,24 @@ public final class CamDetectRfcommClient {
                 }
             });
         } else {
-            sendStatus("Bluetooth runtime permission is already granted or not required on this Android version.");
+            logStatus("Bluetooth runtime permission is already granted or not required on this Android version.");
         }
     }
 
     public static void connect(final String macAddress, final String uuidString) {
+        logStatus("connect called: mac=" + macAddress + " uuid=" + uuidString);
         if (macAddress == null || macAddress.trim().isEmpty()) {
-            sendError("Bluetooth MAC address is empty.");
+            logError("Bluetooth MAC address is empty.", null);
             return;
         }
 
         if (uuidString == null || uuidString.trim().isEmpty()) {
-            sendError("RFCOMM service UUID is empty.");
+            logError("RFCOMM service UUID is empty.", null);
             return;
         }
 
         if (!hasRequiredPermissions()) {
-            sendError("Missing Bluetooth permission. Press Request Permissions first.");
+            logError("Missing Bluetooth permission. Press Request Permissions first.", null);
             return;
         }
 
@@ -105,22 +115,65 @@ public final class CamDetectRfcommClient {
     }
 
     public static void disconnect() {
-        sendStatus("Disconnect requested.");
-        closeConnection(true);
+        logStatus("Disconnect requested.");
+        closeConnection(true, "manual disconnect");
     }
 
     public static boolean isConnected() {
         try {
             BluetoothSocket localSocket = socket;
-            return localSocket != null && localSocket.isConnected();
-        } catch (SecurityException ex) {
+            boolean socketConnected = localSocket != null && localSocket.isConnected();
+            boolean connected = running && localSocket != null && outputStream != null;
+            Log.i(TAG, "isConnected connected=" + connected + " running=" + running
+                    + " socketNull=" + (localSocket == null)
+                    + " socketIsConnected=" + socketConnected
+                    + " outNull=" + (outputStream == null));
+            return connected;
+        } catch (Throwable ex) {
+            logError("isConnected failed.", ex);
             return false;
         }
     }
 
+    public static void sendFrameJsonOnly(final String jsonUtf8) {
+        logStatus("sendFrameJsonOnly called: jsonChars=" + safeLength(jsonUtf8)
+                + " preview=" + shortJsonPreview(jsonUtf8));
+        Thread writeThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                sendFrameBlocking(jsonUtf8, new byte[0]);
+            }
+        }, "CamDetectRfcommWriteJson");
+        writeThread.start();
+    }
+
+    public static void sendFrameBase64(final String jsonUtf8, final String binaryBase64) {
+        logStatus("sendFrameBase64 called: jsonChars=" + safeLength(jsonUtf8)
+                + " base64Chars=" + safeLength(binaryBase64)
+                + " preview=" + shortJsonPreview(jsonUtf8));
+        Thread writeThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    byte[] decodedBytes = binaryBase64 == null || binaryBase64.length() == 0
+                            ? new byte[0]
+                            : Base64.decode(binaryBase64, Base64.DEFAULT);
+                    sendFrameBlocking(jsonUtf8, decodedBytes);
+                } catch (Throwable ex) {
+                    logError("Failed to decode Base64 binary payload.", ex);
+                }
+            }
+        }, "CamDetectRfcommWriteBase64");
+        writeThread.start();
+    }
+
+    // Legacy JNI byte[] entry point. Kept for compatibility; Unity C# debug wrapper no longer calls this.
     public static void sendFrame(final String jsonUtf8, final byte[] binary) {
+        logStatus("LEGACY sendFrame(String, byte[]) called: jsonChars=" + safeLength(jsonUtf8)
+                + " binaryBytes=" + (binary == null ? 0 : binary.length)
+                + " preview=" + shortJsonPreview(jsonUtf8));
         if (jsonUtf8 == null) {
-            sendError("Cannot send RFCOMM frame: JSON is null.");
+            logError("Cannot send RFCOMM frame: JSON is null.", null);
             return;
         }
 
@@ -129,16 +182,17 @@ public final class CamDetectRfcommClient {
             public void run() {
                 sendFrameBlocking(jsonUtf8, binary);
             }
-        }, "CamDetectRfcommWrite");
+        }, "CamDetectRfcommWriteLegacy");
         writeThread.start();
     }
 
     private static void connectBlocking(String macAddress, String uuidString) {
-        closeConnection(false);
+        logStatus("connectBlocking start: mac=" + macAddress + " uuid=" + uuidString);
+        closeConnection(false, "replacing existing connection before connect");
 
         BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
         if (adapter == null) {
-            sendError("This Android device does not report Bluetooth Classic support.");
+            logError("This Android device does not report Bluetooth Classic support.", null);
             return;
         }
 
@@ -146,42 +200,57 @@ public final class CamDetectRfcommClient {
         try {
             uuid = UUID.fromString(uuidString);
         } catch (IllegalArgumentException ex) {
-            sendError("Invalid RFCOMM UUID: " + uuidString);
+            logError("Invalid RFCOMM UUID: " + uuidString, ex);
             return;
         }
 
         BluetoothSocket newSocket = null;
         try {
             if (!hasRequiredPermissions()) {
-                sendError("Missing Bluetooth permission.");
+                logError("Missing Bluetooth permission.", null);
                 return;
             }
 
             try {
                 if (adapter.isDiscovering()) {
+                    logStatus("Bluetooth discovery active; cancelling before RFCOMM connect.");
                     adapter.cancelDiscovery();
                 }
             } catch (SecurityException ex) {
-                sendStatus("Could not cancel Bluetooth discovery: " + ex.getMessage());
+                logError("Could not cancel Bluetooth discovery.", ex);
             }
 
-            sendStatus("Connecting to " + macAddress + "...");
+            logStatus("Before getRemoteDevice mac=" + macAddress);
             BluetoothDevice device = adapter.getRemoteDevice(macAddress);
+            logStatus("Remote device bondState=" + bondStateToString(device.getBondState()));
+
+            logStatus("Before createRfcommSocketToServiceRecord uuid=" + uuidString);
             newSocket = device.createRfcommSocketToServiceRecord(uuid);
+
+            logStatus("Before BluetoothSocket.connect mac=" + macAddress + " uuid=" + uuidString);
             newSocket.connect();
+            logStatus("BluetoothSocket.connect returned.");
+
+            InputStream newInputStream = newSocket.getInputStream();
+            OutputStream newOutputStream = newSocket.getOutputStream();
+            logStatus("RFCOMM streams opened. inputNull=" + (newInputStream == null)
+                    + " outputNull=" + (newOutputStream == null));
 
             synchronized (socketLock) {
                 socket = newSocket;
-                inputStream = newSocket.getInputStream();
-                outputStream = newSocket.getOutputStream();
+                inputStream = newInputStream;
+                outputStream = newOutputStream;
                 running = true;
             }
 
-            sendStatus("Connected to " + macAddress + ".");
+            String connectedMessage = "CONNECTED mac=" + macAddress + " uuid=" + uuidString;
+            logStatus(connectedMessage);
+            sendConnected(connectedMessage);
             startReadLoop();
-        } catch (Exception ex) {
+        } catch (Throwable ex) {
             closeQuietly(newSocket);
-            sendError("RFCOMM connect failed: " + ex.getMessage());
+            logError("RFCOMM connect failed.", ex);
+            closeConnection(false, "connect failed");
         }
     }
 
@@ -196,6 +265,7 @@ public final class CamDetectRfcommClient {
     }
 
     private static void readLoop() {
+        logStatus("readLoop start.");
         byte[] header = new byte[HEADER_LENGTH];
 
         while (running) {
@@ -208,6 +278,7 @@ public final class CamDetectRfcommClient {
                 readFully(in, header, 0, HEADER_LENGTH);
                 long jsonLength = readUint32(header, 0);
                 long binaryLength = readUint32(header, 4);
+                logStatus("readLoop response header: jsonLength=" + jsonLength + " binaryLength=" + binaryLength);
 
                 if (jsonLength > MAX_JSON_BYTES) {
                     throw new IOException("Response JSON length out of range: " + jsonLength);
@@ -222,53 +293,84 @@ public final class CamDetectRfcommClient {
 
                 if (binaryLength > 0) {
                     skipFully(in, binaryLength);
-                    sendStatus("Received response frame with binary payload length " + binaryLength + " bytes; binary ignored in debug UI.");
+                    logStatus("Received response binary payload length " + binaryLength + " bytes; binary ignored in debug UI.");
                 }
 
                 String json = new String(jsonBytes, StandardCharsets.UTF_8);
+                logStatus("readLoop response JSON preview=" + shortJsonPreview(json));
                 sendMessage(json);
             } catch (EOFException ex) {
                 if (running) {
-                    sendStatus("RFCOMM connection closed by remote peer.");
+                    logError("readLoop EOF: RFCOMM connection closed by remote peer.", ex);
+                } else {
+                    Log.i(TAG, "readLoop EOF after local close: " + ex.getMessage());
                 }
                 break;
-            } catch (Exception ex) {
+            } catch (Throwable ex) {
                 if (running) {
-                    sendError("RFCOMM read error: " + ex.getMessage());
+                    logError("RFCOMM read error.", ex);
+                } else {
+                    Log.i(TAG, "readLoop stopped after local close: " + ex.getMessage());
                 }
                 break;
             }
         }
 
-        closeConnection(false);
+        closeConnection(false, "read loop ended");
     }
 
     private static void sendFrameBlocking(String jsonUtf8, byte[] binary) {
-        byte[] jsonBytes = jsonUtf8.getBytes(StandardCharsets.UTF_8);
+        byte[] jsonBytes = jsonUtf8 == null ? new byte[0] : jsonUtf8.getBytes(StandardCharsets.UTF_8);
         byte[] binaryBytes = binary == null ? new byte[0] : binary;
 
+        BluetoothSocket localSocket = socket;
+        OutputStream out = outputStream;
+        boolean socketConnected = false;
+        try {
+            socketConnected = localSocket != null && localSocket.isConnected();
+        } catch (Throwable ex) {
+            Log.i(TAG, "socket.isConnected diagnostic failed: " + ex.getMessage());
+        }
+
+        logStatus("sendFrameBlocking start: jsonBytes=" + jsonBytes.length
+                + " binaryBytes=" + binaryBytes.length
+                + " running=" + running
+                + " socketNull=" + (localSocket == null)
+                + " outNull=" + (out == null)
+                + " socketIsConnected=" + socketConnected);
+
+        if (jsonUtf8 == null) {
+            logError("Cannot send RFCOMM frame: JSON is null.", null);
+            return;
+        }
+
         if (jsonBytes.length > MAX_JSON_BYTES) {
-            sendError("Request JSON is too large: " + jsonBytes.length + " bytes.");
+            logError("Request JSON is too large: " + jsonBytes.length + " bytes.", null);
             return;
         }
 
         if (binaryBytes.length > MAX_BINARY_BYTES) {
-            sendError("Request binary payload is too large: " + binaryBytes.length + " bytes.");
+            logError("Request binary payload is too large: " + binaryBytes.length + " bytes.", null);
             return;
         }
 
         synchronized (writeLock) {
             try {
-                OutputStream out = outputStream;
-                BluetoothSocket localSocket = socket;
-                if (out == null || localSocket == null || !localSocket.isConnected()) {
-                    sendError("Cannot send RFCOMM frame: not connected.");
+                out = outputStream;
+                localSocket = socket;
+                if (!running || out == null || localSocket == null) {
+                    logError("Cannot send RFCOMM frame: running=" + running
+                            + " socketNull=" + (localSocket == null)
+                            + " outNull=" + (out == null), null);
                     return;
                 }
 
                 byte[] header = new byte[HEADER_LENGTH];
                 writeUint32(header, 0, jsonBytes.length);
                 writeUint32(header, 4, binaryBytes.length);
+                logStatus("sendFrameBlocking header: jsonLength=" + jsonBytes.length
+                        + " binaryLength=" + binaryBytes.length
+                        + " jsonPreview=" + shortJsonPreview(jsonUtf8));
 
                 out.write(header);
                 out.write(jsonBytes);
@@ -276,27 +378,39 @@ public final class CamDetectRfcommClient {
                     out.write(binaryBytes);
                 }
                 out.flush();
-                sendStatus("Sent RFCOMM frame: json=" + jsonBytes.length + " bytes, binary=" + binaryBytes.length + " bytes.");
-            } catch (Exception ex) {
-                sendError("RFCOMM send failed: " + ex.getMessage());
-                closeConnection(false);
+                logStatus("sendFrameBlocking complete: json=" + jsonBytes.length + " binary=" + binaryBytes.length);
+            } catch (Throwable ex) {
+                logError("RFCOMM send failed.", ex);
+                closeConnection(false, "send failed");
             }
         }
     }
 
-    private static void closeConnection(boolean announce) {
+    private static void closeConnection(boolean manual, String reason) {
+        BluetoothSocket oldSocket;
+        InputStream oldInputStream;
+        OutputStream oldOutputStream;
+        boolean wasRunning;
         synchronized (socketLock) {
+            wasRunning = running || socket != null || inputStream != null || outputStream != null;
+            logStatus("closeConnection manual=" + manual + " reason=" + reason + " wasRunning=" + wasRunning);
             running = false;
-            closeQuietly(inputStream);
-            closeQuietly(outputStream);
-            closeQuietly(socket);
+            oldInputStream = inputStream;
+            oldOutputStream = outputStream;
+            oldSocket = socket;
             inputStream = null;
             outputStream = null;
             socket = null;
         }
 
-        if (announce) {
-            sendStatus("Disconnected.");
+        closeQuietly(oldInputStream);
+        closeQuietly(oldOutputStream);
+        closeQuietly(oldSocket);
+
+        if (wasRunning || manual) {
+            String message = "DISCONNECTED manual=" + manual + " reason=" + reason;
+            logStatus(message);
+            sendDisconnected(message);
         }
     }
 
@@ -351,8 +465,58 @@ public final class CamDetectRfcommClient {
             } else if (closeable instanceof BluetoothSocket) {
                 ((BluetoothSocket) closeable).close();
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ex) {
+            Log.i(TAG, "closeQuietly ignored exception: " + ex.getMessage());
         }
+    }
+
+    private static void logStatus(String message) {
+        Log.i(TAG, message == null ? "" : message);
+        sendStatus(message);
+    }
+
+    private static void logError(String message, Throwable throwable) {
+        String detail = message == null ? "Unknown RFCOMM error." : message;
+        if (throwable != null) {
+            detail += " " + throwable.getClass().getSimpleName() + ": " + throwable.getMessage();
+            Log.e(TAG, message, throwable);
+        } else {
+            Log.e(TAG, detail);
+        }
+        sendError(detail);
+    }
+
+    private static String shortJsonPreview(String json) {
+        if (json == null) {
+            return "null";
+        }
+
+        String compact = json.replace('\n', ' ').replace('\r', ' ');
+        if (compact.length() > 200) {
+            return compact.substring(0, 200) + "...";
+        }
+
+        return compact;
+    }
+
+    private static int safeLength(String value) {
+        return value == null ? 0 : value.length();
+    }
+
+    private static String bondStateToString(int bondState) {
+        if (bondState == BluetoothDevice.BOND_BONDED) {
+            return "BOND_BONDED";
+        }
+
+        if (bondState == BluetoothDevice.BOND_BONDING) {
+            return "BOND_BONDING";
+        }
+
+        if (bondState == BluetoothDevice.BOND_NONE) {
+            return "BOND_NONE";
+        }
+
+        return "UNKNOWN(" + bondState + ")";
     }
 
     private static void sendStatus(String message) {
@@ -367,9 +531,18 @@ public final class CamDetectRfcommClient {
         sendUnity("OnBtMessage", message);
     }
 
+    private static void sendConnected(String message) {
+        sendUnity("OnBtConnected", message);
+    }
+
+    private static void sendDisconnected(String message) {
+        sendUnity("OnBtDisconnected", message);
+    }
+
     private static void sendUnity(String methodName, String message) {
         String target = unityGameObjectName;
         if (target == null || target.isEmpty()) {
+            Log.i(TAG, "UnitySendMessage skipped. target empty method=" + methodName + " message=" + message);
             return;
         }
 

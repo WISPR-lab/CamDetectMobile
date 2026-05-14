@@ -185,14 +185,22 @@ public static class CreateBluetoothRfcommDebugScene
         viewportImage.color = Color.white;
 
         GameObject content = CreateRect("Content", viewport.transform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0, 220), Vector2.zero);
-        VerticalLayoutGroup contentLayout = content.AddComponent<VerticalLayoutGroup>();
-        contentLayout.childForceExpandWidth = true;
-        contentLayout.childForceExpandHeight = false;
-        ContentSizeFitter fitter = content.AddComponent<ContentSizeFitter>();
-        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        RectTransform contentRect = content.GetComponent<RectTransform>();
+        contentRect.pivot = new Vector2(0f, 1f);
+        contentRect.anchoredPosition = Vector2.zero;
 
         logText = CreateText("LogText", content.transform, "", 18, FontStyle.Normal);
+        RectTransform logRect = logText.rectTransform;
+        logRect.anchorMin = new Vector2(0f, 1f);
+        logRect.anchorMax = new Vector2(1f, 1f);
+        logRect.pivot = new Vector2(0f, 1f);
+        logRect.anchoredPosition = Vector2.zero;
+        logRect.offsetMin = new Vector2(0f, -180f);
+        logRect.offsetMax = Vector2.zero;
         logText.alignment = TextAnchor.UpperLeft;
+        logText.horizontalOverflow = HorizontalWrapMode.Wrap;
+        logText.verticalOverflow = VerticalWrapMode.Overflow;
+        logText.raycastTarget = false;
         logText.color = new Color(0.9f, 0.95f, 0.9f);
         LayoutElement textLayout = logText.gameObject.AddComponent<LayoutElement>();
         textLayout.minHeight = 180;

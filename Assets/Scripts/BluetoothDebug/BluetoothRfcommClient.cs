@@ -12,6 +12,11 @@ namespace CamDetect.BluetoothDebug
         public event Action<string> OnStatus;
         public event Action<string> OnError;
         public event Action<string> OnMessage;
+        public event Action<string> OnConnected;
+        public event Action<string> OnDisconnected;
+
+        public bool LastKnownConnected { get; private set; }
+        public string LastError { get; private set; }
 
         private readonly Queue<Action> mainThreadQueue = new Queue<Action>();
         private readonly object queueLock = new object();
@@ -25,8 +30,15 @@ namespace CamDetect.BluetoothDebug
         {
             GameObject target = callbackTarget ? callbackTarget : gameObject;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            pluginClass = new AndroidJavaClass(PluginClassName);
-            pluginClass.CallStatic("initialize", target.name);
+            try
+            {
+                pluginClass = new AndroidJavaClass(PluginClassName);
+                pluginClass.CallStatic("initialize", target.name);
+            }
+            catch (Exception ex)
+            {
+                ReportException("Initialize", ex);
+            }
 #else
             EnqueueStatus("Bluetooth RFCOMM debug client initialized in mock mode. Android device builds use the native plugin.");
 #endif
@@ -35,8 +47,16 @@ namespace CamDetect.BluetoothDebug
         public bool HasBluetoothSupport()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            EnsurePlugin();
-            return pluginClass.CallStatic<bool>("hasBluetoothSupport");
+            try
+            {
+                EnsurePlugin();
+                return pluginClass.CallStatic<bool>("hasBluetoothSupport");
+            }
+            catch (Exception ex)
+            {
+                ReportException("HasBluetoothSupport", ex);
+                return false;
+            }
 #else
             EnqueueStatus("Bluetooth Classic RFCOMM is Android-only. Returning mock support in Editor.");
             return true;
@@ -46,8 +66,16 @@ namespace CamDetect.BluetoothDebug
         public bool HasRequiredPermissions()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            EnsurePlugin();
-            return pluginClass.CallStatic<bool>("hasRequiredPermissions");
+            try
+            {
+                EnsurePlugin();
+                return pluginClass.CallStatic<bool>("hasRequiredPermissions");
+            }
+            catch (Exception ex)
+            {
+                ReportException("HasRequiredPermissions", ex);
+                return false;
+            }
 #else
             return true;
 #endif
@@ -56,8 +84,15 @@ namespace CamDetect.BluetoothDebug
         public void RequestRequiredPermissions()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            EnsurePlugin();
-            pluginClass.CallStatic("requestRequiredPermissions");
+            try
+            {
+                EnsurePlugin();
+                pluginClass.CallStatic("requestRequiredPermissions");
+            }
+            catch (Exception ex)
+            {
+                ReportException("RequestRequiredPermissions", ex);
+            }
 #else
             EnqueueStatus("Bluetooth permission request skipped: RFCOMM is Android-only outside the Editor mock.");
 #endif
@@ -66,31 +101,61 @@ namespace CamDetect.BluetoothDebug
         public void Connect(string macAddress, string uuid)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            EnsurePlugin();
-            pluginClass.CallStatic("connect", macAddress, uuid);
+            try
+            {
+                LastKnownConnected = false;
+                EnsurePlugin();
+                pluginClass.CallStatic("connect", macAddress, uuid);
+            }
+            catch (Exception ex)
+            {
+                ReportException("Connect", ex);
+            }
 #else
             mockConnected = true;
+            LastKnownConnected = true;
             EnqueueStatus("Mock RFCOMM connected. Build to Android to connect to the Raspberry Pi.");
+            EnqueueConnected("MOCK CONNECTED");
 #endif
         }
 
         public void Disconnect()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            EnsurePlugin();
-            pluginClass.CallStatic("disconnect");
+            try
+            {
+                EnsurePlugin();
+                pluginClass.CallStatic("disconnect");
+            }
+            catch (Exception ex)
+            {
+                ReportException("Disconnect", ex);
+            }
 #else
             mockConnected = false;
+            LastKnownConnected = false;
             EnqueueStatus("Mock RFCOMM disconnected.");
+            EnqueueDisconnected("MOCK DISCONNECTED");
 #endif
         }
 
         public bool IsConnected()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            EnsurePlugin();
-            return pluginClass.CallStatic<bool>("isConnected");
+            try
+            {
+                EnsurePlugin();
+                bool javaConnected = pluginClass.CallStatic<bool>("isConnected");
+                LastKnownConnected = javaConnected || LastKnownConnected;
+                return javaConnected || LastKnownConnected;
+            }
+            catch (Exception ex)
+            {
+                ReportException("IsConnected", ex);
+                return LastKnownConnected;
+            }
 #else
+            LastKnownConnected = mockConnected;
             return mockConnected;
 #endif
         }
@@ -98,8 +163,23 @@ namespace CamDetect.BluetoothDebug
         public void SendFrame(string json, byte[] binary = null)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            EnsurePlugin();
-            pluginClass.CallStatic("sendFrame", json, binary ?? Array.Empty<byte>());
+            try
+            {
+                EnsurePlugin();
+                if (binary == null || binary.Length == 0)
+                {
+                    pluginClass.CallStatic("sendFrameJsonOnly", json);
+                }
+                else
+                {
+                    string base64 = Convert.ToBase64String(binary);
+                    pluginClass.CallStatic("sendFrameBase64", json, base64);
+                }
+            }
+            catch (Exception ex)
+            {
+                ReportException("SendFrame", ex);
+            }
 #else
             if (!mockConnected)
             {
@@ -107,9 +187,34 @@ namespace CamDetect.BluetoothDebug
                 return;
             }
 
-            EnqueueStatus("Mock sent RFCOMM frame.");
+            EnqueueStatus("Mock sent RFCOMM frame jsonChars=" + (json == null ? 0 : json.Length) + " binaryBytes=" + (binary == null ? 0 : binary.Length));
             EnqueueMessage(BuildMockResponse(json, binary));
 #endif
+        }
+
+        public string GetDebugState()
+        {
+            string javaState = "unavailable";
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                EnsurePlugin();
+                javaState = pluginClass.CallStatic<bool>("isConnected").ToString();
+            }
+            catch (Exception ex)
+            {
+                javaState = "error: " + ex.GetType().Name + ": " + ex.Message;
+                ReportException("GetDebugState", ex);
+            }
+#else
+            javaState = mockConnected.ToString();
+#endif
+
+            return "LastKnownConnected=" + LastKnownConnected
+                + " JavaIsConnected=" + javaState
+                + " LastError=" + (string.IsNullOrEmpty(LastError) ? "(none)" : LastError)
+                + " Platform=" + Application.platform
+                + " IsEditor=" + Application.isEditor;
         }
 
         public void OnBtStatus(string message)
@@ -119,12 +224,27 @@ namespace CamDetect.BluetoothDebug
 
         public void OnBtError(string message)
         {
+            LastError = message;
             EnqueueError(message);
         }
 
         public void OnBtMessage(string responseJson)
         {
             EnqueueMessage(responseJson);
+        }
+
+        public void OnBtConnected(string message)
+        {
+            LastKnownConnected = true;
+            EnqueueStatus(message);
+            EnqueueConnected(message);
+        }
+
+        public void OnBtDisconnected(string message)
+        {
+            LastKnownConnected = false;
+            EnqueueStatus(message);
+            EnqueueDisconnected(message);
         }
 
         private void Update()
@@ -173,12 +293,29 @@ namespace CamDetect.BluetoothDebug
             Enqueue(() => OnMessage?.Invoke(message ?? string.Empty));
         }
 
+        private void EnqueueConnected(string message)
+        {
+            Enqueue(() => OnConnected?.Invoke(message ?? string.Empty));
+        }
+
+        private void EnqueueDisconnected(string message)
+        {
+            Enqueue(() => OnDisconnected?.Invoke(message ?? string.Empty));
+        }
+
         private void Enqueue(Action action)
         {
             lock (queueLock)
             {
                 mainThreadQueue.Enqueue(action);
             }
+        }
+
+        private void ReportException(string methodName, Exception ex)
+        {
+            LastError = methodName + " failed: " + ex.GetType().Name + ": " + ex.Message;
+            Debug.LogException(ex);
+            EnqueueError(LastError);
         }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
