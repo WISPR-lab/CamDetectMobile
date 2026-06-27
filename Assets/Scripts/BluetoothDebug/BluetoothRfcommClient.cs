@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Text.RegularExpressions;
 using UnityEngine;
 
@@ -298,10 +299,12 @@ namespace CamDetect.BluetoothDebug
             }
 
             int jsonLength = string.IsNullOrEmpty(request.Json) ? 0 : request.Json.Length;
+            int jsonByteLength = string.IsNullOrEmpty(request.Json) ? 0 : Encoding.UTF8.GetByteCount(request.Json);
             int binaryLength = request.Binary == null ? 0 : request.Binary.Length;
             EnqueueStatus("RFCOMM SendRequest op=" + request.Operation
                 + " id=" + request.Id
                 + " jsonChars=" + jsonLength
+                + " jsonUtf8Bytes=" + jsonByteLength
                 + " binaryBytes=" + binaryLength);
 
             if (!IsConnected())

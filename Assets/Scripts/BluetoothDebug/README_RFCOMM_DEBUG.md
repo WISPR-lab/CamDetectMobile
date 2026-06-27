@@ -57,7 +57,7 @@ python3 -m app.rfcomm_debug_gateway --log-level DEBUG
 4. Confirm the app log shows `CONNECTED CALLBACK`.
 5. Confirm the Raspberry Pi gateway logs a new connection.
 6. Press `Server Info`.
-7. Confirm the app log shows `sendFrameJsonOnly` and `sendFrameBlocking complete`.
+7. Confirm the app log shows `sendFrameJsonOnly` and `sendFrameBlocking flush completed`.
 8. Confirm the Raspberry Pi logs received `op=server_info`.
 9. Press `Ping`.
 10. Confirm the Raspberry Pi logs received `op=ping`.
@@ -87,7 +87,7 @@ FRAME SENT CALLBACK: id=... op=ping ...
 Run the Raspberry Pi gateway with the real RFCOMM smoke-test operations:
 
 ```bash
-python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123 --auto-agent --allowed-device <PHONE_MAC> --fd-mode file
+python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123 --auto-agent --allowed-device <PHONE_MAC>
 ```
 
 For a minimal token-protected test:
@@ -102,7 +102,7 @@ For the current lab setup with the Pixel phone:
 python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123 --auto-agent --allowed-device 58:CB:52:8F:9A:92
 ```
 
-For this BlueZ Profile API path, `--fd-mode file` is recommended. After the Android app connects, the Raspberry Pi should log `Waiting for RFCOMM frame header...` and stay connected. If it immediately logs `stream closed with 8 bytes remaining`, the RFCOMM connection died before Unity wrote a request frame.
+Do not pass `--fd-mode`; that flag is obsolete documentation and is not implemented by the current Raspberry Pi gateway. After the Android app connects, the Raspberry Pi should log `Waiting for RFCOMM frame header...` and stay connected. If it immediately logs `stream closed with 8 bytes remaining`, the RFCOMM connection died before Unity wrote a request frame.
 
 Unity Android flow:
 

@@ -1,4 +1,4 @@
-Library: E:\Researches\SP\hiddenCamera\UnityProjects\CamDetectMobile\Temp\BurstOutput\tempburstlibs\armeabi-v7a\lib_burst_generated
+Library: E:\Researches\SP\hiddenCamera\camdect-work\CamDetectMobile\Temp\BurstOutput\tempburstlibs\armeabi-v7a\lib_burst_generated
 --platform=Android
 --backend=burst-llvm-16
 --target=ARMV7A_NEON32
@@ -8,10 +8,10 @@ Library: E:\Researches\SP\hiddenCamera\UnityProjects\CamDetectMobile\Temp\BurstO
 --float-precision=Standard
 --target-framework=NetFramework
 --generate-link-xml=Temp\burst.link.xml
---temp-folder=E:\Researches\SP\hiddenCamera\UnityProjects\CamDetectMobile\Temp\Burst
+--temp-folder=E:\Researches\SP\hiddenCamera\camdect-work\CamDetectMobile\Temp\Burst
 --key-folder=E:/UnityVersions/2022.3.37f1/Editor/Data/PlaybackEngines/AndroidPlayer
---decode-folder=E:\Researches\SP\hiddenCamera\UnityProjects\CamDetectMobile\Library\Burst
---output=E:\Researches\SP\hiddenCamera\UnityProjects\CamDetectMobile\Temp\BurstOutput\tempburstlibs\armeabi-v7a\lib_burst_generated
+--decode-folder=E:\Researches\SP\hiddenCamera\camdect-work\CamDetectMobile\Library\Burst
+--output=E:\Researches\SP\hiddenCamera\camdect-work\CamDetectMobile\Temp\BurstOutput\tempburstlibs\armeabi-v7a\lib_burst_generated
 --pdb-search-paths=Temp/ManagedSymbols/
 
 

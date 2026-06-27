@@ -307,10 +307,12 @@ namespace CamDetect.BluetoothDebug
         private string SendBluetoothRequest(RfcommDebugProtocol.RequestFrame request, Action<RfcommResponse> onDone, float timeoutSeconds = 60f)
         {
             int jsonLength = string.IsNullOrEmpty(request.Json) ? 0 : request.Json.Length;
+            int jsonByteLength = string.IsNullOrEmpty(request.Json) ? 0 : Encoding.UTF8.GetByteCount(request.Json);
             int binaryLength = request.Binary == null ? 0 : request.Binary.Length;
             string token = ReadToken();
             AppendLog("Request queued op=" + request.Operation + " id=" + request.Id
                 + " jsonChars=" + jsonLength
+                + " jsonUtf8Bytes=" + jsonByteLength
                 + " binaryBytes=" + binaryLength
                 + " tokenPresent=" + (!string.IsNullOrEmpty(token) ? "true" : "false")
                 + " tokenLength=" + token.Length

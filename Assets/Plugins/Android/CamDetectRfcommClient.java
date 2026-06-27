@@ -430,13 +430,30 @@ public final class CamDetectRfcommClient {
                         + " binaryLength=" + binaryBytes.length
                         + " jsonPreview=" + shortJsonPreview(jsonUtf8));
 
+                logStatus("sendFrameBlocking header write started id=" + safeString(requestId)
+                        + " op=" + safeString(op));
                 out.write(header);
+                logStatus("sendFrameBlocking header write completed id=" + safeString(requestId)
+                        + " op=" + safeString(op));
+                logStatus("sendFrameBlocking JSON write started id=" + safeString(requestId)
+                        + " op=" + safeString(op)
+                        + " jsonBytes=" + jsonBytes.length);
                 out.write(jsonBytes);
+                logStatus("sendFrameBlocking JSON write completed id=" + safeString(requestId)
+                        + " op=" + safeString(op));
                 if (binaryBytes.length > 0) {
+                    logStatus("sendFrameBlocking binary write started id=" + safeString(requestId)
+                            + " op=" + safeString(op)
+                            + " binaryBytes=" + binaryBytes.length);
                     out.write(binaryBytes);
+                    logStatus("sendFrameBlocking binary write completed id=" + safeString(requestId)
+                            + " op=" + safeString(op));
                 }
                 out.flush();
-                logStatus("sendFrameBlocking complete: json=" + jsonBytes.length + " binary=" + binaryBytes.length);
+                logStatus("sendFrameBlocking flush completed id=" + safeString(requestId)
+                        + " op=" + safeString(op)
+                        + " jsonBytes=" + jsonBytes.length
+                        + " binaryBytes=" + binaryBytes.length);
                 sendFrameSent(requestId, op, jsonBytes.length, binaryBytes.length);
                 return true;
             } catch (Throwable ex) {
@@ -631,6 +648,9 @@ public final class CamDetectRfcommClient {
             return;
         }
 
+        Log.i(TAG, "UnitySendMessage target=" + target
+                + " method=" + methodName
+                + " messageChars=" + safeLength(message));
         UnityPlayer.UnitySendMessage(target, methodName, message == null ? "" : message);
     }
 }
