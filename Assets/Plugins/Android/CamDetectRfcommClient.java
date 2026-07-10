@@ -261,14 +261,7 @@ public final class CamDetectRfcommClient {
                 return;
             }
 
-            try {
-                if (adapter.isDiscovering()) {
-                    logStatus("Bluetooth discovery active; cancelling before RFCOMM connect.");
-                    adapter.cancelDiscovery();
-                }
-            } catch (SecurityException ex) {
-                logError("Could not cancel Bluetooth discovery.", ex);
-            }
+            cancelDiscoveryIfPermitted(adapter);
 
             logStatus("Before getRemoteDevice mac=" + macAddress);
             BluetoothDevice device = adapter.getRemoteDevice(macAddress);
@@ -312,6 +305,44 @@ public final class CamDetectRfcommClient {
             }
         }, "CamDetectRfcommRead");
         thread.start();
+    }
+
+    private static void cancelDiscoveryIfPermitted(BluetoothAdapter adapter) {
+        if (adapter == null) {
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothScanPermission()) {
+            logStatus("BLUETOOTH_SCAN permission is not granted; skipping discovery cancellation before RFCOMM connect.");
+            return;
+        }
+
+        try {
+            if (adapter.isDiscovering()) {
+                logStatus("Bluetooth discovery active; cancelling before RFCOMM connect.");
+                adapter.cancelDiscovery();
+            }
+        } catch (SecurityException ex) {
+            logStatus("Could not inspect or cancel Bluetooth discovery; continuing RFCOMM connect. "
+                    + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+        }
+    }
+
+    private static boolean hasBluetoothScanPermission() {
+        Activity activity = UnityPlayer.currentActivity;
+        if (activity == null) {
+            Log.i(TAG, "hasBluetoothScanPermission=false activity=null");
+            return false;
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return true;
+        }
+
+        boolean granted = activity.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
+                == PackageManager.PERMISSION_GRANTED;
+        Log.i(TAG, "hasBluetoothScanPermission=" + granted + " sdk=" + Build.VERSION.SDK_INT);
+        return granted;
     }
 
     private static void readLoop() {

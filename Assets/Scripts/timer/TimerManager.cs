@@ -5,7 +5,14 @@ using System.Collections;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using CamDetect.BluetoothDebug;
 using UnityEngine.Serialization;
+
+public enum ServerTransportMode
+{
+    HttpLan,
+    BluetoothRfcomm
+}
 
 public class TimerManager : MonoBehaviour
 {
@@ -14,9 +21,12 @@ public class TimerManager : MonoBehaviour
     {
         public int schema_version = 1;
         public string action_file = "action.bin";
+        public string filename = "action.bin";
         public string tag;
         public long t0_unix_ms;
         public int dt_ms = 1000;
+        public float sample_rate_hz = 1f;
+        public bool ReachMaxInterval;
     }
 
     [Header("UI References")]
@@ -37,10 +47,16 @@ public class TimerManager : MonoBehaviour
     [Header("Action Signal / Services")]
     [FormerlySerializedAs("actionRecorder")]
     public ActionSignalSourceBase actionSignalSource;
-    public MonitorServerClient serverClient;
+
+    [Header("Server Transport")]
+    public ServerTransportMode serverTransportMode = ServerTransportMode.BluetoothRfcomm;
+    [FormerlySerializedAs("serverClient")]
+    public MonitorServerClient httpClient;
+    public BluetoothMonitorServerClient bluetoothClient;
+    public bool autoConnectBluetoothBeforeExperiment = true;
 
     [Header("Server Capture")]
-    public string sniffingInterface;
+    public string sniffingInterface = "wlan1";
 
     [Header("Monitoring UI")]
     public TextMeshProUGUI monitoringMacsText;   // displays monitoring list
@@ -62,7 +78,9 @@ public class TimerManager : MonoBehaviour
     private float startTime;
     private float nextEventTime;
     private long experimentStartUnixMs;
+    private long currentSnifferT0UnixMs;
     private string currentSessionId;
+    private bool snifferRunning;
 
     private Coroutine afterActionCheckCo;
 
@@ -73,6 +91,9 @@ public class TimerManager : MonoBehaviour
 
     void Awake()
     {
+        if (string.IsNullOrWhiteSpace(sniffingInterface))
+            sniffingInterface = "wlan1";
+
         startButton.onClick.AddListener(BeginTimer);
         finishButton.onClick.AddListener(OnFinishAction);
 
@@ -86,6 +107,12 @@ public class TimerManager : MonoBehaviour
     private void OnDestroy()
     {
         MonitoringSharedState.OnChanged -= RefreshMonitoringUI;
+    }
+
+    private void OnApplicationQuit()
+    {
+        if (snifferRunning)
+            StartCoroutine(StopSniffingCoroutine());
     }
 
     private void RefreshMonitoringUI()
@@ -145,11 +172,21 @@ public class TimerManager : MonoBehaviour
         startTime = Time.time;
         nextEventTime = startTime + maxCooldown;
         experimentStartUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        currentSnifferT0UnixMs = 0;
         currentSessionId = null;
 
         hintText.text = "";
         finishButton.interactable = false;
         startButton.interactable = false;
+
+        if (!HasConfiguredServerTransport(out string transportError))
+        {
+            timerActive = false;
+            startButton.interactable = true;
+            hintText.text = transportError;
+            Debug.LogError("[Timer] " + transportError);
+            return;
+        }
 
         // Start local action tracking and server-side sniffing together.
         if (!actionSignalSource)
@@ -169,7 +206,7 @@ public class TimerManager : MonoBehaviour
             return;
         }
 
-        if (serverClient) StartCoroutine(StartSniffingCoroutine());
+        StartCoroutine(StartSniffingCoroutine());
 
         MonitoringSharedState.Reset();
         RefreshMonitoringUI();
@@ -190,8 +227,9 @@ public class TimerManager : MonoBehaviour
 
         // Stop local action tracking and server-side sniffing.
         if (actionSignalSource) actionSignalSource.EndTracking();
-        if (serverClient) StartCoroutine(StopSniffingCoroutine());
+        if (snifferRunning) StartCoroutine(StopSniffingCoroutine());
         currentSessionId = null;
+        currentSnifferT0UnixMs = 0;
 
         // Optionally re-enable startButton:
         // startButton.interactable = true;
@@ -246,8 +284,10 @@ public class TimerManager : MonoBehaviour
 
         if (err != null)
         {
-            hintText.text = "Server error: " + err.Message;
+            string errorText = "Server error: " + err.Message;
             Debug.LogError(err);
+            EndExperiment();
+            hintText.text = errorText;
             yield break;
         }
 
@@ -333,9 +373,10 @@ public class TimerManager : MonoBehaviour
 
         if (err != null)
         {
-            hintText.text = "Server error: " + err.Message;
+            string errorText = "Server error: " + err.Message;
             Debug.LogError(err);
-            phaseDecisionPending = false;
+            EndExperiment();
+            hintText.text = errorText;
             yield break;
         }
 
@@ -361,9 +402,9 @@ public class TimerManager : MonoBehaviour
     // ------------------ Remote pipeline (session -> upload -> analyze -> results) ------------------
     private IEnumerator RunRemoteAnalysisCoroutine(string tag, Action<string> onDone, Action<Exception> onErr)
     {
-        if (serverClient == null)
+        if (!HasConfiguredServerTransport(out string transportError))
         {
-            onErr?.Invoke(new Exception("serverClient is null (assign MonitorServerClient in Inspector)."));
+            onErr?.Invoke(new Exception(transportError));
             yield break;
         }
         if (actionSignalSource == null)
@@ -381,11 +422,11 @@ public class TimerManager : MonoBehaviour
         // 2) Health (optional but useful for debugging)
         bool healthOk = false;
         string healthMsg = "";
-        yield return serverClient.Health((ok, msg) => { healthOk = ok; healthMsg = msg; });
+        yield return RemoteHealth((ok, msg) => { healthOk = ok; healthMsg = msg; });
         if (!healthOk)
         {
             _remoteBusy = false;
-            onErr?.Invoke(new Exception($"Health check failed: {healthMsg}"));
+            onErr?.Invoke(new Exception(FormatRemoteFailure("health", healthMsg)));
             yield break;
         }
 
@@ -405,16 +446,21 @@ public class TimerManager : MonoBehaviour
         }
 
         // 4) Upload the action signal only. The server pairs it with its own capture snapshot.
+        long metadataT0 = currentSnifferT0UnixMs > 0 ? currentSnifferT0UnixMs : experimentStartUnixMs;
         string metadataJson = JsonUtility.ToJson(new ActionUploadMetadata
         {
             tag = tag,
-            t0_unix_ms = experimentStartUnixMs
+            t0_unix_ms = metadataT0,
+            sample_rate_hz = 1f,
+            dt_ms = 1000,
+            action_file = "action.bin",
+            filename = "action.bin"
         });
 
 
         bool uploadOk = false;
         string uploadMsg = "";
-        yield return serverClient.UploadActionSignal(currentSessionId, metadataJson, actionBin, (ok, msg) =>
+        yield return RemoteUploadActionSignal(currentSessionId, metadataJson, actionBin, (ok, msg) =>
         {
             uploadOk = ok;
             uploadMsg = msg;
@@ -422,14 +468,21 @@ public class TimerManager : MonoBehaviour
         if (!uploadOk)
         {
             _remoteBusy = false;
-            onErr?.Invoke(new Exception($"Upload failed: {uploadMsg}"));
+            string pairId = TryExtractString(uploadMsg, "pair_id", out string extractedPairId) ? extractedPairId : "(none)";
+            Debug.LogError("[Timer] Upload failed"
+                + " transport=" + serverTransportMode
+                + " session_id=" + (currentSessionId ?? "(none)")
+                + " pair_id=" + pairId
+                + " action_bytes=" + (actionBin == null ? 0 : actionBin.Length)
+                + " response=" + uploadMsg);
+            onErr?.Invoke(new Exception(FormatRemoteFailure("session.upload_action", uploadMsg)));
             yield break;
         }
 
         // 5) Analyze
         bool analyzeOk = false;
         string analyzeMsg = "";
-        yield return serverClient.Analyze(currentSessionId, (ok, msg) =>
+        yield return RemoteAnalyze(currentSessionId, (ok, msg) =>
         {
             analyzeOk = ok;
             analyzeMsg = msg;
@@ -437,14 +490,14 @@ public class TimerManager : MonoBehaviour
         if (!analyzeOk)
         {
             _remoteBusy = false;
-            onErr?.Invoke(new Exception($"Analyze failed: {analyzeMsg}"));
+            onErr?.Invoke(new Exception(FormatRemoteFailure("session.analyze", analyzeMsg)));
             yield break;
         }
 
         // 6) Results (poll until ready)
         bool resOk = false;
         string resMsg = "";
-        yield return serverClient.PollResultsUntilReady(
+        yield return RemotePollResultsUntilReady(
             currentSessionId,
             timeoutSec: 300f,                 // 5 mins overall wait
             pollIntervalSec: algoPollInterval, // from your TimerManager setting (e.g., 1s)
@@ -454,7 +507,7 @@ public class TimerManager : MonoBehaviour
         if (!resOk)
         {
             _remoteBusy = false;
-            onErr?.Invoke(new Exception($"Results timeout/fail: {resMsg}"));
+            onErr?.Invoke(new Exception(FormatRemoteFailure("session.results", resMsg)));
             yield break;
         }
 
@@ -462,7 +515,7 @@ public class TimerManager : MonoBehaviour
         //  mark clfspike executed once + update monitoring/tbd sets 
         {
 
-            bool ok = serverClient.TryUpdateSharedMacStateFromResultsJson(resMsg, out var parseErr);
+            bool ok = TryUpdateSharedMacStateFromResultsJson(resMsg, out var parseErr);
             if (!ok)
             {
                 Debug.LogError("[Timer] Failed to parse results JSON: " + parseErr);
@@ -486,7 +539,7 @@ public class TimerManager : MonoBehaviour
 
         bool createOk = false;
         string createMsg = "";
-        yield return serverClient.CreateSession((ok, msg) =>
+        yield return RemoteCreateSession((ok, msg) =>
         {
             createOk = ok;
             createMsg = msg;
@@ -504,9 +557,29 @@ public class TimerManager : MonoBehaviour
 
     private IEnumerator StartSniffingCoroutine()
     {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm && autoConnectBluetoothBeforeExperiment)
+        {
+            bool connectOk = false;
+            string connectMsg = "";
+            yield return bluetoothClient.EnsureConnected((ok, msg) =>
+            {
+                connectOk = ok;
+                connectMsg = msg;
+            });
+
+            if (!connectOk)
+            {
+                var connectErr = FormatRemoteFailure("bluetooth.connect", connectMsg);
+                Debug.LogError("[Timer] Failed to connect Bluetooth RFCOMM before experiment: " + connectErr);
+                EndExperiment();
+                hintText.text = connectErr;
+                yield break;
+            }
+        }
+
         bool startOk = false;
         string startMsg = "";
-        yield return serverClient.StartSniffing((ok, msg) =>
+        yield return RemoteStartSniffing((ok, msg) =>
         {
             startOk = ok;
             startMsg = msg;
@@ -514,25 +587,164 @@ public class TimerManager : MonoBehaviour
 
         if (!startOk)
         {
-            var errText = "Failed to start sniffing: " + startMsg;
+            var errText = FormatRemoteFailure("sniffer.start", startMsg);
             Debug.LogError("[Timer] Failed to start server sniffing: " + startMsg);
             EndExperiment();
             hintText.text = errText;
+            yield break;
         }
+
+        snifferRunning = true;
+        if (TryExtractLong(startMsg, "sniffer_t0_unix_ms", out long snifferT0))
+            currentSnifferT0UnixMs = snifferT0;
     }
 
     private IEnumerator StopSniffingCoroutine()
     {
         bool stopOk = false;
         string stopMsg = "";
-        yield return serverClient.StopSniffing((ok, msg) =>
+        yield return RemoteStopSniffing((ok, msg) =>
         {
             stopOk = ok;
             stopMsg = msg;
         });
 
+        snifferRunning = false;
         if (!stopOk)
-            Debug.LogError("[Timer] Failed to stop server sniffing: " + stopMsg);
+            Debug.LogError("[Timer] Failed to stop server sniffing: " + FormatRemoteFailure("sniffer.stop", stopMsg));
+    }
+
+    private bool HasConfiguredServerTransport(out string error)
+    {
+        error = null;
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm)
+        {
+            if (!bluetoothClient)
+            {
+                error = "Bluetooth RFCOMM transport selected, but bluetoothClient is not assigned.";
+                return false;
+            }
+
+            return true;
+        }
+
+        if (!httpClient)
+        {
+            error = "Legacy HTTP/LAN transport selected, but httpClient is not assigned.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private IEnumerator RemoteHealth(Action<bool, string> cb)
+    {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm)
+            yield return bluetoothClient.Health(cb);
+        else
+            yield return httpClient.Health(cb);
+    }
+
+    private IEnumerator RemoteCreateSession(Action<bool, string> cb)
+    {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm)
+            yield return bluetoothClient.CreateSession(cb);
+        else
+            yield return httpClient.CreateSession(cb);
+    }
+
+    private IEnumerator RemoteStartSniffing(Action<bool, string> cb, string interfaceName)
+    {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm)
+            yield return bluetoothClient.StartSniffing(cb, interfaceName);
+        else
+            yield return httpClient.StartSniffing(cb, interfaceName);
+    }
+
+    private IEnumerator RemoteStopSniffing(Action<bool, string> cb)
+    {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm)
+            yield return bluetoothClient.StopSniffing(cb);
+        else
+            yield return httpClient.StopSniffing(cb);
+    }
+
+    private IEnumerator RemoteUploadActionSignal(
+        string sessionId,
+        string metadataJson,
+        byte[] actionBin,
+        Action<bool, string> cb)
+    {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm)
+            yield return bluetoothClient.UploadActionSignal(sessionId, metadataJson, actionBin, cb);
+        else
+            yield return httpClient.UploadActionSignal(sessionId, metadataJson, actionBin, cb);
+    }
+
+    private IEnumerator RemoteAnalyze(string sessionId, Action<bool, string> cb)
+    {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm)
+            yield return bluetoothClient.Analyze(sessionId, cb);
+        else
+            yield return httpClient.Analyze(sessionId, cb);
+    }
+
+    private IEnumerator RemotePollResultsUntilReady(
+        string sessionId,
+        float timeoutSec,
+        float pollIntervalSec,
+        Action<bool, string> cb)
+    {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm)
+            yield return bluetoothClient.PollResultsUntilReady(sessionId, timeoutSec, pollIntervalSec, cb);
+        else
+            yield return httpClient.PollResultsUntilReady(sessionId, timeoutSec, pollIntervalSec, cb);
+    }
+
+    private bool TryUpdateSharedMacStateFromResultsJson(string resultsJson, out string error)
+    {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm)
+            return bluetoothClient.TryUpdateSharedMacStateFromResultsJson(resultsJson, out error);
+
+        return httpClient.TryUpdateSharedMacStateFromResultsJson(resultsJson, out error);
+    }
+
+    private static string FormatRemoteFailure(string op, string response)
+    {
+        string detail = string.IsNullOrWhiteSpace(response) ? "(empty response)" : response;
+        if (ResponseHasStatus(response, 401) || detail.IndexOf("unauthorized", StringComparison.OrdinalIgnoreCase) >= 0)
+            return op + " failed: unauthorized/token rejected. Check the Bluetooth token, expected dev123 for the verified RPi command. Response: " + detail;
+
+        if (detail.IndexOf("Not connected", StringComparison.OrdinalIgnoreCase) >= 0
+            || detail.IndexOf("connect failed", StringComparison.OrdinalIgnoreCase) >= 0)
+            return op + " failed: Bluetooth RFCOMM is not connected. Check pairing, RPi MAC, gateway command, and permissions. Response: " + detail;
+
+        return op + " failed: " + detail;
+    }
+
+    private static bool ResponseHasStatus(string json, int status)
+    {
+        if (string.IsNullOrEmpty(json))
+            return false;
+
+        return RegexStatus(json, status) || json.Contains("status=" + status);
+    }
+
+    private static bool RegexStatus(string json, int status)
+    {
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            json,
+            "\"status\"\\s*:\\s*" + status.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static bool TryExtractString(string json, string fieldName, out string value)
+    {
+        return RfcommResponse.TryGetStringField(json, fieldName, out value);
+    }
+
+    private static bool TryExtractLong(string json, string fieldName, out long value)
+    {
+        return RfcommResponse.TryGetLongField(json, fieldName, out value);
     }
 
     private static byte[] ActionCsvToBin(string csv)

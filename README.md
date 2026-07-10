@@ -2,7 +2,7 @@
 
 ## Overview
 
-CamDetectMobile is a Unity 2022 Android app for camera/device detection experiments. The app records an action signal from AR room-presence tracking, controls packet capture on a Raspberry Pi/local server through HTTP, uploads `action.bin`, and polls server-side analysis results.
+CamDetectMobile is a Unity 2022 Android app for camera/device detection experiments. The app records an action signal from AR room-presence tracking, controls packet capture on a Raspberry Pi over Bluetooth Classic RFCOMM, uploads `action.bin`, and polls server-side analysis results. The older HTTP/LAN server client is retained as a legacy fallback.
 
 The current architecture is server-owned capture: the Unity Android app does not collect packet rows directly from a phone-attached sniffer. The RPi/local server owns packet capture and rowData collection, then pairs that capture with the action signal uploaded by Unity.
 
@@ -15,7 +15,7 @@ Verified project facts:
 - Android target SDK: `34`.
 - Android scripting backend: IL2CPP (`scriptingBackend.Android: 1`).
 - Android target architectures: `AndroidTargetArchitectures: 3`, which corresponds to ARMv7 + ARM64 in Unity's Android bitmask.
-- Active build scene: `Assets/Scenes/ESP32Integration.unity`. The scene filename is legacy; the scene now represents the RPi/local-server workflow.
+- Active build scene: `Assets/Scenes/ESP32Integration.unity`. The scene filename is legacy; the scene now represents the RPi Bluetooth RFCOMM workflow.
 
 ## System Architecture
 
@@ -23,7 +23,7 @@ Major components:
 
 - Unity Android app: scenes, UI, experiment timer, AR camera tracking, and debug screens.
 - AR room/action-signal tracking: maps AR camera X/Z movement into a 2D room UI and records a strict 1 Hz `0/1` action signal.
-- RPi/local server capture: Unity starts and stops capture through HTTP endpoints. Packet rowData is collected on the server side.
+- RPi detection-server capture: Unity starts and stops capture through Bluetooth RFCOMM operations. Packet rowData/capture files are collected on the server side.
 - Remote analysis flow: Unity uploads `action.bin` and action metadata, requests analysis, polls results, and updates Monitoring/TBD device lists.
 - Local Android algorithm bridge: retained for fake/offline testing through `AlgorithumTwoService.jar`. Real phone-side rowData capture is no longer supported unless an explicit offline rowData input path is added.
 
@@ -32,7 +32,7 @@ flowchart TD
     User[User with Android phone] --> Unity[Unity app / main scene]
     Unity --> Room[AR room tracking]
     Room --> Action[1 Hz action signal]
-    Unity --> Server[RPi/local server HTTP API]
+    Unity --> Server[RPi detection server / Bluetooth RFCOMM]
     Server --> Capture[Server-side packet capture]
     Capture --> RowData[rowData on server]
     Action --> Upload[action.bin upload]
@@ -49,7 +49,7 @@ flowchart TD
 
 | Path | Purpose |
 | --- | --- |
-| `Assets/Scenes/ESP32Integration.unity` | Active build scene. Name is legacy; current workflow is RPi/local-server based. |
+| `Assets/Scenes/ESP32Integration.unity` | Active build scene. Name is legacy; current workflow is RPi Bluetooth RFCOMM based. |
 | `Assets/Scenes/NfcTagTest.unity` | Standalone Android NFC tag test scene for NTAG215 / NFC Forum Type 2 tags. |
 | `Assets/Scenes/ActionSignalGenerator.unity` | AR room/action-signal prototype scene. |
 | `Assets/Scenes/IndoorPos.unity` | AR meshing and room bounds prototype scene. |
@@ -57,6 +57,7 @@ flowchart TD
 | `Assets/Scenes/testForARonAndroid.unity` | AR camera/health test scene. |
 | `Assets/Scripts/timer/TimerManager.cs` | Main experiment timer and remote server analysis orchestration. |
 | `Assets/Scripts/ServerRelated/MonitorServerClient.cs` | HTTP client for server/RPi health, capture control, sessions, upload, analyze, and results. |
+| `Assets/Scripts/ServerRelated/BluetoothMonitorServerClient.cs` | Bluetooth RFCOMM client for the main RPi detection workflow. |
 | `Assets/Scripts/ServerRelated/ServerDebugUI.cs` | Server API debug UI. |
 | `Assets/Scripts/ServerRelated/ServerConnectionRowDataSmokeTest.cs` | Server API smoke test that uploads fake `action.bin` and `rowData.json`. |
 | `Assets/Scripts/ServerRelated/ActionSignal*.cs` | Action-signal source abstractions and AR/NFC-style sources. |
@@ -75,13 +76,34 @@ flowchart TD
 
 The active build scene is `Assets/Scenes/ESP32Integration.unity`.
 
+### Main Bluetooth RFCOMM Setup
+
+The main workflow now defaults to Bluetooth Classic RFCOMM instead of Wi-Fi/LAN HTTP. Start the Raspberry Pi detection gateway with:
+
+```bash
+python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123 --auto-agent --allowed-device <PHONE_MAC> --fd-mode file
+```
+
+Android must be paired with the Raspberry Pi first. Configure the `Managers` GameObject in `ESP32Integration.unity`:
+
+- `TimerManager.serverTransportMode`: `BluetoothRfcomm`
+- `TimerManager.bluetoothClient`: the `BluetoothMonitorServerClient` on `Managers`
+- `TimerManager.httpClient`: the legacy `MonitorServerClient` fallback on `Managers`
+- `TimerManager.sniffingInterface`: `wlan1`
+- `BluetoothMonitorServerClient.rpiBluetoothMac`: the Raspberry Pi Bluetooth MAC, not a Wi-Fi IP
+- `BluetoothMonitorServerClient.serviceUuid`: `8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21`
+- `BluetoothMonitorServerClient.token`: `dev123`
+- `BluetoothMonitorServerClient.snifferInterface`: `wlan1`
+
+To roll back to the old LAN path, set `TimerManager.serverTransportMode` to `HttpLan` and configure `MonitorServerClient.baseUrl` as `http://<server-ip>:8000`.
+
 Current end-to-end flow:
 
 1. Open the app and load the main scene.
 2. Configure the 2D room and drag the `UserRepresent` icon to the starting location.
 3. Press the configured start/confirm button.
 4. `TimerManager.BeginTimer()` starts the selected action signal source.
-5. If a `MonitorServerClient` is assigned, Unity calls the server capture start endpoint.
+5. Unity uses the selected server transport, Bluetooth RFCOMM by default, to start server-side sniffing.
 6. The app waits `maxCooldown` seconds before the first action prompt.
 7. The user performs an action and presses Finish.
 8. Four actions form a phase.
@@ -96,8 +118,8 @@ Current end-to-end flow:
 
 Scene wiring notes from the static audit:
 
-- `Managers` has enabled `CanvasToggle`, `MonitorServerClient`, and `TimerManager` components.
-- `Managers.TimerManager` is wired to the `ActionSignalRecorder` on `UserRepresent` and to the `MonitorServerClient` on `Managers`.
+- `Managers` has enabled `CanvasToggle`, `MonitorServerClient`, `BluetoothRfcommClient`, `BluetoothMonitorServerClient`, and `TimerManager` components.
+- `Managers.TimerManager` is wired to the `ActionSignalRecorder` on `UserRepresent`, defaults to `BluetoothRfcomm`, and retains `MonitorServerClient` as the HTTP fallback.
 - A second `TimerManager` exists on the `timer` GameObject, but it is disabled and has null server/action-source references. Needs verification: this appears to be old or inactive wiring.
 - `UserRepresent` has an enabled `ActionSignalRecorder`; it also has a disabled legacy `MovementTracker`.
 - `room` has `Draw2DRoom` with width `8.5`, height `4.6`, `100` UI units per meter, and a right-wall door.
@@ -108,7 +130,7 @@ Scene wiring notes from the static audit:
 
 | File path | Class | Responsibility | Notes / platform dependency |
 | --- | --- | --- | --- |
-| `Assets/Scripts/timer/TimerManager.cs` | `TimerManager` | Experiment timing, phase/action flow, server capture start/stop, upload/analyze/results pipeline, Monitoring/TBD UI. | Requires configured `ActionSignalSourceBase`; server integration requires `MonitorServerClient`. |
+| `Assets/Scripts/timer/TimerManager.cs` | `TimerManager` | Experiment timing, phase/action flow, server capture start/stop, upload/analyze/results pipeline, Monitoring/TBD UI. | Requires configured `ActionSignalSourceBase`; server integration defaults to `BluetoothMonitorServerClient`; `MonitorServerClient` remains HTTP fallback. |
 | `Assets/Scripts/ServerRelated/MonitorServerClient.cs` | `MonitorServerClient` | UnityWebRequest client for `/health`, sessions, capture start/stop, upload, analyze, and results endpoints. | Uses Inspector `baseUrl`; HTTP is allowed by `insecureHttpOption: 2`. |
 | `Assets/Scripts/ServerRelated/ServerDebugUI.cs` | `ServerDebugUI` | Button/debug UI for health, session, server capture start/stop, analyze, results, and ClfSpike parsing. | Wired in main scene. |
 | `Assets/Scripts/ServerRelated/ServerConnectionRowDataSmokeTest.cs` | `ServerConnectionRowDataSmokeTest` | Generates fake `action.bin` and `rowData.json`, uploads both to the server API, analyzes, gets results. | Present but disabled/inactive in main scene. |

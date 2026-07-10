@@ -1581,8 +1581,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1deab62fcf1489442b13e10d3361fe30, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  roomRenderer: {fileID: 564933252}
   recordInterval: 0.1
+  roomRenderer: {fileID: 564933252}
 --- !u!1 &320412229
 GameObject:
   m_ObjectHideFlags: 0
@@ -3912,9 +3912,12 @@ MonoBehaviour:
   endPadding: 10
   postActionAlgoDelay: 10
   algoPollInterval: 10
-  actionRecorder: {fileID: 0}
-  serverClient: {fileID: 0}
-  sniffingInterface: 
+  actionSignalSource: {fileID: 0}
+  serverTransportMode: 1
+  httpClient: {fileID: 0}
+  bluetoothClient: {fileID: 0}
+  autoConnectBluetoothBeforeExperiment: 1
+  sniffingInterface: wlan1
   monitoringMacsText: {fileID: 0}
   tbdMacsText: {fileID: 0}
   algoStatusText: {fileID: 1781157551}
@@ -6768,6 +6771,8 @@ GameObject:
   - component: {fileID: 2097092525}
   - component: {fileID: 2097092531}
   - component: {fileID: 2097092528}
+  - component: {fileID: 2097092532}
+  - component: {fileID: 2097092533}
   m_Layer: 0
   m_Name: Managers
   m_TagString: Untagged
@@ -6850,12 +6855,79 @@ MonoBehaviour:
   endPadding: 10
   postActionAlgoDelay: 10
   algoPollInterval: 1
-  actionRecorder: {fileID: 316116089}
-  serverClient: {fileID: 2097092528}
-  sniffingInterface: 
+  actionSignalSource: {fileID: 316116089}
+  serverTransportMode: 1
+  httpClient: {fileID: 2097092528}
+  bluetoothClient: {fileID: 2097092533}
+  autoConnectBluetoothBeforeExperiment: 0
+  sniffingInterface: wlan1
   monitoringMacsText: {fileID: 1791896290}
   tbdMacsText: {fileID: 1843578906}
   algoStatusText: {fileID: 1781157551}
+--- !u!114 &2097092532
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2097092523}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3fcad5182770432fafb4b0c82853becb, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+--- !u!114 &2097092533
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2097092523}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d8e74fe74a464e5d9c3c6e2e447ced51, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  rpiBluetoothMac: 
+  serviceUuid: 8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21
+  token: dev123
+  snifferInterface: wlan1
+  autoConnectOnStart: 0
+  connectBeforeRequests: 1
+  requestTimeoutSeconds: 60
+  analyzeTimeoutSeconds: 300
+  connectTimeoutSeconds: 30
+  defaultSampleRateHz: 1
+  defaultDtMs: 1000
+  defaultReachMaxInterval: 0
+  verboseLogging: 1
+  OnConnected:
+    m_PersistentCalls:
+      m_Calls: []
+  OnDisconnected:
+    m_PersistentCalls:
+      m_Calls: []
+  OnStatus:
+    m_PersistentCalls:
+      m_Calls: []
+  OnError:
+    m_PersistentCalls:
+      m_Calls: []
+  OnSessionCreated:
+    m_PersistentCalls:
+      m_Calls: []
+  OnSnifferStarted:
+    m_PersistentCalls:
+      m_Calls: []
+  OnUploadCompleted:
+    m_PersistentCalls:
+      m_Calls: []
+  OnAnalysisCompleted:
+    m_PersistentCalls:
+      m_Calls: []
+  OnResultsReceived:
+    m_PersistentCalls:
+      m_Calls: []
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

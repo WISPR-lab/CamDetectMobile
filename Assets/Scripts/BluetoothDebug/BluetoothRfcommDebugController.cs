@@ -27,6 +27,8 @@ namespace CamDetect.BluetoothDebug
         public Text connectionStateText;
         public Text logText;
         public ScrollRect logScrollRect;
+        public int maxOnScreenLogLines = 200;
+        public int maxOnScreenLogChars = 50000;
 
         [Header("Buttons")]
         public Button requestPermissionsButton;
@@ -76,6 +78,7 @@ namespace CamDetect.BluetoothDebug
         private Coroutine disconnectCoroutine;
         private Coroutine scheduledSmokeTestCoroutine;
         private readonly StringBuilder logBuilder = new StringBuilder(8192);
+        private int logLineCount;
 
         private string currentSessionId;
         private long snifferT0UnixMs;
@@ -300,6 +303,7 @@ namespace CamDetect.BluetoothDebug
         private void ClearLog()
         {
             logBuilder.Length = 0;
+            logLineCount = 0;
             if (logText) logText.text = string.Empty;
             AppendLog("Log cleared. Button/UI event path works.");
         }
@@ -983,6 +987,8 @@ namespace CamDetect.BluetoothDebug
             {
                 RepairLogLayout();
                 logBuilder.AppendLine(line);
+                logLineCount++;
+                TrimOnScreenLog();
                 logText.text = logBuilder.ToString();
                 ResizeLogContent();
                 Canvas.ForceUpdateCanvases();
@@ -993,6 +999,57 @@ namespace CamDetect.BluetoothDebug
             }
 
             Debug.Log("[BluetoothRfcommDebug] " + line);
+        }
+
+        private void TrimOnScreenLog()
+        {
+            int maxLines = Mathf.Max(20, maxOnScreenLogLines);
+            int maxChars = Mathf.Clamp(maxOnScreenLogChars, 4096, 60000);
+
+            while (logLineCount > maxLines && logBuilder.Length > 0)
+            {
+                RemoveOldestLogLine();
+            }
+
+            while (logBuilder.Length > maxChars && logBuilder.Length > 0)
+            {
+                if (!RemoveOldestLogLine())
+                {
+                    int removeChars = logBuilder.Length - maxChars;
+                    logBuilder.Remove(0, Mathf.Clamp(removeChars, 0, logBuilder.Length));
+                    break;
+                }
+            }
+        }
+
+        private bool RemoveOldestLogLine()
+        {
+            if (logBuilder.Length == 0)
+            {
+                logLineCount = 0;
+                return false;
+            }
+
+            int newlineIndex = -1;
+            for (int i = 0; i < logBuilder.Length; i++)
+            {
+                if (logBuilder[i] == '\n')
+                {
+                    newlineIndex = i;
+                    break;
+                }
+            }
+
+            if (newlineIndex < 0)
+            {
+                logBuilder.Length = 0;
+                logLineCount = 0;
+                return false;
+            }
+
+            logBuilder.Remove(0, newlineIndex + 1);
+            logLineCount = Mathf.Max(0, logLineCount - 1);
+            return true;
         }
 
         private void RepairLogLayout()
