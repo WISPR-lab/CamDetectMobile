@@ -387,7 +387,7 @@ namespace CamDetect.BluetoothDebug
 
         private void HandleMessage(string responseJson)
         {
-            AppendLog("RESPONSE: " + responseJson);
+            AppendLog("RESPONSE: " + BuildResponseLogSummary(responseJson));
 
             if (!string.IsNullOrEmpty(pendingBinarySha256)
                 && (string.IsNullOrEmpty(pendingBinaryRequestId) || responseJson.Contains(pendingBinaryRequestId))
@@ -692,8 +692,9 @@ namespace CamDetect.BluetoothDebug
             yield return SendAndWait(RfcommDebugProtocol.SessionResults(currentSessionId, ReadToken()), r => response = r, 120f);
             if (response != null && response.Ok)
             {
-                Debug.Log("[BluetoothRfcommDebug] Full session.results response: " + response.RawJson);
-                AppendLog("Results: " + Truncate(response.RawJson, 4000));
+                string summary = BuildResponseLogSummary(response.RawJson);
+                Debug.Log("[BluetoothRfcommDebug] session.results received: " + summary);
+                AppendLog("Results: " + summary);
             }
             else
             {
@@ -958,6 +959,38 @@ namespace CamDetect.BluetoothDebug
                 + " status=" + response.Status
                 + " error=" + (string.IsNullOrEmpty(response.Error) ? "null" : response.Error)
                 + " raw=" + Truncate(response.RawJson, 1000);
+        }
+
+        private static string BuildResponseLogSummary(string rawJson)
+        {
+            if (string.IsNullOrEmpty(rawJson))
+            {
+                return "(empty)";
+            }
+
+            RfcommResponse response = RfcommResponse.ParseTopLevel(rawJson);
+            string op = string.IsNullOrWhiteSpace(response.Operation) ? "(unknown)" : response.Operation;
+            if (op != "session.results" && rawJson.Length <= 2000)
+            {
+                return rawJson;
+            }
+
+            string bodyJson = string.IsNullOrWhiteSpace(response.BodyRawJson) ? rawJson : response.BodyRawJson;
+            RfcommResponse.TryGetStringField(bodyJson, "session_id", out string sessionId);
+            RfcommResponse.TryGetStringField(bodyJson, "status", out string resultStatus);
+            int deviceCount = Regex.Matches(bodyJson, "\"device_id\"\\s*:").Count;
+            int monitoringCount = Regex.Matches(bodyJson, "\"monitoring\"\\s*:\\s*\"Monitoring\"", RegexOptions.IgnoreCase).Count;
+
+            return "op=" + op
+                + " ok=" + response.Ok
+                + " status=" + response.Status
+                + " session_id=" + (string.IsNullOrWhiteSpace(sessionId) ? "(unknown)" : sessionId)
+                + " resultStatus=" + (string.IsNullOrWhiteSpace(resultStatus) ? "(unknown)" : resultStatus)
+                + " rawChars=" + rawJson.Length
+                + " bodyChars=" + bodyJson.Length
+                + " deviceCount=" + deviceCount
+                + " monitoringCount=" + monitoringCount
+                + " preview=" + Truncate(rawJson, 800);
         }
 
         private static string Truncate(string value, int maxChars)

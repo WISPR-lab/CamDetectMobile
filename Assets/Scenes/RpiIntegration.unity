@@ -170,8 +170,8 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
+  m_Name:
+  m_EditorClassIdentifier:
   m_Material: {fileID: 0}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_RaycastTarget: 1
@@ -3917,6 +3917,7 @@ MonoBehaviour:
   httpClient: {fileID: 0}
   bluetoothClient: {fileID: 0}
   autoConnectBluetoothBeforeExperiment: 1
+  requireBluetoothConnectedBeforeExperiment: 1
   sniffingInterface: wlan1
   monitoringMacsText: {fileID: 0}
   tbdMacsText: {fileID: 0}
@@ -6773,6 +6774,7 @@ GameObject:
   - component: {fileID: 2097092528}
   - component: {fileID: 2097092532}
   - component: {fileID: 2097092533}
+  - component: {fileID: 2097092534}
   m_Layer: 0
   m_Name: Managers
   m_TagString: Untagged
@@ -6860,6 +6862,7 @@ MonoBehaviour:
   httpClient: {fileID: 2097092528}
   bluetoothClient: {fileID: 2097092533}
   autoConnectBluetoothBeforeExperiment: 0
+  requireBluetoothConnectedBeforeExperiment: 1
   sniffingInterface: wlan1
   monitoringMacsText: {fileID: 1791896290}
   tbdMacsText: {fileID: 1843578906}
@@ -6892,9 +6895,10 @@ MonoBehaviour:
   serviceUuid: 8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21
   token: dev123
   snifferInterface: wlan1
-  autoConnectOnStart: 0
+  autoConnectOnStart: 1
   connectBeforeRequests: 1
   requestTimeoutSeconds: 60
+  resultsTimeoutSeconds: 180
   analyzeTimeoutSeconds: 300
   connectTimeoutSeconds: 30
   defaultSampleRateHz: 1
@@ -6928,6 +6932,29 @@ MonoBehaviour:
   OnResultsReceived:
     m_PersistentCalls:
       m_Calls: []
+--- !u!114 &2097092534
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2097092523}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6b893ca9701449d29f12c5afb1f1e75e, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  client: {fileID: 2097092533}
+  canvasToggle: {fileID: 2097092525}
+  panelRoot: {fileID: 1511342171}
+  buildUiOnStart: 1
+  panelWidthFraction: 0.92
+  panelHeightFraction: 0.86
+  edgePadding: 18
+  controlHeight: 58
+  buttonHeight: 60
+  maxLogLines: 80
+  maxLogChars: 16000
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

@@ -53,7 +53,8 @@ public class TimerManager : MonoBehaviour
     [FormerlySerializedAs("serverClient")]
     public MonitorServerClient httpClient;
     public BluetoothMonitorServerClient bluetoothClient;
-    public bool autoConnectBluetoothBeforeExperiment = true;
+    public bool autoConnectBluetoothBeforeExperiment = false;
+    public bool requireBluetoothConnectedBeforeExperiment = true;
 
     [Header("Server Capture")]
     public string sniffingInterface = "wlan1";
@@ -83,6 +84,7 @@ public class TimerManager : MonoBehaviour
     private bool snifferRunning;
 
     private Coroutine afterActionCheckCo;
+    private Coroutine beginTimerCo;
 
     // prevent overlapping remote requests
     private bool _remoteBusy;
@@ -160,17 +162,22 @@ public class TimerManager : MonoBehaviour
     // ------------------ Lifecycle control ------------------
     private void BeginTimer()
     {
+        if (beginTimerCo != null)
+            return;
+
+        beginTimerCo = StartCoroutine(BeginTimerCoroutine());
+    }
+
+    private IEnumerator BeginTimerCoroutine()
+    {
         if (!float.TryParse(intervalInputField.text, out currentHintInterval) || currentHintInterval <= 0f)
             currentHintInterval = 34f;
 
         phaseIndex = 0;
         actionCountInPhase = 0;
-        timerActive = true;
+        timerActive = false;
         waitingForFinish = false;
         phaseDecisionPending = false;
-
-        startTime = Time.time;
-        nextEventTime = startTime + maxCooldown;
         experimentStartUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         currentSnifferT0UnixMs = 0;
         currentSessionId = null;
@@ -181,36 +188,56 @@ public class TimerManager : MonoBehaviour
 
         if (!HasConfiguredServerTransport(out string transportError))
         {
-            timerActive = false;
             startButton.interactable = true;
             hintText.text = transportError;
             Debug.LogError("[Timer] " + transportError);
-            return;
+            beginTimerCo = null;
+            yield break;
+        }
+
+        bool preflightOk = false;
+        string preflightMsg = string.Empty;
+        yield return PreflightServerTransportCoroutine((ok, msg) =>
+        {
+            preflightOk = ok;
+            preflightMsg = msg;
+        });
+
+        if (!preflightOk)
+        {
+            startButton.interactable = true;
+            hintText.text = preflightMsg;
+            Debug.LogError("[Timer] " + preflightMsg);
+            beginTimerCo = null;
+            yield break;
         }
 
         // Start local action tracking and server-side sniffing together.
         if (!actionSignalSource)
         {
-            timerActive = false;
             startButton.interactable = true;
             hintText.text = "Assign an action signal source before starting the experiment.";
-            return;
+            beginTimerCo = null;
+            yield break;
         }
 
         actionSignalSource.BeginTracking();
         if (!actionSignalSource.IsTracking)
         {
-            timerActive = false;
             startButton.interactable = true;
             hintText.text = "The selected action signal source could not start. Check its setup.";
-            return;
+            beginTimerCo = null;
+            yield break;
         }
 
+        timerActive = true;
+        startTime = Time.time;
+        nextEventTime = startTime + maxCooldown;
         StartCoroutine(StartSniffingCoroutine());
 
         MonitoringSharedState.Reset();
         RefreshMonitoringUI();
-
+        beginTimerCo = null;
     }
 
     private void EndExperiment()
@@ -231,8 +258,7 @@ public class TimerManager : MonoBehaviour
         currentSessionId = null;
         currentSnifferT0UnixMs = 0;
 
-        // Optionally re-enable startButton:
-        // startButton.interactable = true;
+        startButton.interactable = true;
     }
 
     // ------------------ Action flow ------------------
@@ -555,26 +581,120 @@ public class TimerManager : MonoBehaviour
         cb?.Invoke(true, currentSessionId);
     }
 
+    private IEnumerator PreflightServerTransportCoroutine(Action<bool, string> cb)
+    {
+        if (serverTransportMode != ServerTransportMode.BluetoothRfcomm)
+        {
+            cb?.Invoke(true, "HTTP/LAN transport selected.");
+            yield break;
+        }
+
+        if (!bluetoothClient)
+        {
+            cb?.Invoke(false, "Bluetooth RFCOMM transport selected, but bluetoothClient is not assigned.");
+            yield break;
+        }
+
+        bluetoothClient.ApplySavedConfigFromPlayerPrefs();
+        if (!string.IsNullOrWhiteSpace(bluetoothClient.SnifferInterface))
+            sniffingInterface = bluetoothClient.SnifferInterface;
+        else
+            bluetoothClient.SnifferInterface = string.IsNullOrWhiteSpace(sniffingInterface) ? "wlan1" : sniffingInterface;
+
+        string clientPath = BluetoothMonitorServerClient.GetGameObjectPath(bluetoothClient.gameObject);
+        Debug.Log("[Timer] Bluetooth preflight"
+            + " transport=" + serverTransportMode
+            + " client=" + clientPath
+            + " timer=" + BluetoothMonitorServerClient.GetGameObjectPath(gameObject)
+            + " mac=" + (string.IsNullOrWhiteSpace(bluetoothClient.RpiBluetoothMac) ? "(empty)" : bluetoothClient.RpiBluetoothMac.Trim())
+            + " connected=" + bluetoothClient.IsConnected
+            + " interface=" + bluetoothClient.SnifferInterface
+            + " token_present=" + (!string.IsNullOrWhiteSpace(bluetoothClient.Token))
+            + " token_length=" + (bluetoothClient.Token == null ? 0 : bluetoothClient.Token.Length)
+            + " autoConnect=" + autoConnectBluetoothBeforeExperiment
+            + " requireConnected=" + requireBluetoothConnectedBeforeExperiment);
+
+        if (string.IsNullOrWhiteSpace(bluetoothClient.RpiBluetoothMac))
+        {
+            cb?.Invoke(false, "RPi Bluetooth MAC is empty. Open Debug canvas and enter the RPi Bluetooth MAC.");
+            yield break;
+        }
+
+        if (bluetoothClient.IsConnected)
+        {
+            cb?.Invoke(true, "Bluetooth RFCOMM is connected.");
+            yield break;
+        }
+
+        if (!requireBluetoothConnectedBeforeExperiment)
+        {
+            cb?.Invoke(true, "Bluetooth RFCOMM is not connected, but preflight does not require it.");
+            yield break;
+        }
+
+        if (!autoConnectBluetoothBeforeExperiment)
+        {
+            cb?.Invoke(false, "Bluetooth RFCOMM is not connected. Open Debug canvas, enter RPi Bluetooth MAC, press Request Permission and Connect.");
+            yield break;
+        }
+
+        bool connectOk = false;
+        string connectMsg = string.Empty;
+        yield return bluetoothClient.EnsureConnected((ok, msg) =>
+        {
+            connectOk = ok;
+            connectMsg = msg;
+        });
+
+        cb?.Invoke(connectOk, connectOk
+            ? "Bluetooth RFCOMM connected before experiment."
+            : FormatRemoteFailure("bluetooth.connect", connectMsg));
+    }
+
     private IEnumerator StartSniffingCoroutine()
     {
-        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm && autoConnectBluetoothBeforeExperiment)
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm)
         {
-            bool connectOk = false;
-            string connectMsg = "";
-            yield return bluetoothClient.EnsureConnected((ok, msg) =>
+            bool preflightOk = false;
+            string preflightMsg = "";
+            yield return PreflightServerTransportCoroutine((ok, msg) =>
             {
-                connectOk = ok;
-                connectMsg = msg;
+                preflightOk = ok;
+                preflightMsg = msg;
             });
 
-            if (!connectOk)
+            if (!preflightOk)
             {
-                var connectErr = FormatRemoteFailure("bluetooth.connect", connectMsg);
-                Debug.LogError("[Timer] Failed to connect Bluetooth RFCOMM before experiment: " + connectErr);
+                Debug.LogError("[Timer] Bluetooth RFCOMM preflight failed before sniffer.start: " + preflightMsg);
                 EndExperiment();
-                hintText.text = connectErr;
+                hintText.text = preflightMsg;
                 yield break;
             }
+
+            if (!bluetoothClient.IsConnected && requireBluetoothConnectedBeforeExperiment)
+            {
+                string notConnected = "Bluetooth RFCOMM is not connected. Open Debug canvas, enter RPi Bluetooth MAC, press Request Permission and Connect.";
+                Debug.LogError("[Timer] " + notConnected);
+                EndExperiment();
+                hintText.text = notConnected;
+                yield break;
+            }
+        }
+
+        bool createOk = false;
+        string createMsg = "";
+        yield return EnsureSessionReadyCoroutine((ok, msg) =>
+        {
+            createOk = ok;
+            createMsg = msg;
+        });
+        if (!createOk || string.IsNullOrEmpty(currentSessionId))
+        {
+            string errText = FormatRemoteFailure("session.create", createMsg);
+            Debug.LogError("[Timer] Failed to create session before sniffer.start: " + errText);
+            EndExperiment();
+            hintText.text = errText;
+            yield break;
         }
 
         bool startOk = false;

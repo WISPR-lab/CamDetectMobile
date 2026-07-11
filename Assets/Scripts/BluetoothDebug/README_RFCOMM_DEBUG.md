@@ -2,6 +2,8 @@
 
 This debug path is isolated from the existing HTTP/localServer flow. It uses Bluetooth Classic RFCOMM with a binary-safe length-prefixed frame protocol.
 
+Real detection sessions can produce large `session.results` responses. The Android RFCOMM plugin keeps outgoing request JSON capped at 64 KB, but accepts incoming response JSON up to 4 MB. The debug UI displays a compact `session.results` summary instead of appending the full JSON to on-screen text.
+
 ## Pair the Android Phone First
 
 Pair the Android phone with the Raspberry Pi in Android Bluetooth settings before opening the Unity debug scene. This first version connects by manual MAC address and does not scan.

@@ -13,6 +13,11 @@ public class BluetoothMonitorServerStringEvent : UnityEvent<string> { }
 
 public class BluetoothMonitorServerClient : MonoBehaviour
 {
+    public const string PrefRpiBluetoothMac = "CamDetect.RpiIntegration.RpiBluetoothMac";
+    public const string PrefServiceUuid = "CamDetect.RpiIntegration.ServiceUuid";
+    public const string PrefToken = "CamDetect.RpiIntegration.Token";
+    public const string PrefSnifferInterface = "CamDetect.RpiIntegration.SnifferInterface";
+
     [Header("Bluetooth RFCOMM")]
     public string rpiBluetoothMac = "";
     public string serviceUuid = RfcommDebugProtocol.DefaultServiceUuid;
@@ -23,6 +28,7 @@ public class BluetoothMonitorServerClient : MonoBehaviour
 
     [Header("Requests")]
     public int requestTimeoutSeconds = 60;
+    public int resultsTimeoutSeconds = 180;
     public int analyzeTimeoutSeconds = 300;
     public int connectTimeoutSeconds = 30;
     public float defaultSampleRateHz = 1f;
@@ -47,12 +53,38 @@ public class BluetoothMonitorServerClient : MonoBehaviour
     private string lastConnectMessage;
     private string lastConnectError;
 
+    public string RpiBluetoothMac
+    {
+        get => rpiBluetoothMac;
+        set => rpiBluetoothMac = (value ?? string.Empty).Trim();
+    }
+
+    public string ServiceUuid
+    {
+        get => string.IsNullOrWhiteSpace(serviceUuid) ? RfcommDebugProtocol.DefaultServiceUuid : serviceUuid.Trim();
+        set => serviceUuid = string.IsNullOrWhiteSpace(value) ? RfcommDebugProtocol.DefaultServiceUuid : value.Trim();
+    }
+
+    public string Token
+    {
+        get => token ?? string.Empty;
+        set => token = value ?? string.Empty;
+    }
+
+    public string SnifferInterface
+    {
+        get => string.IsNullOrWhiteSpace(snifferInterface) ? "wlan1" : snifferInterface.Trim();
+        set => snifferInterface = string.IsNullOrWhiteSpace(value) ? "wlan1" : value.Trim();
+    }
+
     public bool IsConnected => client != null && client.IsConnected();
+    public string LastError { get; private set; }
     public long LastSnifferT0UnixMs { get; private set; }
 
     private void Awake()
     {
         EnsureClient();
+        ApplySavedConfigFromPlayerPrefs();
     }
 
     private void Start()
@@ -82,6 +114,73 @@ public class BluetoothMonitorServerClient : MonoBehaviour
     {
         EnsureClient();
         client.RequestRequiredPermissions();
+    }
+
+    public void RequestPermissions()
+    {
+        RequestRequiredPermissions();
+    }
+
+    public void ApplyConfig(
+        string mac,
+        string uuid,
+        string tokenValue,
+        string interfaceName,
+        bool saveToPlayerPrefs)
+    {
+        RpiBluetoothMac = mac;
+        ServiceUuid = uuid;
+        Token = tokenValue;
+        SnifferInterface = interfaceName;
+
+        if (saveToPlayerPrefs)
+        {
+            SaveConfigToPlayerPrefs();
+        }
+
+        ReportStatus("Applied Bluetooth config"
+            + " mac=" + (string.IsNullOrWhiteSpace(RpiBluetoothMac) ? "(empty)" : RpiBluetoothMac)
+            + " uuid=" + ServiceUuid
+            + " interface=" + SnifferInterface
+            + " token_present=" + (!string.IsNullOrWhiteSpace(Token))
+            + " token_length=" + Token.Length
+            + " client=" + GetGameObjectPath(gameObject));
+    }
+
+    public void ApplySavedConfigFromPlayerPrefs()
+    {
+        if (PlayerPrefs.HasKey(PrefRpiBluetoothMac))
+            RpiBluetoothMac = PlayerPrefs.GetString(PrefRpiBluetoothMac, RpiBluetoothMac);
+        if (PlayerPrefs.HasKey(PrefServiceUuid))
+            ServiceUuid = PlayerPrefs.GetString(PrefServiceUuid, ServiceUuid);
+        if (PlayerPrefs.HasKey(PrefToken))
+            Token = PlayerPrefs.GetString(PrefToken, Token);
+        if (PlayerPrefs.HasKey(PrefSnifferInterface))
+            SnifferInterface = PlayerPrefs.GetString(PrefSnifferInterface, SnifferInterface);
+
+        ReportStatus("Loaded Bluetooth config"
+            + " mac=" + (string.IsNullOrWhiteSpace(RpiBluetoothMac) ? "(empty)" : RpiBluetoothMac)
+            + " uuid=" + ServiceUuid
+            + " interface=" + SnifferInterface
+            + " token_present=" + (!string.IsNullOrWhiteSpace(Token))
+            + " token_length=" + Token.Length
+            + " client=" + GetGameObjectPath(gameObject));
+    }
+
+    public void SaveConfigToPlayerPrefs()
+    {
+        PlayerPrefs.SetString(PrefRpiBluetoothMac, RpiBluetoothMac);
+        PlayerPrefs.SetString(PrefServiceUuid, ServiceUuid);
+        PlayerPrefs.SetString(PrefToken, Token);
+        PlayerPrefs.SetString(PrefSnifferInterface, SnifferInterface);
+        PlayerPrefs.Save();
+
+        ReportStatus("Saved Bluetooth config"
+            + " mac=" + (string.IsNullOrWhiteSpace(RpiBluetoothMac) ? "(empty)" : RpiBluetoothMac)
+            + " uuid=" + ServiceUuid
+            + " interface=" + SnifferInterface
+            + " token_present=" + (!string.IsNullOrWhiteSpace(Token))
+            + " token_length=" + Token.Length);
     }
 
     public void Connect()
@@ -144,7 +243,7 @@ public class BluetoothMonitorServerClient : MonoBehaviour
         waitingForConnect = true;
         lastConnectMessage = string.Empty;
         lastConnectError = string.Empty;
-        string uuid = string.IsNullOrWhiteSpace(serviceUuid) ? RfcommDebugProtocol.DefaultServiceUuid : serviceUuid.Trim();
+        string uuid = ServiceUuid;
         ReportStatus("Connecting RFCOMM mac=" + rpiBluetoothMac.Trim() + " uuid=" + uuid);
         client.Connect(rpiBluetoothMac.Trim(), uuid);
 
@@ -183,6 +282,11 @@ public class BluetoothMonitorServerClient : MonoBehaviour
     public IEnumerator ServerInfo(Action<bool, string> cb)
     {
         yield return SendRequest(RfcommDebugProtocol.ServerInfo(ReadToken()), (ok, msg, _) => cb?.Invoke(ok, msg), 30f);
+    }
+
+    public IEnumerator Ping(Action<bool, string> cb)
+    {
+        yield return SendRequest(RfcommDebugProtocol.Ping(ReadToken()), (ok, msg, _) => cb?.Invoke(ok, msg), 30f);
     }
 
     public IEnumerator CreateSession(Action<bool, string> cb)
@@ -337,12 +441,15 @@ public class BluetoothMonitorServerClient : MonoBehaviour
             {
                 if (ok)
                 {
-                    OnResultsReceived.Invoke(response.RawJson);
+                    string bodyJson = !string.IsNullOrWhiteSpace(response.BodyRawJson) ? response.BodyRawJson : msg;
+                    string summary = BuildResultsSummary(sessionId, bodyJson, response.RawJson, response.Status);
+                    OnResultsReceived.Invoke(summary);
+                    ReportStatus(summary);
                 }
 
                 cb?.Invoke(ok, msg);
             },
-            Mathf.Max(60f, requestTimeoutSeconds));
+            Mathf.Max(120f, resultsTimeoutSeconds));
     }
 
     public IEnumerator DebugFiles(string sessionId, Action<bool, string> cb)
@@ -358,6 +465,7 @@ public class BluetoothMonitorServerClient : MonoBehaviour
     {
         float t0 = Time.realtimeSinceStartup;
         float safePoll = Mathf.Max(0.1f, pollIntervalSec);
+        bool retriedAfterTransportDisconnect = false;
 
         while (true)
         {
@@ -377,10 +485,31 @@ public class BluetoothMonitorServerClient : MonoBehaviour
 
             if (!got)
             {
-                yield return new WaitForSeconds(safePoll);
-                continue;
-            }
+                if (IsTransportDisconnect(json) && !retriedAfterTransportDisconnect)
+                {
+                    retriedAfterTransportDisconnect = true;
+                    ReportError("session.results failed due to transport disconnect; reconnecting once before retry. error=" + Truncate(json, 600));
+                    bool reconnectOk = false;
+                    string reconnectMsg = string.Empty;
+                    yield return EnsureConnected((ok, msg) =>
+                    {
+                        reconnectOk = ok;
+                        reconnectMsg = msg;
+                    });
 
+                    if (!reconnectOk)
+                    {
+                        cb?.Invoke(false, "session.results transport disconnected and reconnect failed: " + reconnectMsg);
+                        yield break;
+                    }
+
+                    yield return new WaitForSeconds(safePoll);
+                    continue;
+                }
+
+                cb?.Invoke(false, "session.results request failed: " + Truncate(json, 1200));
+                yield break;
+            }
             ResultsResponseDTO dto = null;
             try
             {
@@ -392,6 +521,11 @@ public class BluetoothMonitorServerClient : MonoBehaviour
             }
 
             string status = dto != null ? dto.status : null;
+            int deviceCount = dto != null && dto.results != null && dto.results.devices != null ? dto.results.devices.Length : -1;
+            ReportStatus("session.results poll response: status=" + (status ?? "null")
+                + " resultJsonChars=" + (json == null ? 0 : json.Length)
+                + " deviceCount=" + deviceCount);
+
             if (IsTerminalStatus(status))
             {
                 cb?.Invoke(true, json);
@@ -539,6 +673,15 @@ public class BluetoothMonitorServerClient : MonoBehaviour
         string bodyJson = captured != null && !string.IsNullOrWhiteSpace(captured.BodyRawJson)
             ? captured.BodyRawJson
             : (captured != null ? captured.RawJson : string.Empty);
+        if (captured != null)
+        {
+            ReportStatus("RFCOMM response op=" + request.Operation
+                + " id=" + request.Id
+                + " ok=" + captured.Ok
+                + " status=" + captured.Status
+                + " rawChars=" + (captured.RawJson == null ? 0 : captured.RawJson.Length)
+                + " bodyChars=" + (captured.BodyRawJson == null ? 0 : captured.BodyRawJson.Length));
+        }
         string message = ok ? bodyJson : DescribeResponse(captured);
         cb?.Invoke(ok, message, captured);
     }
@@ -617,6 +760,7 @@ public class BluetoothMonitorServerClient : MonoBehaviour
     private void ReportError(string message)
     {
         string safe = message ?? string.Empty;
+        LastError = safe;
         OnError.Invoke(safe);
         Debug.LogError("[BluetoothMonitorServerClient] " + safe);
     }
@@ -710,6 +854,77 @@ public class BluetoothMonitorServerClient : MonoBehaviour
         return Regex.IsMatch(json ?? string.Empty, "\"" + Regex.Escape(fieldName) + "\"\\s*:");
     }
 
+    private static string BuildResultsSummary(string sessionId, string bodyJson, string rawJson, int rfcommStatus)
+    {
+        string status = null;
+        int deviceCount = -1;
+        int monitoringCount = -1;
+        int tbdCount = -1;
+
+        try
+        {
+            ResultsResponseDTO dto = JsonUtility.FromJson<ResultsResponseDTO>(bodyJson);
+            if (dto != null)
+            {
+                if (!string.IsNullOrWhiteSpace(dto.session_id))
+                {
+                    sessionId = dto.session_id;
+                }
+
+                status = dto.status;
+                if (dto.results != null && dto.results.devices != null)
+                {
+                    deviceCount = dto.results.devices.Length;
+                    monitoringCount = 0;
+                    tbdCount = 0;
+                    foreach (DeviceDTO dev in dto.results.devices)
+                    {
+                        string monitoring = dev != null && dev.algorithms != null && dev.algorithms.ClfSpike != null
+                            ? dev.algorithms.ClfSpike.monitoring
+                            : null;
+                        if (string.Equals(monitoring, "Monitoring", StringComparison.OrdinalIgnoreCase))
+                        {
+                            monitoringCount++;
+                        }
+                        else if (string.Equals(monitoring, "TBD", StringComparison.OrdinalIgnoreCase))
+                        {
+                            tbdCount++;
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Keep the summary best-effort; the caller still receives the original JSON.
+        }
+
+        return "session.results summary:"
+            + " session_id=" + (string.IsNullOrWhiteSpace(sessionId) ? "(unknown)" : sessionId)
+            + " rfcommStatus=" + rfcommStatus
+            + " status=" + (string.IsNullOrWhiteSpace(status) ? "(unknown)" : status)
+            + " rawChars=" + (rawJson == null ? 0 : rawJson.Length)
+            + " bodyChars=" + (bodyJson == null ? 0 : bodyJson.Length)
+            + " deviceCount=" + deviceCount
+            + " monitoringCount=" + monitoringCount
+            + " tbdCount=" + tbdCount;
+    }
+
+    private static bool IsTransportDisconnect(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return false;
+        }
+
+        return message.IndexOf("disconnect", StringComparison.OrdinalIgnoreCase) >= 0
+            || message.IndexOf("not connected", StringComparison.OrdinalIgnoreCase) >= 0
+            || message.IndexOf("transport endpoint", StringComparison.OrdinalIgnoreCase) >= 0
+            || message.IndexOf("read error", StringComparison.OrdinalIgnoreCase) >= 0
+            || message.IndexOf("socket", StringComparison.OrdinalIgnoreCase) >= 0
+            || message.IndexOf("timed out waiting for local RFCOMM callback", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
     private static string ExtractMetadataString(string json, string fieldName, string fallback)
     {
         return RfcommResponse.TryGetStringField(json, fieldName, out string value) && !string.IsNullOrWhiteSpace(value)
@@ -760,5 +975,21 @@ public class BluetoothMonitorServerClient : MonoBehaviour
         }
 
         return value.Substring(0, maxChars) + "...";
+    }
+
+    public static string GetGameObjectPath(GameObject go)
+    {
+        if (!go)
+            return "(null)";
+
+        string path = go.name;
+        Transform current = go.transform.parent;
+        while (current)
+        {
+            path = current.name + "/" + path;
+            current = current.parent;
+        }
+
+        return path;
     }
 }

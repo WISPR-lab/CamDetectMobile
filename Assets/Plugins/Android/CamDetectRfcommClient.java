@@ -23,7 +23,8 @@ public final class CamDetectRfcommClient {
     private static final String TAG = "CamDetectRfcomm";
     private static final int REQUEST_BT_PERMISSIONS = 8421;
     private static final int HEADER_LENGTH = 8;
-    private static final int MAX_JSON_BYTES = 64 * 1024;
+    private static final int MAX_REQUEST_JSON_BYTES = 64 * 1024;
+    private static final int MAX_RESPONSE_JSON_BYTES = 4 * 1024 * 1024;
     private static final int MAX_BINARY_BYTES = 4 * 1024 * 1024;
 
     private static final Object socketLock = new Object();
@@ -362,8 +363,10 @@ public final class CamDetectRfcommClient {
                 long binaryLength = readUint32(header, 4);
                 logStatus("readLoop response header: jsonLength=" + jsonLength + " binaryLength=" + binaryLength);
 
-                if (jsonLength > MAX_JSON_BYTES) {
-                    throw new IOException("Response JSON length out of range: " + jsonLength);
+                if (jsonLength > MAX_RESPONSE_JSON_BYTES) {
+                    throw new IOException("Response JSON length out of range: jsonLength=" + jsonLength
+                            + " maxResponseJsonBytes=" + MAX_RESPONSE_JSON_BYTES
+                            + " op/id unavailable because response JSON was not read.");
                 }
 
                 if (binaryLength > MAX_BINARY_BYTES) {
@@ -429,9 +432,10 @@ public final class CamDetectRfcommClient {
             return false;
         }
 
-        if (jsonBytes.length > MAX_JSON_BYTES) {
+        if (jsonBytes.length > MAX_REQUEST_JSON_BYTES) {
             logError("Request JSON is too large: " + jsonBytes.length + " bytes.", null);
-            sendFrameSendError(requestId, op, "Request JSON is too large: " + jsonBytes.length + " bytes.");
+            sendFrameSendError(requestId, op, "Request JSON is too large: " + jsonBytes.length
+                    + " bytes; maxRequestJsonBytes=" + MAX_REQUEST_JSON_BYTES + ".");
             return false;
         }
 

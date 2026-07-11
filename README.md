@@ -15,7 +15,7 @@ Verified project facts:
 - Android target SDK: `34`.
 - Android scripting backend: IL2CPP (`scriptingBackend.Android: 1`).
 - Android target architectures: `AndroidTargetArchitectures: 3`, which corresponds to ARMv7 + ARM64 in Unity's Android bitmask.
-- Active build scene: `Assets/Scenes/ESP32Integration.unity`. The scene filename is legacy; the scene now represents the RPi Bluetooth RFCOMM workflow.
+- Active build scene: `Assets/Scenes/RpiIntegration.unity`.
 
 ## System Architecture
 
@@ -49,7 +49,7 @@ flowchart TD
 
 | Path | Purpose |
 | --- | --- |
-| `Assets/Scenes/ESP32Integration.unity` | Active build scene. Name is legacy; current workflow is RPi Bluetooth RFCOMM based. |
+| `Assets/Scenes/RpiIntegration.unity` | Active build scene for the RPi Bluetooth RFCOMM workflow. |
 | `Assets/Scenes/NfcTagTest.unity` | Standalone Android NFC tag test scene for NTAG215 / NFC Forum Type 2 tags. |
 | `Assets/Scenes/ActionSignalGenerator.unity` | AR room/action-signal prototype scene. |
 | `Assets/Scenes/IndoorPos.unity` | AR meshing and room bounds prototype scene. |
@@ -74,7 +74,7 @@ flowchart TD
 
 ## Main Scene and App Flow
 
-The active build scene is `Assets/Scenes/ESP32Integration.unity`.
+The active build scene is `Assets/Scenes/RpiIntegration.unity`.
 
 ### Main Bluetooth RFCOMM Setup
 
@@ -84,7 +84,7 @@ The main workflow now defaults to Bluetooth Classic RFCOMM instead of Wi-Fi/LAN 
 python3 -m app.rfcomm_gateway --log-level DEBUG --token dev123 --auto-agent --allowed-device <PHONE_MAC> --fd-mode file
 ```
 
-Android must be paired with the Raspberry Pi first. Configure the `Managers` GameObject in `ESP32Integration.unity`:
+Android must be paired with the Raspberry Pi first. Configure the `Managers` GameObject in `RpiIntegration.unity`:
 
 - `TimerManager.serverTransportMode`: `BluetoothRfcomm`
 - `TimerManager.bluetoothClient`: the `BluetoothMonitorServerClient` on `Managers`
@@ -94,6 +94,35 @@ Android must be paired with the Raspberry Pi first. Configure the `Managers` Gam
 - `BluetoothMonitorServerClient.serviceUuid`: `8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21`
 - `BluetoothMonitorServerClient.token`: `dev123`
 - `BluetoothMonitorServerClient.snifferInterface`: `wlan1`
+
+Runtime setup in Android `RpiIntegration`:
+
+1. Open the debug canvas with the in-app Debug button.
+2. Enter the Raspberry Pi Bluetooth MAC. This is not the Wi-Fi IP address.
+3. Confirm token `dev123`.
+4. Confirm interface `wlan1`.
+5. Press Request Bluetooth Permission.
+6. Press Save Config.
+7. Press Connect.
+8. Press Server Info, Health, or Ping and confirm the RPi gateway logs the request.
+9. Press Back to Main in the Bluetooth RFCOMM panel.
+10. Press Confirm and Start.
+
+The Bluetooth RFCOMM config panel is built at runtime inside the debug canvas. It uses a centered safe-area-aware modal overlay with a dark opaque background and scrollable controls, so phone-sized screens can reach every field and button without old debug text/buttons showing through.
+
+Real `session.results` responses can exceed 64 KB; the Android RFCOMM plugin accepts response JSON up to 4 MB while keeping outgoing request JSON capped at 64 KB. Unity UI/log panels show compact result summaries, including status, JSON length, and device counts, rather than dumping the full results JSON into on-screen text.
+
+Older shorthand sequence:
+
+1. Open debug canvas.
+2. RPi MAC, token `dev123`, interface `wlan1`.
+3. Request Permission.
+4. Connect.
+5. Server Info or Ping.
+6. Back to Main.
+7. Confirm and Start.
+
+The Android app uses the Raspberry Pi Bluetooth MAC. The RPi gateway allowlist uses the phone Bluetooth MAC.
 
 To roll back to the old LAN path, set `TimerManager.serverTransportMode` to `HttpLan` and configure `MonitorServerClient.baseUrl` as `http://<server-ip>:8000`.
 
@@ -203,7 +232,7 @@ Packages verified from `Packages/manifest.json` and `Packages/packages-lock.json
    - Set `TimerManager.sniffingInterface` to `<sniffing-interface>`.
    - Leave blank only if the server accepts a null/empty interface.
 
-8. Open `Assets/Scenes/ESP32Integration.unity`.
+8. Open `Assets/Scenes/RpiIntegration.unity`.
 
 9. Build and deploy to an Android device.
 
@@ -232,7 +261,7 @@ Build settings verified from project settings:
 - Target SDK: `34`.
 - Scripting backend: IL2CPP.
 - Target architectures: ARMv7 + ARM64 bitmask (`AndroidTargetArchitectures: 3`).
-- Active build scene: `Assets/Scenes/ESP32Integration.unity`.
+- Active build scene: `Assets/Scenes/RpiIntegration.unity`.
 - Camera usage string: `Augmented Reality requires the camera`.
 - Location usage string: `Lightship VPS needs access to your location.`
 - Cleartext HTTP appears allowed (`insecureHttpOption: 2`), which matches the local `http://<server-ip>:8000` server workflow.
@@ -623,7 +652,7 @@ Duplicate or ambiguous scene wiring:
 - Exact Raspberry Pi/local-server deployment steps: server source was not found in this repository.
 - Exact server-side capture interface name.
 - Exact server packet-capture implementation and rowData production path.
-- The main scene filename is legacy and still references the previous experiment naming.
+- The previous main scene name was `ESP32Integration`; the current main workflow scene is `RpiIntegration`.
 - Which `TimerManager` is intended long term; the enabled one is on `Managers`, while a disabled duplicate exists on `timer`.
 - Whether `MovementTracker` is still needed in the production workflow; it is disabled in the main scene, while `ActionSignalRecorder` is enabled.
 - Whether and how `NfcDoorScanActionSignalSource` should consume `NfcBridge`/`NfcTagInfo`; the standalone NFC test scene is not yet wired into production action recording.
@@ -639,7 +668,7 @@ Duplicate or ambiguous scene wiring:
 - `ProjectSettings/ProjectSettings.asset`
 - `Packages/manifest.json`
 - `Packages/packages-lock.json`
-- `Assets/Scenes/ESP32Integration.unity`
+- `Assets/Scenes/RpiIntegration.unity`
 - `Assets/Scripts/timer/TimerManager.cs`
 - `Assets/Scripts/ServerRelated/MonitorServerClient.cs`
 - `Assets/Scripts/ServerRelated/ActionSignalRecorder.cs`
