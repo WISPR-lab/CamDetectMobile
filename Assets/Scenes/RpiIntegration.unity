@@ -3918,6 +3918,7 @@ MonoBehaviour:
   bluetoothClient: {fileID: 0}
   autoConnectBluetoothBeforeExperiment: 1
   requireBluetoothConnectedBeforeExperiment: 1
+  blockExperimentForAnalysisResults: 0
   sniffingInterface: wlan1
   monitoringMacsText: {fileID: 0}
   tbdMacsText: {fileID: 0}
@@ -6863,6 +6864,7 @@ MonoBehaviour:
   bluetoothClient: {fileID: 2097092533}
   autoConnectBluetoothBeforeExperiment: 0
   requireBluetoothConnectedBeforeExperiment: 1
+  blockExperimentForAnalysisResults: 0
   sniffingInterface: wlan1
   monitoringMacsText: {fileID: 1791896290}
   tbdMacsText: {fileID: 1843578906}

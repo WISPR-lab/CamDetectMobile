@@ -55,6 +55,7 @@ public class TimerManager : MonoBehaviour
     public BluetoothMonitorServerClient bluetoothClient;
     public bool autoConnectBluetoothBeforeExperiment = false;
     public bool requireBluetoothConnectedBeforeExperiment = true;
+    public bool blockExperimentForAnalysisResults = false;
 
     [Header("Server Capture")]
     public string sniffingInterface = "wlan1";
@@ -82,9 +83,19 @@ public class TimerManager : MonoBehaviour
     private long currentSnifferT0UnixMs;
     private string currentSessionId;
     private bool snifferRunning;
+    private bool analysisPending;
+    private bool resultsPending;
+    private bool analysisDirty;
+    private bool latestUploadNeedsAnalysis;
+    private string latestAnalyzedSessionId;
+    private int latestAnalyzedUploadCount;
+    private int latestUploadedUploadCount;
+    private string latestUploadedPairId;
+    private string latestResultsJson;
 
     private Coroutine afterActionCheckCo;
     private Coroutine beginTimerCo;
+    private Coroutine backgroundAnalysisCo;
 
     // prevent overlapping remote requests
     private bool _remoteBusy;
@@ -109,6 +120,11 @@ public class TimerManager : MonoBehaviour
     private void OnDestroy()
     {
         MonitoringSharedState.OnChanged -= RefreshMonitoringUI;
+        if (backgroundAnalysisCo != null)
+        {
+            StopCoroutine(backgroundAnalysisCo);
+            backgroundAnalysisCo = null;
+        }
     }
 
     private void OnApplicationQuit()
@@ -181,6 +197,12 @@ public class TimerManager : MonoBehaviour
         experimentStartUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         currentSnifferT0UnixMs = 0;
         currentSessionId = null;
+        if (backgroundAnalysisCo != null)
+        {
+            StopCoroutine(backgroundAnalysisCo);
+            backgroundAnalysisCo = null;
+        }
+        ResetAnalysisQueueState();
 
         hintText.text = "";
         finishButton.interactable = false;
@@ -251,6 +273,9 @@ public class TimerManager : MonoBehaviour
         hintText.text = "Experiment ended.";
         finishButton.interactable = false;
         if (afterActionCheckCo != null) { StopCoroutine(afterActionCheckCo); afterActionCheckCo = null; }
+        analysisDirty = false;
+        latestUploadNeedsAnalysis = false;
+        _remoteBusy = false;
 
         // Stop local action tracking and server-side sniffing.
         if (actionSignalSource) actionSignalSource.EndTracking();
@@ -300,13 +325,16 @@ public class TimerManager : MonoBehaviour
         bool? contDecision = null;
         Exception err = null;
 
-        AlgoBegin("[post-action]");
+        bool blockForResults = ShouldBlockExperimentForAnalysisResults();
+        if (blockForResults)
+            AlgoBegin("[post-action]");
         yield return StartCoroutine(RunRemoteAnalysisCoroutine(
             tag: "post-action",
-            onDone: (resultJson) => { contDecision = IsExperimentContinue(resultJson); },
+            onDone: (resultJson) => { contDecision = DecideContinueWithLatestResults("post-action", resultJson); },
             onErr: (ex) => { err = ex; }
         ));
-        AlgoEnd("[post-action]", ok: (err == null));
+        if (blockForResults)
+            AlgoEnd("[post-action]", ok: (err == null));
 
         if (err != null)
         {
@@ -375,9 +403,12 @@ public class TimerManager : MonoBehaviour
 
     private IEnumerator PhaseEndDecisionCoroutine()
     {
-        hintText.text = (phaseIndex == 0)
-            ? "Evaluating results. Please wait..."
-            : "Phase complete. Evaluating whether to continue...";
+        bool blockForResults = ShouldBlockExperimentForAnalysisResults();
+        hintText.text = blockForResults
+            ? ((phaseIndex == 0)
+                ? "Evaluating results. Please wait..."
+                : "Phase complete. Evaluating whether to continue...")
+            : "Phase complete. Uploading action signal...";
 
         // Avoid overlapping calls
         if (_remoteBusy)
@@ -389,13 +420,15 @@ public class TimerManager : MonoBehaviour
         bool? contDecision = null;
         Exception err = null;
 
-        AlgoBegin("[phase-end]");
+        if (blockForResults)
+            AlgoBegin("[phase-end]");
         yield return StartCoroutine(RunRemoteAnalysisCoroutine(
             tag: "phase-end",
-            onDone: (resultJson) => { contDecision = IsExperimentContinue(resultJson); },
+            onDone: (resultJson) => { contDecision = DecideContinueWithLatestResults("phase-end", resultJson); },
             onErr: (ex) => { err = ex; }
         ));
-        AlgoEnd("[phase-end]", ok: (err == null));
+        if (blockForResults)
+            AlgoEnd("[phase-end]", ok: (err == null));
 
         if (err != null)
         {
@@ -505,77 +538,251 @@ public class TimerManager : MonoBehaviour
             yield break;
         }
 
-        // 5) Analyze
-        bool analyzeOk = false;
-        string analyzeMsg = "";
-        Debug.Log("[Timer] Before session.analyze"
+        string uploadPairId = TryExtractString(uploadMsg, "pair_id", out string pairFromUpload) ? pairFromUpload : "(unknown)";
+        latestUploadedUploadCount += 1;
+        latestUploadedPairId = uploadPairId;
+        Debug.Log("[Timer] Upload complete"
             + " transport=" + serverTransportMode
             + " session_id=" + currentSessionId
+            + " pair_id=" + uploadPairId
+            + " upload_count=" + latestUploadedUploadCount
+            + " action_bytes=" + (actionBin == null ? 0 : actionBin.Length)
+            + " elapsed_experiment_seconds=" + GetExperimentElapsedSeconds().ToString("0.000", CultureInfo.InvariantCulture)
+            + " response=" + SummarizeRemoteMessage(uploadMsg));
+
+        int uploadCountForAnalysis = latestUploadedUploadCount;
+
+        if (ShouldBlockExperimentForAnalysisResults())
+        {
+            bool cycleOk = false;
+            string cycleMsg = "";
+            yield return RunAnalyzeResultsCycleCoroutine(
+                currentSessionId,
+                tag,
+                uploadCountForAnalysis,
+                uploadPairId,
+                background: false,
+                dirtyAtStart: false,
+                cb: (ok, msg) =>
+                {
+                    cycleOk = ok;
+                    cycleMsg = msg;
+                });
+
+            if (!cycleOk)
+            {
+                _remoteBusy = false;
+                onErr?.Invoke(new Exception(cycleMsg));
+                yield break;
+            }
+
+            _remoteBusy = false;
+            Debug.Log("[Timer] Before deciding next round using fresh blocking results. resultSummary="
+                + SummarizeResultsJsonForLog(cycleMsg));
+            onDone?.Invoke(cycleMsg);
+            yield break;
+        }
+
+        _remoteBusy = false;
+        QueueAnalyzeResultsAfterUpload(tag, currentSessionId, uploadCountForAnalysis, uploadPairId);
+        Debug.Log("[Timer] Analysis still pending; continuing with previous result state."
+            + " tag=" + tag
+            + " upload_count=" + uploadCountForAnalysis
+            + " latest_analyzed_upload_count=" + latestAnalyzedUploadCount
+            + " analysisPending=" + analysisPending
+            + " resultsPending=" + resultsPending
+            + " analysisDirty=" + analysisDirty);
+        onDone?.Invoke(latestResultsJson);
+    }
+
+    private void QueueAnalyzeResultsAfterUpload(string tag, string sessionId, int uploadCount, string pairId)
+    {
+        latestUploadNeedsAnalysis = true;
+
+        if (analysisPending || resultsPending || backgroundAnalysisCo != null)
+        {
+            analysisDirty = true;
+            Debug.Log("[Timer] Background analysis already pending; marked dirty for latest upload."
+                + " session_id=" + (sessionId ?? "(none)")
+                + " pair_id=" + (pairId ?? "(unknown)")
+                + " upload_count=" + uploadCount
+                + " analysisPending=" + analysisPending
+                + " resultsPending=" + resultsPending);
+            SetAnalysisStatus("Analysis pending...");
+            return;
+        }
+
+        Debug.Log("[Timer] Queueing background analysis/results"
+            + " session_id=" + (sessionId ?? "(none)")
+            + " pair_id=" + (pairId ?? "(unknown)")
+            + " upload_count=" + uploadCount
+            + " tag=" + tag);
+        backgroundAnalysisCo = StartCoroutine(BackgroundAnalyzeResultsLoopCoroutine(tag));
+    }
+
+    private IEnumerator BackgroundAnalyzeResultsLoopCoroutine(string initialTag)
+    {
+        string tag = initialTag;
+        while (latestUploadNeedsAnalysis || analysisDirty)
+        {
+            string sessionId = currentSessionId;
+            int uploadCount = latestUploadedUploadCount;
+            string pairId = latestUploadedPairId;
+            bool dirtyAtStart = analysisDirty;
+            latestUploadNeedsAnalysis = false;
+            analysisDirty = false;
+
+            bool cycleOk = false;
+            string cycleMsg = "";
+            yield return RunAnalyzeResultsCycleCoroutine(
+                sessionId,
+                tag,
+                uploadCount,
+                pairId,
+                background: true,
+                dirtyAtStart: dirtyAtStart,
+                cb: (ok, msg) =>
+                {
+                    cycleOk = ok;
+                    cycleMsg = msg;
+                });
+
+            Debug.Log("[Timer] Background analysis cycle finished"
+                + " ok=" + cycleOk
+                + " dirty_at_start=" + dirtyAtStart
+                + " dirty_now=" + analysisDirty
+                + " latestUploadNeedsAnalysis=" + latestUploadNeedsAnalysis
+                + " upload_count=" + uploadCount
+                + " result=" + (cycleOk ? SummarizeResultsJsonForLog(cycleMsg) : TruncateForLog(cycleMsg, 800)));
+
+            if (!cycleOk && !analysisDirty && !latestUploadNeedsAnalysis)
+            {
+                break;
+            }
+
+            tag = "dirty-refresh";
+            yield return null;
+        }
+
+        backgroundAnalysisCo = null;
+        if (!analysisPending && !resultsPending && !analysisDirty && !latestUploadNeedsAnalysis && !string.IsNullOrEmpty(latestResultsJson))
+        {
+            SetAnalysisStatus("Latest results: " + SummarizeResultsCountsForStatus(latestResultsJson));
+        }
+    }
+
+    private IEnumerator RunAnalyzeResultsCycleCoroutine(
+        string sessionId,
+        string tag,
+        int uploadCount,
+        string pairId,
+        bool background,
+        bool dirtyAtStart,
+        Action<bool, string> cb)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            string error = "session.analyze skipped because session id is empty.";
+            Debug.LogError("[Timer] " + error);
+            cb?.Invoke(false, error);
+            yield break;
+        }
+
+        analysisPending = true;
+        resultsPending = false;
+        SetAnalysisStatus("Analysis pending...");
+        float analyzeStart = Time.realtimeSinceStartup;
+        Debug.Log("[Timer] " + (background ? "Background " : "") + "session.analyze start"
+            + " transport=" + serverTransportMode
+            + " session_id=" + sessionId
+            + " pair_id=" + (pairId ?? "(unknown)")
+            + " upload_count=" + uploadCount
+            + " dirty_at_start=" + dirtyAtStart
+            + " dirty_now=" + analysisDirty
             + " timeoutSeconds=" + GetAnalyzeTimeoutSecondsForLog());
-        yield return RemoteAnalyze(currentSessionId, (ok, msg) =>
+
+        bool analyzeOk = false;
+        string analyzeMsg = "";
+        yield return RemoteAnalyze(sessionId, (ok, msg) =>
         {
             analyzeOk = ok;
             analyzeMsg = msg;
         });
-        Debug.Log("[Timer] After session.analyze"
+
+        float analyzeSeconds = Time.realtimeSinceStartup - analyzeStart;
+        Debug.Log("[Timer] " + (background ? "Background " : "") + "session.analyze complete"
+            + " durationSeconds=" + analyzeSeconds.ToString("0.000", CultureInfo.InvariantCulture)
             + " ok=" + analyzeOk
             + " response=" + SummarizeRemoteMessage(analyzeMsg));
+
+        analysisPending = false;
         if (!analyzeOk)
         {
-            _remoteBusy = false;
-            onErr?.Invoke(new Exception(FormatRemoteFailure("session.analyze", analyzeMsg)));
+            resultsPending = false;
+            string error = FormatRemoteFailure("session.analyze", analyzeMsg);
+            Debug.LogError("[Timer] " + error);
+            SetAnalysisStatus("Analysis error");
+            cb?.Invoke(false, error);
             yield break;
         }
 
-        // 6) Results (poll until ready)
-        bool resOk = false;
-        string resMsg = "";
+        resultsPending = true;
+        float resultsStart = Time.realtimeSinceStartup;
         float resultsTimeoutSec = GetResultsTimeoutSecondsForLog();
-        Debug.Log("[Timer] Before session.results"
+        Debug.Log("[Timer] " + (background ? "Background " : "") + "session.results start"
             + " transport=" + serverTransportMode
-            + " session_id=" + currentSessionId
+            + " session_id=" + sessionId
+            + " pair_id=" + (pairId ?? "(unknown)")
+            + " upload_count=" + uploadCount
             + " timeoutSeconds=" + resultsTimeoutSec
             + " pollIntervalSeconds=" + algoPollInterval);
+
+        bool resOk = false;
+        string resMsg = "";
         yield return RemotePollResultsUntilReady(
-            currentSessionId,
+            sessionId,
             timeoutSec: resultsTimeoutSec,
-            pollIntervalSec: algoPollInterval, // from your TimerManager setting (e.g., 1s)
+            pollIntervalSec: algoPollInterval,
             cb: (ok, msg) => { resOk = ok; resMsg = msg; }
         );
-        Debug.Log("[Timer] After session.results"
+
+        float resultsSeconds = Time.realtimeSinceStartup - resultsStart;
+        resultsPending = false;
+        Debug.Log("[Timer] " + (background ? "Background " : "") + "session.results complete"
+            + " durationSeconds=" + resultsSeconds.ToString("0.000", CultureInfo.InvariantCulture)
             + " ok=" + resOk
             + " summary=" + SummarizeResultsJsonForLog(resMsg));
 
         if (!resOk)
         {
-            _remoteBusy = false;
-            onErr?.Invoke(new Exception(FormatRemoteFailure("session.results", resMsg)));
+            string error = FormatRemoteFailure("session.results", resMsg);
+            Debug.LogError("[Timer] " + error);
+            SetAnalysisStatus("Results error");
+            cb?.Invoke(false, error);
             yield break;
         }
 
-
-        //  mark clfspike executed once + update monitoring/tbd sets 
+        bool parsed = TryUpdateSharedMacStateFromResultsJson(resMsg, out var parseErr);
+        if (!parsed)
         {
-
-            bool ok = TryUpdateSharedMacStateFromResultsJson(resMsg, out var parseErr);
-            if (!ok)
-            {
-                Debug.LogError("[Timer] Failed to parse results JSON: " + parseErr);
-            }
-            else
-            {
-                Debug.Log("[Timer] MonitoringSharedState updated from session.results: "
-                    + SummarizeResultsJsonForLog(resMsg));
-            }
-
-
+            string error = "Failed to parse results JSON: " + parseErr;
+            Debug.LogError("[Timer] " + error);
+            SetAnalysisStatus("Results parse error");
+            cb?.Invoke(false, error);
+            yield break;
         }
 
-
-        _remoteBusy = false;
-        Debug.Log("[Timer] Before deciding next round using IsExperimentContinue(resultJson). resultSummary="
-            + SummarizeResultsJsonForLog(resMsg));
-        onDone?.Invoke(resMsg);
+        latestResultsJson = resMsg;
+        latestAnalyzedSessionId = sessionId;
+        latestAnalyzedUploadCount = uploadCount;
+        string statusSummary = SummarizeResultsCountsForStatus(resMsg);
+        Debug.Log("[Timer] MonitoringSharedState updated from session.results"
+            + " session_id=" + sessionId
+            + " pair_id=" + (pairId ?? "(unknown)")
+            + " upload_count=" + uploadCount
+            + " " + statusSummary);
+        SetAnalysisStatus("Latest results: " + statusSummary);
+        cb?.Invoke(true, resMsg);
     }
 
     private IEnumerator EnsureSessionReadyCoroutine(Action<bool, string> cb)
@@ -852,6 +1059,75 @@ public class TimerManager : MonoBehaviour
         return httpClient.TryUpdateSharedMacStateFromResultsJson(resultsJson, out error);
     }
 
+    private bool ShouldBlockExperimentForAnalysisResults()
+    {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm)
+            return blockExperimentForAnalysisResults;
+
+        return true;
+    }
+
+    private bool DecideContinueWithLatestResults(string tag, string resultJson)
+    {
+        bool pending = analysisPending || resultsPending || analysisDirty || latestUploadNeedsAnalysis || backgroundAnalysisCo != null;
+        bool freshForLatestUpload = latestAnalyzedUploadCount >= latestUploadedUploadCount
+            && !string.IsNullOrEmpty(latestResultsJson)
+            && !pending;
+
+        if (!freshForLatestUpload)
+        {
+            Debug.Log("[Timer] Analysis still pending; continuing with previous result state."
+                + " tag=" + tag
+                + " upload_count=" + latestUploadedUploadCount
+                + " latest_analyzed_upload_count=" + latestAnalyzedUploadCount
+                + " analysisPending=" + analysisPending
+                + " resultsPending=" + resultsPending
+                + " analysisDirty=" + analysisDirty
+                + " latestUploadNeedsAnalysis=" + latestUploadNeedsAnalysis);
+            if (pending)
+                SetAnalysisStatus("Analysis pending...");
+        }
+        else
+        {
+            Debug.Log("[Timer] Timer decision using fresh results"
+                + " tag=" + tag
+                + " session_id=" + (latestAnalyzedSessionId ?? "(none)")
+                + " upload_count=" + latestAnalyzedUploadCount
+                + " " + SummarizeResultsCountsForStatus(latestResultsJson));
+        }
+
+        return IsExperimentContinue(string.IsNullOrEmpty(resultJson) ? latestResultsJson : resultJson);
+    }
+
+    private void ResetAnalysisQueueState()
+    {
+        analysisPending = false;
+        resultsPending = false;
+        analysisDirty = false;
+        latestUploadNeedsAnalysis = false;
+        latestAnalyzedSessionId = null;
+        latestAnalyzedUploadCount = 0;
+        latestUploadedUploadCount = 0;
+        latestUploadedPairId = null;
+        latestResultsJson = null;
+        _remoteBusy = false;
+        _algoRunT0 = -1f;
+    }
+
+    private void SetAnalysisStatus(string status)
+    {
+        if (algoStatusText)
+            algoStatusText.text = status ?? string.Empty;
+    }
+
+    private float GetExperimentElapsedSeconds()
+    {
+        if (startTime <= 0f)
+            return 0f;
+
+        return Mathf.Max(0f, Time.time - startTime);
+    }
+
     private float GetAnalyzeTimeoutSecondsForLog()
     {
         if (serverTransportMode == ServerTransportMode.BluetoothRfcomm && bluetoothClient)
@@ -905,6 +1181,29 @@ public class TimerManager : MonoBehaviour
             + " monitoringCount=" + monitoringCount
             + " tbdCount=" + tbdCount
             + " preview=" + TruncateForLog(resultsJson, 500);
+    }
+
+    private static string SummarizeResultsCountsForStatus(string resultsJson)
+    {
+        if (string.IsNullOrWhiteSpace(resultsJson))
+            return "device_count=0 monitoring=0 tbd=0 chars=0";
+
+        int deviceCount = TryExtractInt(resultsJson, "device_count", out int extractedDeviceCount)
+            ? extractedDeviceCount
+            : RegexCount(resultsJson, "\"device_id\"\\s*:");
+        int monitoringCount = TryExtractInt(resultsJson, "monitoring_count", out int extractedMonitoringCount)
+            ? extractedMonitoringCount
+            : RegexCount(resultsJson, "\"monitoring\"\\s*:\\s*\"Monitoring\"") + RegexCount(resultsJson, "\"monitoring\"\\s*:\\s*true");
+        int tbdCount = TryExtractInt(resultsJson, "tbd_count", out int extractedTbdCount)
+            ? extractedTbdCount
+            : RegexCount(resultsJson, "\"monitoring\"\\s*:\\s*\"TBD\"") + RegexCount(resultsJson, "\"status\"\\s*:\\s*\"TBD\"");
+        bool compact = RegexCount(resultsJson, "\"compact\"\\s*:\\s*true") > 0;
+
+        return "device_count=" + deviceCount
+            + " monitoring=" + monitoringCount
+            + " tbd=" + tbdCount
+            + " compact=" + compact
+            + " chars=" + resultsJson.Length;
     }
 
     private static string FormatRemoteFailure(string op, string response)
