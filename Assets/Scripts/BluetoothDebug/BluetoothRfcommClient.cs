@@ -579,7 +579,13 @@ namespace CamDetect.BluetoothDebug
             }
             else
             {
-                EnqueueStatus("Unmatched RFCOMM response id=" + (response.Id ?? "(none)") + " op=" + (response.Operation ?? "(none)"));
+                EnqueueStatus("Unmatched/late RFCOMM response id=" + (response.Id ?? "(none)")
+                    + " op=" + (response.Operation ?? "(none)")
+                    + " ok=" + response.Ok
+                    + " status=" + response.Status
+                    + " rawChars=" + (response.RawJson == null ? 0 : response.RawJson.Length)
+                    + " bodyChars=" + (response.BodyRawJson == null ? 0 : response.BodyRawJson.Length)
+                    + ". The pending request may have timed out before this response arrived.");
             }
         }
 

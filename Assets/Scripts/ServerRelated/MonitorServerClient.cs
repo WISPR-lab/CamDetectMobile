@@ -52,6 +52,13 @@ public class ResultsResponseDTO
     public string session_id;
     public string status;
     public ResultsBodyDTO results;
+    public bool compact;
+    public int device_count;
+    public int monitoring_count;
+    public int tbd_count;
+    public string[] monitoring_macs;
+    public string[] tbd_macs;
+    public CompactResultDeviceDTO[] devices;
 }
 
 [Serializable]
@@ -66,6 +73,19 @@ public class DeviceDTO
     public string device_id;
 
     public AlgorithmsDTO algorithms;
+}
+
+[Serializable]
+public class CompactResultDeviceDTO
+{
+    public string mac;
+    public string device_id;
+    public bool monitoring;
+    public string status;
+    public string fused_monitoring;
+    public string clfspike_monitoring;
+    public float score;
+    public string final_reason;
 }
 
 [Serializable]

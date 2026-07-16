@@ -508,11 +508,18 @@ public class TimerManager : MonoBehaviour
         // 5) Analyze
         bool analyzeOk = false;
         string analyzeMsg = "";
+        Debug.Log("[Timer] Before session.analyze"
+            + " transport=" + serverTransportMode
+            + " session_id=" + currentSessionId
+            + " timeoutSeconds=" + GetAnalyzeTimeoutSecondsForLog());
         yield return RemoteAnalyze(currentSessionId, (ok, msg) =>
         {
             analyzeOk = ok;
             analyzeMsg = msg;
         });
+        Debug.Log("[Timer] After session.analyze"
+            + " ok=" + analyzeOk
+            + " response=" + SummarizeRemoteMessage(analyzeMsg));
         if (!analyzeOk)
         {
             _remoteBusy = false;
@@ -523,12 +530,21 @@ public class TimerManager : MonoBehaviour
         // 6) Results (poll until ready)
         bool resOk = false;
         string resMsg = "";
+        float resultsTimeoutSec = GetResultsTimeoutSecondsForLog();
+        Debug.Log("[Timer] Before session.results"
+            + " transport=" + serverTransportMode
+            + " session_id=" + currentSessionId
+            + " timeoutSeconds=" + resultsTimeoutSec
+            + " pollIntervalSeconds=" + algoPollInterval);
         yield return RemotePollResultsUntilReady(
             currentSessionId,
-            timeoutSec: 300f,                 // 5 mins overall wait
+            timeoutSec: resultsTimeoutSec,
             pollIntervalSec: algoPollInterval, // from your TimerManager setting (e.g., 1s)
             cb: (ok, msg) => { resOk = ok; resMsg = msg; }
         );
+        Debug.Log("[Timer] After session.results"
+            + " ok=" + resOk
+            + " summary=" + SummarizeResultsJsonForLog(resMsg));
 
         if (!resOk)
         {
@@ -546,12 +562,19 @@ public class TimerManager : MonoBehaviour
             {
                 Debug.LogError("[Timer] Failed to parse results JSON: " + parseErr);
             }
+            else
+            {
+                Debug.Log("[Timer] MonitoringSharedState updated from session.results: "
+                    + SummarizeResultsJsonForLog(resMsg));
+            }
 
 
         }
 
 
         _remoteBusy = false;
+        Debug.Log("[Timer] Before deciding next round using IsExperimentContinue(resultJson). resultSummary="
+            + SummarizeResultsJsonForLog(resMsg));
         onDone?.Invoke(resMsg);
     }
 
@@ -829,6 +852,61 @@ public class TimerManager : MonoBehaviour
         return httpClient.TryUpdateSharedMacStateFromResultsJson(resultsJson, out error);
     }
 
+    private float GetAnalyzeTimeoutSecondsForLog()
+    {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm && bluetoothClient)
+            return Mathf.Max(60f, bluetoothClient.analyzeTimeoutSeconds);
+
+        return httpClient ? Mathf.Max(1, httpClient.timeoutSeconds) : 0f;
+    }
+
+    private float GetResultsTimeoutSecondsForLog()
+    {
+        if (serverTransportMode == ServerTransportMode.BluetoothRfcomm && bluetoothClient)
+            return Mathf.Max(180f, bluetoothClient.resultsTimeoutSeconds);
+
+        return 300f;
+    }
+
+    private static string SummarizeRemoteMessage(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return "(empty)";
+
+        string status = TryExtractString(json, "status", out string extractedStatus) ? extractedStatus : "(unknown)";
+        return "chars=" + json.Length
+            + " status=" + status
+            + " preview=" + TruncateForLog(json, 500);
+    }
+
+    private static string SummarizeResultsJsonForLog(string resultsJson)
+    {
+        if (string.IsNullOrWhiteSpace(resultsJson))
+            return "(empty)";
+
+        string sessionId = TryExtractString(resultsJson, "session_id", out string extractedSessionId) ? extractedSessionId : "(unknown)";
+        string status = TryExtractString(resultsJson, "status", out string extractedStatus) ? extractedStatus : "(unknown)";
+        bool compact = RegexCount(resultsJson, "\"compact\"\\s*:\\s*true") > 0;
+        int deviceCount = TryExtractInt(resultsJson, "device_count", out int extractedDeviceCount)
+            ? extractedDeviceCount
+            : RegexCount(resultsJson, "\"device_id\"\\s*:");
+        int monitoringCount = TryExtractInt(resultsJson, "monitoring_count", out int extractedMonitoringCount)
+            ? extractedMonitoringCount
+            : RegexCount(resultsJson, "\"monitoring\"\\s*:\\s*\"Monitoring\"") + RegexCount(resultsJson, "\"monitoring\"\\s*:\\s*true");
+        int tbdCount = TryExtractInt(resultsJson, "tbd_count", out int extractedTbdCount)
+            ? extractedTbdCount
+            : RegexCount(resultsJson, "\"monitoring\"\\s*:\\s*\"TBD\"") + RegexCount(resultsJson, "\"status\"\\s*:\\s*\"TBD\"");
+
+        return "session_id=" + sessionId
+            + " status=" + status
+            + " compact=" + compact
+            + " chars=" + resultsJson.Length
+            + " deviceCount=" + deviceCount
+            + " monitoringCount=" + monitoringCount
+            + " tbdCount=" + tbdCount
+            + " preview=" + TruncateForLog(resultsJson, 500);
+    }
+
     private static string FormatRemoteFailure(string op, string response)
     {
         string detail = string.IsNullOrWhiteSpace(response) ? "(empty response)" : response;
@@ -857,6 +935,25 @@ public class TimerManager : MonoBehaviour
             "\"status\"\\s*:\\s*" + status.ToString(CultureInfo.InvariantCulture));
     }
 
+    private static int RegexCount(string text, string pattern)
+    {
+        if (string.IsNullOrEmpty(text))
+            return 0;
+
+        return System.Text.RegularExpressions.Regex.Matches(
+            text,
+            pattern,
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
+    }
+
+    private static string TruncateForLog(string value, int maxChars)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length <= maxChars)
+            return value ?? string.Empty;
+
+        return value.Substring(0, maxChars) + "...";
+    }
+
     private static bool TryExtractString(string json, string fieldName, out string value)
     {
         return RfcommResponse.TryGetStringField(json, fieldName, out value);
@@ -865,6 +962,19 @@ public class TimerManager : MonoBehaviour
     private static bool TryExtractLong(string json, string fieldName, out long value)
     {
         return RfcommResponse.TryGetLongField(json, fieldName, out value);
+    }
+
+    private static bool TryExtractInt(string json, string fieldName, out int value)
+    {
+        value = 0;
+        if (!TryExtractLong(json, fieldName, out long longValue))
+            return false;
+
+        if (longValue < int.MinValue || longValue > int.MaxValue)
+            return false;
+
+        value = (int)longValue;
+        return true;
     }
 
     private static byte[] ActionCsvToBin(string csv)

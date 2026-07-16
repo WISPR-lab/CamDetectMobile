@@ -27,13 +27,14 @@ public class BluetoothMonitorServerClient : MonoBehaviour
     public bool connectBeforeRequests = true;
 
     [Header("Requests")]
-    public int requestTimeoutSeconds = 60;
-    public int resultsTimeoutSeconds = 180;
-    public int analyzeTimeoutSeconds = 300;
+    public int requestTimeoutSeconds = 120;
+    public int resultsTimeoutSeconds = 300;
+    public int analyzeTimeoutSeconds = 600;
     public int connectTimeoutSeconds = 30;
     public float defaultSampleRateHz = 1f;
     public int defaultDtMs = 1000;
     public bool defaultReachMaxInterval;
+    public bool requestCompactResults = true;
     public bool verboseLogging = true;
 
     [Header("Events")]
@@ -436,7 +437,7 @@ public class BluetoothMonitorServerClient : MonoBehaviour
     public IEnumerator GetResults(string sessionId, Action<bool, string> cb)
     {
         yield return SendRequest(
-            RfcommDebugProtocol.SessionResults(sessionId, ReadToken()),
+            RfcommDebugProtocol.SessionResults(sessionId, ReadToken(), requestCompactResults),
             (ok, msg, response) =>
             {
                 if (ok)
@@ -521,7 +522,7 @@ public class BluetoothMonitorServerClient : MonoBehaviour
             }
 
             string status = dto != null ? dto.status : null;
-            int deviceCount = dto != null && dto.results != null && dto.results.devices != null ? dto.results.devices.Length : -1;
+            int deviceCount = GetResultDeviceCount(dto);
             ReportStatus("session.results poll response: status=" + (status ?? "null")
                 + " resultJsonChars=" + (json == null ? 0 : json.Length)
                 + " deviceCount=" + deviceCount);
@@ -581,6 +582,12 @@ public class BluetoothMonitorServerClient : MonoBehaviour
             return false;
         }
 
+        if (HasCompactResults(dto))
+        {
+            ExtractCompactMacs(dto, monitoringMacs, tbdMacs);
+            return true;
+        }
+
         if (dto == null || dto.results == null || dto.results.devices == null)
         {
             error = "Missing results.devices in response JSON";
@@ -612,6 +619,99 @@ public class BluetoothMonitorServerClient : MonoBehaviour
         }
 
         return true;
+    }
+
+    private static bool HasCompactResults(ResultsResponseDTO dto)
+    {
+        return dto != null
+            && (dto.compact
+                || dto.devices != null
+                || dto.monitoring_macs != null
+                || dto.tbd_macs != null
+                || dto.device_count > 0);
+    }
+
+    private static void ExtractCompactMacs(ResultsResponseDTO dto, List<string> monitoringMacs, List<string> tbdMacs)
+    {
+        AddMacs(monitoringMacs, dto.monitoring_macs);
+        AddMacs(tbdMacs, dto.tbd_macs);
+
+        if (dto.devices == null)
+        {
+            return;
+        }
+
+        foreach (CompactResultDeviceDTO dev in dto.devices)
+        {
+            if (dev == null)
+            {
+                continue;
+            }
+
+            string mac = !string.IsNullOrWhiteSpace(dev.mac) ? dev.mac : dev.device_id;
+            if (string.IsNullOrWhiteSpace(mac))
+            {
+                continue;
+            }
+
+            if (dev.monitoring || IsMonitoringStatus(dev.status) || IsMonitoringStatus(dev.clfspike_monitoring))
+            {
+                AddMac(monitoringMacs, mac);
+            }
+            else if (IsTbdStatus(dev.status) || IsTbdStatus(dev.clfspike_monitoring) || IsTbdStatus(dev.fused_monitoring))
+            {
+                AddMac(tbdMacs, mac);
+            }
+        }
+    }
+
+    private static void AddMacs(List<string> target, string[] macs)
+    {
+        if (macs == null)
+        {
+            return;
+        }
+
+        foreach (string mac in macs)
+        {
+            AddMac(target, mac);
+        }
+    }
+
+    private static void AddMac(List<string> target, string mac)
+    {
+        if (target == null || string.IsNullOrWhiteSpace(mac))
+        {
+            return;
+        }
+
+        foreach (string existing in target)
+        {
+            if (string.Equals(existing, mac, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+
+        target.Add(mac);
+    }
+
+    private static bool IsMonitoringStatus(string status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            return false;
+        }
+
+        string value = status.Trim();
+        return value.Equals("Monitoring", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsTbdStatus(string status)
+    {
+        return !string.IsNullOrWhiteSpace(status)
+            && status.Trim().Equals("TBD", StringComparison.OrdinalIgnoreCase);
     }
 
     private IEnumerator SendRequest(
@@ -857,6 +957,7 @@ public class BluetoothMonitorServerClient : MonoBehaviour
     private static string BuildResultsSummary(string sessionId, string bodyJson, string rawJson, int rfcommStatus)
     {
         string status = null;
+        bool compact = false;
         int deviceCount = -1;
         int monitoringCount = -1;
         int tbdCount = -1;
@@ -872,7 +973,14 @@ public class BluetoothMonitorServerClient : MonoBehaviour
                 }
 
                 status = dto.status;
-                if (dto.results != null && dto.results.devices != null)
+                compact = HasCompactResults(dto);
+                if (compact)
+                {
+                    deviceCount = GetResultDeviceCount(dto);
+                    monitoringCount = GetCompactMonitoringCount(dto);
+                    tbdCount = GetCompactTbdCount(dto);
+                }
+                else if (dto.results != null && dto.results.devices != null)
                 {
                     deviceCount = dto.results.devices.Length;
                     monitoringCount = 0;
@@ -903,11 +1011,100 @@ public class BluetoothMonitorServerClient : MonoBehaviour
             + " session_id=" + (string.IsNullOrWhiteSpace(sessionId) ? "(unknown)" : sessionId)
             + " rfcommStatus=" + rfcommStatus
             + " status=" + (string.IsNullOrWhiteSpace(status) ? "(unknown)" : status)
+            + " compact=" + compact
             + " rawChars=" + (rawJson == null ? 0 : rawJson.Length)
             + " bodyChars=" + (bodyJson == null ? 0 : bodyJson.Length)
             + " deviceCount=" + deviceCount
             + " monitoringCount=" + monitoringCount
             + " tbdCount=" + tbdCount;
+    }
+
+    private static int GetResultDeviceCount(ResultsResponseDTO dto)
+    {
+        if (dto == null)
+        {
+            return -1;
+        }
+
+        if (dto.device_count > 0)
+        {
+            return dto.device_count;
+        }
+
+        if (dto.devices != null)
+        {
+            return dto.devices.Length;
+        }
+
+        return dto.results != null && dto.results.devices != null ? dto.results.devices.Length : -1;
+    }
+
+    private static int GetCompactMonitoringCount(ResultsResponseDTO dto)
+    {
+        if (dto == null)
+        {
+            return -1;
+        }
+
+        if (dto.monitoring_count > 0)
+        {
+            return dto.monitoring_count;
+        }
+
+        if (dto.monitoring_macs != null)
+        {
+            return dto.monitoring_macs.Length;
+        }
+
+        if (dto.devices == null)
+        {
+            return -1;
+        }
+
+        int count = 0;
+        foreach (CompactResultDeviceDTO dev in dto.devices)
+        {
+            if (dev != null && (dev.monitoring || IsMonitoringStatus(dev.status) || IsMonitoringStatus(dev.clfspike_monitoring)))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private static int GetCompactTbdCount(ResultsResponseDTO dto)
+    {
+        if (dto == null)
+        {
+            return -1;
+        }
+
+        if (dto.tbd_count > 0)
+        {
+            return dto.tbd_count;
+        }
+
+        if (dto.tbd_macs != null)
+        {
+            return dto.tbd_macs.Length;
+        }
+
+        if (dto.devices == null)
+        {
+            return -1;
+        }
+
+        int count = 0;
+        foreach (CompactResultDeviceDTO dev in dto.devices)
+        {
+            if (dev != null && (IsTbdStatus(dev.status) || IsTbdStatus(dev.clfspike_monitoring) || IsTbdStatus(dev.fused_monitoring)))
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     private static bool IsTransportDisconnect(string message)

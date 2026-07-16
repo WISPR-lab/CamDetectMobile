@@ -170,8 +170,8 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
-  m_Name:
-  m_EditorClassIdentifier:
+  m_Name: 
+  m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_RaycastTarget: 1
@@ -6891,19 +6891,20 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d8e74fe74a464e5d9c3c6e2e447ced51, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  rpiBluetoothMac: 
+  rpiBluetoothMac: B8:27:EB:53:BF:8F
   serviceUuid: 8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21
   token: dev123
   snifferInterface: wlan1
   autoConnectOnStart: 1
   connectBeforeRequests: 1
-  requestTimeoutSeconds: 60
-  resultsTimeoutSeconds: 180
-  analyzeTimeoutSeconds: 300
+  requestTimeoutSeconds: 120
+  resultsTimeoutSeconds: 300
+  analyzeTimeoutSeconds: 600
   connectTimeoutSeconds: 30
   defaultSampleRateHz: 1
   defaultDtMs: 1000
   defaultReachMaxInterval: 0
+  requestCompactResults: 1
   verboseLogging: 1
   OnConnected:
     m_PersistentCalls:
@@ -6942,8 +6943,8 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 6b893ca9701449d29f12c5afb1f1e75e, type: 3}
-  m_Name:
-  m_EditorClassIdentifier:
+  m_Name: 
+  m_EditorClassIdentifier: 
   client: {fileID: 2097092533}
   canvasToggle: {fileID: 2097092525}
   panelRoot: {fileID: 1511342171}

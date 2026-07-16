@@ -110,7 +110,7 @@ Runtime setup in Android `RpiIntegration`:
 
 The Bluetooth RFCOMM config panel is built at runtime inside the debug canvas. It uses a centered safe-area-aware modal overlay with a dark opaque background and scrollable controls, so phone-sized screens can reach every field and button without old debug text/buttons showing through.
 
-Real `session.results` responses can exceed 64 KB; the Android RFCOMM plugin accepts response JSON up to 4 MB while keeping outgoing request JSON capped at 64 KB. Unity UI/log panels show compact result summaries, including status, JSON length, and device counts, rather than dumping the full results JSON into on-screen text.
+Real `session.results` responses can exceed 64 KB and may take about a minute to transfer over RFCOMM. The Android RFCOMM plugin accepts response JSON up to 4 MB while keeping outgoing request JSON capped at 64 KB. The main workflow requests compact `session.results` by default (`body.compact=true`), uses longer Bluetooth timeouts for real sessions (`session.analyze` 600 seconds, `session.results` 300 seconds), and Unity UI/log panels show compact result summaries, including status, JSON length, and device counts, rather than dumping the full results JSON into on-screen text. Full `session.results` remains available through the Bluetooth debug workflow.
 
 Older shorthand sequence:
 

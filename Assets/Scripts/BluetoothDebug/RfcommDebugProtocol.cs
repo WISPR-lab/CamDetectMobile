@@ -95,9 +95,10 @@ namespace CamDetect.BluetoothDebug
             return Build("session.analyze", token, "{\"session_id\":\"" + EscapeJson(sessionId) + "\"}");
         }
 
-        public static RequestFrame SessionResults(string sessionId, string token)
+        public static RequestFrame SessionResults(string sessionId, string token, bool compact = false)
         {
-            return Build("session.results", token, "{\"session_id\":\"" + EscapeJson(sessionId) + "\"}");
+            string compactJson = compact ? ",\"compact\":true" : string.Empty;
+            return Build("session.results", token, "{\"session_id\":\"" + EscapeJson(sessionId) + "\"" + compactJson + "}");
         }
 
         public static RequestFrame SessionDebugFiles(string sessionId, string token)
