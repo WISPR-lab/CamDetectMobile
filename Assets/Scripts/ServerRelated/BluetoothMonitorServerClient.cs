@@ -325,6 +325,23 @@ public class BluetoothMonitorServerClient : MonoBehaviour
         yield return StartSniffing(cb, interfaceName);
     }
 
+    public IEnumerator SnifferStatus(Action<bool, string> cb)
+    {
+        yield return SendRequest(
+            RfcommDebugProtocol.SnifferStatus(ReadToken()),
+            (ok, msg, response) =>
+            {
+                if (ok && response != null
+                    && RfcommResponse.TryGetLongField(response.RawJson, "sniffer_t0_unix_ms", out long t0))
+                {
+                    LastSnifferT0UnixMs = t0;
+                }
+
+                cb?.Invoke(ok, msg);
+            },
+            60f);
+    }
+
     public IEnumerator StartSniffing(Action<bool, string> cb, string interfaceName = null)
     {
         string iface = string.IsNullOrWhiteSpace(interfaceName) ? snifferInterface : interfaceName;

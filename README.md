@@ -99,16 +99,19 @@ Runtime setup in Android `RpiIntegration`:
 
 1. Open the debug canvas with the in-app Debug button.
 2. Enter the Raspberry Pi Bluetooth MAC. This is not the Wi-Fi IP address.
-3. Confirm token `dev123`.
-4. Confirm interface `wlan1`.
+3. Confirm the masked token field contains the configured token.
+4. Confirm the current sniffer interface, usually `wlan1` or `wlx9cefd5f63add`.
 5. Press Request Bluetooth Permission.
 6. Press Save Config.
 7. Press Connect.
-8. Press Server Info, Health, or Ping and confirm the RPi gateway logs the request.
-9. Press Back to Main in the Bluetooth RFCOMM panel.
-10. Press Confirm and Start.
+8. Under `Sniffer Controls`, use `Sniffer Status`, `Start Sniffer`, or `Stop Sniffer` as needed for manual debugging.
+9. Press Server Info, Health, or Ping and confirm the RPi gateway logs the request.
+10. Press Back to Main in the Bluetooth RFCOMM panel.
+11. Press Confirm and Start.
 
-The Bluetooth RFCOMM config panel is built at runtime inside the debug canvas. It uses a centered safe-area-aware modal overlay with a dark opaque background and scrollable controls, so phone-sized screens can reach every field and button without old debug text/buttons showing through.
+The Bluetooth RFCOMM config panel is built at runtime inside the debug canvas. It uses a centered safe-area-aware modal overlay with a dark opaque background and scrollable controls, so phone-sized screens can reach every field and button without old debug text/buttons showing through. Its `Sniffer Controls` section shows the configured interface, last-known running/stopped state, last operation status/error, and `sniffer_t0_unix_ms` when available. The token entry is masked, and logs show only whether a token is present and its length.
+
+`Start Sniffer` and `Stop Sniffer` are manual recovery/debugging controls that operate over the already-connected shared Bluetooth RFCOMM client; neither creates nor requires a session. Use `Stop Sniffer` if an interrupted experiment leaves capture running on the Raspberry Pi. The normal `TimerManager` experiment workflow still starts and stops the sniffer automatically, so these controls are not a replacement for the standard experiment path.
 
 Real `session.results` responses can exceed 64 KB and may take about a minute to transfer over RFCOMM. The Android RFCOMM plugin accepts response JSON up to 4 MB while keeping outgoing request JSON capped at 64 KB. The main workflow requests compact `session.results` by default (`body.compact=true`), uses longer Bluetooth timeouts for real sessions (`session.analyze` 600 seconds, `session.results` 300 seconds), and Unity UI/log panels show compact result summaries, including status, JSON length, and device counts, rather than dumping the full results JSON into on-screen text. Full `session.results` remains available through the Bluetooth debug workflow.
 

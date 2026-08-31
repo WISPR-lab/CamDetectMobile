@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CamDetect.BluetoothDebug;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -32,8 +33,17 @@ public class BluetoothMainWorkflowDebugUI : MonoBehaviour
     private TMP_InputField interfaceInput;
     private TMP_InputField uuidInput;
     private TMP_Text statusText;
+    private TMP_Text snifferStatusText;
     private TMP_Text responseText;
+    private Button startSnifferButton;
+    private Button stopSnifferButton;
+    private Button snifferStatusButton;
     private readonly Queue<string> logLines = new Queue<string>();
+    private string snifferState = "unknown";
+    private string lastSnifferOp = "none";
+    private string lastSnifferOpStatus = "not run";
+    private string lastSnifferError = string.Empty;
+    private bool snifferOperationInFlight;
     private bool uiBuilt;
 
     private void Awake()
@@ -167,6 +177,78 @@ public class BluetoothMainWorkflowDebugUI : MonoBehaviour
     public void SendPing()
     {
         SendSimpleRequest("ping", cb => StartCoroutine(client.Ping(cb)));
+    }
+
+    public void StartSniffer()
+    {
+        const string op = "sniffer.start";
+        if (!BeginSnifferOperation(op, "Cannot start sniffer: Bluetooth RFCOMM is not connected."))
+            return;
+
+        string interfaceName = client.SnifferInterface;
+        AppendLog("Manual sniffer.start requested"
+            + " interface=" + interfaceName
+            + " token_present=" + (!string.IsNullOrWhiteSpace(client.Token))
+            + " token_length=" + client.Token.Length
+            + " session_id_required=false.");
+
+        StartCoroutine(client.StartSniffer((ok, msg) =>
+        {
+            FinishSnifferOperation(op, ok, msg);
+            if (ok)
+            {
+                snifferState = "running";
+                if (client.LastSnifferT0UnixMs > 0)
+                    AppendLog("sniffer.start sniffer_t0_unix_ms=" + client.LastSnifferT0UnixMs);
+            }
+
+            AppendResult(ok, op, msg);
+            UpdateStatus();
+        }, interfaceName));
+    }
+
+    public void StopSniffer()
+    {
+        const string op = "sniffer.stop";
+        if (!BeginSnifferOperation(op, "Cannot stop sniffer: Bluetooth RFCOMM is not connected."))
+            return;
+
+        AppendLog("Manual sniffer.stop requested"
+            + " token_present=" + (!string.IsNullOrWhiteSpace(client.Token))
+            + " token_length=" + client.Token.Length
+            + " session_id_required=false.");
+
+        StartCoroutine(client.StopSniffer((ok, msg) =>
+        {
+            FinishSnifferOperation(op, ok, msg);
+            if (ok)
+                snifferState = "stopped";
+
+            AppendResult(ok, op, msg);
+            UpdateStatus();
+        }));
+    }
+
+    public void RequestSnifferStatus()
+    {
+        const string op = "sniffer.status";
+        if (!BeginSnifferOperation(op, "Cannot get sniffer status: Bluetooth RFCOMM is not connected."))
+            return;
+
+        AppendLog("Manual sniffer.status requested"
+            + " token_present=" + (!string.IsNullOrWhiteSpace(client.Token))
+            + " token_length=" + client.Token.Length
+            + " session_id_required=false.");
+
+        StartCoroutine(client.SnifferStatus((ok, msg) =>
+        {
+            FinishSnifferOperation(op, ok, msg);
+            if (ok)
+                ApplySnifferStateFromStatus(msg);
+
+            AppendResult(ok, op, msg);
+            UpdateStatus();
+        }));
     }
 
     private delegate Coroutine RequestStarter(Action<bool, string> cb);
@@ -358,10 +440,9 @@ public class BluetoothMainWorkflowDebugUI : MonoBehaviour
         CreateSectionLabel(content.transform, "Connection Fields");
         CreateFieldLabel(content.transform, "RPi Bluetooth MAC");
         macInput = CreateInput(content.transform, "RPi Bluetooth MAC", controlHeight);
-        CreateFieldLabel(content.transform, "Token");
-        tokenInput = CreateInput(content.transform, "Token", controlHeight);
-        CreateFieldLabel(content.transform, "Sniffer interface");
-        interfaceInput = CreateInput(content.transform, "Sniffer interface", controlHeight);
+        CreateFieldLabel(content.transform, "Token (hidden)");
+        tokenInput = CreateInput(content.transform, "Token (hidden)", controlHeight);
+        tokenInput.contentType = TMP_InputField.ContentType.Password;
         CreateFieldLabel(content.transform, "Service UUID");
         uuidInput = CreateInput(content.transform, "Service UUID", controlHeight);
 
@@ -373,6 +454,19 @@ public class BluetoothMainWorkflowDebugUI : MonoBehaviour
         GameObject primaryRow2 = CreateRow(content.transform, "Primary Row 2", buttonHeight);
         CreateButton(primaryRow2.transform, "Connect Bluetooth", ConnectBluetooth, buttonHeight, 19);
         CreateButton(primaryRow2.transform, "Disconnect", DisconnectBluetooth, buttonHeight, 19);
+
+        CreateSectionLabel(content.transform, "Sniffer Controls");
+        CreateFieldLabel(content.transform, "Current sniffer interface");
+        interfaceInput = CreateInput(content.transform, "Sniffer interface", controlHeight);
+        GameObject snifferRow = CreateRow(content.transform, "Sniffer Controls Row", buttonHeight);
+        startSnifferButton = CreateButton(snifferRow.transform, "Start Sniffer", StartSniffer, buttonHeight, 19);
+        stopSnifferButton = CreateButton(snifferRow.transform, "Stop Sniffer", StopSniffer, buttonHeight, 19);
+        snifferStatusButton = CreateButton(snifferRow.transform, "Sniffer Status", RequestSnifferStatus, buttonHeight, 19);
+
+        snifferStatusText = CreateLabel(content.transform, "Sniffer: unknown", 18, FontStyles.Normal);
+        snifferStatusText.enableWordWrapping = true;
+        LayoutElement snifferStatusLayout = snifferStatusText.gameObject.AddComponent<LayoutElement>();
+        snifferStatusLayout.minHeight = 64f;
 
         CreateSectionLabel(content.transform, "Tests");
         GameObject testRow = CreateRow(content.transform, "Test Row", buttonHeight);
@@ -566,6 +660,68 @@ public class BluetoothMainWorkflowDebugUI : MonoBehaviour
         return false;
     }
 
+    private bool BeginSnifferOperation(string op, string disconnectedError)
+    {
+        if (!EnsureClient())
+            return false;
+
+        if (snifferOperationInFlight)
+        {
+            AppendError("Cannot run " + op + ": another sniffer operation is already in progress.");
+            return false;
+        }
+
+        ApplyInputsToClient(false);
+        if (!client.IsConnected)
+        {
+            RecordSnifferFailure(op, disconnectedError);
+            AppendError(disconnectedError);
+            UpdateStatus();
+            return false;
+        }
+
+        snifferOperationInFlight = true;
+        lastSnifferOp = op;
+        lastSnifferOpStatus = "pending";
+        lastSnifferError = string.Empty;
+        UpdateSnifferStatus();
+        return true;
+    }
+
+    private void FinishSnifferOperation(string op, bool ok, string message)
+    {
+        snifferOperationInFlight = false;
+        lastSnifferOp = op;
+        lastSnifferOpStatus = ok ? "OK" : "ERROR";
+        lastSnifferError = ok ? string.Empty : Truncate(message, 500);
+    }
+
+    private void RecordSnifferFailure(string op, string error)
+    {
+        snifferOperationInFlight = false;
+        lastSnifferOp = op;
+        lastSnifferOpStatus = "ERROR";
+        lastSnifferError = error ?? string.Empty;
+    }
+
+    private void ApplySnifferStateFromStatus(string message)
+    {
+        if (RfcommResponse.TryGetBoolField(message, "running", out bool running)
+            || RfcommResponse.TryGetBoolField(message, "is_running", out running))
+        {
+            snifferState = running ? "running" : "stopped";
+            return;
+        }
+
+        if (RfcommResponse.TryGetStringField(message, "status", out string status))
+        {
+            if (string.Equals(status, "running", StringComparison.OrdinalIgnoreCase))
+                snifferState = "running";
+            else if (string.Equals(status, "stopped", StringComparison.OrdinalIgnoreCase))
+                snifferState = "stopped";
+        }
+    }
+
     private void RefreshInputsFromClient()
     {
         if (!client)
@@ -605,6 +761,8 @@ public class BluetoothMainWorkflowDebugUI : MonoBehaviour
 
     private void UpdateStatus()
     {
+        UpdateSnifferStatus();
+
         if (!statusText)
             return;
 
@@ -620,6 +778,37 @@ public class BluetoothMainWorkflowDebugUI : MonoBehaviour
             + " | Interface=" + client.SnifferInterface
             + " | Token present=" + (!string.IsNullOrWhiteSpace(client.Token))
             + " len=" + client.Token.Length;
+    }
+
+    private void UpdateSnifferStatus()
+    {
+        bool controlsEnabled = !snifferOperationInFlight;
+        if (startSnifferButton)
+            startSnifferButton.interactable = controlsEnabled;
+        if (stopSnifferButton)
+            stopSnifferButton.interactable = controlsEnabled;
+        if (snifferStatusButton)
+            snifferStatusButton.interactable = controlsEnabled;
+
+        if (!snifferStatusText)
+            return;
+
+        string interfaceName = client ? client.SnifferInterface : "(client unavailable)";
+        string connection = client && client.IsConnected ? "connected" : "disconnected";
+        string t0 = client && client.LastSnifferT0UnixMs > 0
+            ? client.LastSnifferT0UnixMs.ToString()
+            : "(not available)";
+        string error = string.IsNullOrEmpty(lastSnifferError)
+            ? string.Empty
+            : " | error=" + Truncate(lastSnifferError, 500);
+
+        snifferStatusText.text = "Sniffer: " + snifferState
+            + " | RFCOMM=" + connection
+            + " | interface=" + interfaceName
+            + " | sniffer_t0_unix_ms=" + t0
+            + "\nLast sniffer op: " + lastSnifferOp
+            + " | status=" + lastSnifferOpStatus
+            + error;
     }
 
     private void AppendResult(bool ok, string op, string msg)
