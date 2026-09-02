@@ -2,7 +2,7 @@
 
 ## Overview
 
-CamDetectMobile is a Unity 2022 Android app for camera/device detection experiments. The app records an action signal from AR room-presence tracking, controls packet capture on a Raspberry Pi over Bluetooth Classic RFCOMM, uploads `action.bin`, and polls server-side analysis results. The older HTTP/LAN server client is retained as a legacy fallback.
+CamDetectMobile is a Unity 2022 Android app for camera/device detection experiments. In the one-room `RpiIntegration` workflow, the app records an action signal using either AR+Button room-presence tracking or a registered NFC entrance tag, controls packet capture on a Raspberry Pi over Bluetooth Classic RFCOMM, uploads `action.bin`, and polls server-side analysis results. The older HTTP/LAN server client is retained as a legacy fallback.
 
 The current architecture is server-owned capture: the Unity Android app does not collect packet rows directly from a phone-attached sniffer. The RPi/local server owns packet capture and rowData collection, then pairs that capture with the action signal uploaded by Unity.
 
@@ -22,7 +22,7 @@ Verified project facts:
 Major components:
 
 - Unity Android app: scenes, UI, experiment timer, AR camera tracking, and debug screens.
-- AR room/action-signal tracking: maps AR camera X/Z movement into a 2D room UI and records a strict 1 Hz `0/1` action signal.
+- Selectable one-room action signal: AR+Button maps AR camera X/Z movement into a 2D room UI; NFC Tag records `1` between matching entrance/exit taps. Both produce the same strict 1 Hz `0/1` upload.
 - RPi detection-server capture: Unity starts and stops capture through Bluetooth RFCOMM operations. Packet rowData/capture files are collected on the server side.
 - Remote analysis flow: Unity uploads `action.bin` and action metadata, requests analysis, polls results, and updates Monitoring/TBD device lists.
 - Local Android algorithm bridge: retained for fake/offline testing through `AlgorithumTwoService.jar`. Real phone-side rowData capture is no longer supported unless an explicit offline rowData input path is added.
@@ -30,8 +30,8 @@ Major components:
 ```mermaid
 flowchart TD
     User[User with Android phone] --> Unity[Unity app / main scene]
-    Unity --> Room[AR room tracking]
-    Room --> Action[1 Hz action signal]
+    Unity --> Method[AR+Button or one-room NFC Tag]
+    Method --> Action[1 Hz action signal]
     Unity --> Server[RPi detection server / Bluetooth RFCOMM]
     Server --> Capture[Server-side packet capture]
     Capture --> RowData[rowData on server]
@@ -62,11 +62,11 @@ flowchart TD
 | `Assets/Scripts/ServerRelated/ServerConnectionRowDataSmokeTest.cs` | Server API smoke test that uploads fake `action.bin` and `rowData.json`. |
 | `Assets/Scripts/ServerRelated/ActionSignal*.cs` | Action-signal source abstractions and AR/NFC-style sources. |
 | `Assets/Scripts/AlgorithmBridge/` | JNI algorithm bridge, fake data provider, smoke tester, phone tester, shared Monitoring/TBD state. |
-| `Assets/Scripts/NFC/` | Standalone NFC bridge, tag data model, and test-scene controller. |
+| `Assets/Scripts/NFC/` | Android NFC bridge, tag data model, and standalone test-scene controller. |
 | `Assets/Scripts/Room/` | 2D room drawing and AR mesh scanning. |
 | `Assets/Scripts/Usermovement/` | AR camera movement/action-signal helpers and legacy movement tracker. |
 | `Assets/Plugins/Android/AlgorithumTwoService.jar` | Android Java algorithm bridge artifact retained for local fake/offline algorithm tests. |
-| `Assets/Plugins/Android/NfcUnityBridge.java` | Minimal Android reader-mode NFC bridge for the standalone test scene. |
+| `Assets/Plugins/Android/NfcUnityBridge.java` | Minimal Android reader-mode NFC bridge shared by the main one-room workflow and standalone test scene. |
 | `Assets/Plugins/Android/NfcManifest.androidlib/AndroidManifest.xml` | NFC permission and optional NFC hardware feature declaration. |
 | `Assets/XR/` | XR/AR Foundation/Lightship settings and loaders. |
 | `data/` | Contains log output. Security note: committed logs include API-key-like entries. |
@@ -129,6 +129,35 @@ The Android app uses the Raspberry Pi Bluetooth MAC. The RPi gateway allowlist u
 
 To roll back to the old LAN path, set `TimerManager.serverTransportMode` to `HttpLan` and configure `MonitorServerClient.baseUrl` as `http://<server-ip>:8000`.
 
+### One-Room Action Method Selection
+
+`RpiIntegration` now supports two action-counting methods. The compact inline `Method` dropdown is on the main canvas beside `NFC Setup` and `Action Finished`, and must be used before `Confirm` and `Start`:
+
+- `AR + Button`: preserves the existing AR room-presence signal and Finish-button action completion.
+- `NFC Tag`: uses one registered room-entrance tag. The first matching tap starts the action (`signal=1`); the second matching tap ends it (`signal=0`) and automatically advances `TimerManager`. Finish remains disabled for normal NFC actions.
+
+The runtime setup component on `Managers` creates one `ActionSignalSourceSelector`, configures the existing `ActionSignalRecorder` as source 0 and one `NfcDoorScanActionSignalSource` as source 1, and assigns that selector to the enabled `TimerManager`. The disabled legacy `TimerManager` on the `timer` GameObject remains inactive. The Bluetooth debug canvas and RFCOMM client are not changed by this setup.
+
+NFC setup and use:
+
+1. Open `RpiIntegration` and select `AR + Button` or `NFC Tag` in the inline dropdown before `Confirm` and `Start`.
+2. For NFC, press `NFC Setup` beside the selector to open the detailed one-room setup modal.
+3. Enter or keep the one-room label (default `Room`) and tap `Save Room Label`.
+4. Tap `Register NFC Tag`, then tap the physical tag near the room entrance. The next valid UID is saved in `PlayerPrefs` and the registration reader stops.
+5. Verify `Registered tag`, `NFC availability`, `NFC reader`, `Last tag`, and `Last scan status/error` in the setup panel.
+6. Configure/connect Bluetooth to the Raspberry Pi as usual.
+7. Press `Confirm` and `Start`. NFC preflight fails before server/sniffer start if no tag is registered, NFC hardware is absent, or Android NFC is disabled.
+8. At each action prompt, the first valid same-tag tap starts the action signal, and the second valid same-tag tap ends it and advances `TimerManager`.
+9. If a wrong tag is scanned, the signal does not change. If a tap sequence is mistaken or a tap was forgotten, tap `Report Mistake / Retry`; the current step resets to `signal=0` without advancing and can be repeated.
+
+Method selection, registered UID, and room label use these stable keys:
+
+- `CamDetect.RpiIntegration.ActionCountingMethod`
+- `CamDetect.RpiIntegration.NfcRegisteredUid`
+- `CamDetect.RpiIntegration.NfcRoomLabel`
+
+The setup panel also includes `Clear Registered Tag`, `Start NFC Reader`, and `Stop NFC Reader`. `Simulate NFC Tap` is present only in the Unity Editor. Multi-room mapping and QR action signals are intentionally not implemented.
+
 Current end-to-end flow:
 
 1. Open the app and load the main scene.
@@ -137,7 +166,7 @@ Current end-to-end flow:
 4. `TimerManager.BeginTimer()` starts the selected action signal source.
 5. Unity uses the selected server transport, Bluetooth RFCOMM by default, to start server-side sniffing.
 6. The app waits `maxCooldown` seconds before the first action prompt.
-7. The user performs an action and presses Finish.
+7. In AR+Button mode the user performs an action and presses Finish. In NFC Tag mode a matching entrance tap starts the action and a matching exit tap completes it automatically.
 8. Four actions form a phase.
 9. At phase end, Unity snapshots the strict 1 Hz action CSV and converts it to float32 `action.bin`.
 10. Unity uploads `action.bin` plus metadata to the current server session.
@@ -151,7 +180,7 @@ Current end-to-end flow:
 Scene wiring notes from the static audit:
 
 - `Managers` has enabled `CanvasToggle`, `MonitorServerClient`, `BluetoothRfcommClient`, `BluetoothMonitorServerClient`, and `TimerManager` components.
-- `Managers.TimerManager` is wired to the `ActionSignalRecorder` on `UserRepresent`, defaults to `BluetoothRfcomm`, and retains `MonitorServerClient` as the HTTP fallback.
+- `Managers.ActionCountingMethodSetupUI` installs the one active selector path at runtime. `Managers.TimerManager` receives that selector, defaults to `BluetoothRfcomm`, and retains `MonitorServerClient` as the HTTP fallback.
 - A second `TimerManager` exists on the `timer` GameObject, but it is disabled and has null server/action-source references. Needs verification: this appears to be old or inactive wiring.
 - `UserRepresent` has an enabled `ActionSignalRecorder`; it also has a disabled legacy `MovementTracker`.
 - `room` has `Draw2DRoom` with width `8.5`, height `4.6`, `100` UI units per meter, and a right-wall door.
@@ -168,11 +197,13 @@ Scene wiring notes from the static audit:
 | `Assets/Scripts/ServerRelated/ServerConnectionRowDataSmokeTest.cs` | `ServerConnectionRowDataSmokeTest` | Generates fake `action.bin` and `rowData.json`, uploads both to the server API, analyzes, gets results. | Present but disabled/inactive in main scene. |
 | `Assets/Scripts/ServerRelated/ActionSignalRecorder.cs` | `ActionSignalRecorder` | Main AR-room-presence action source. Maps camera movement to UI icon and emits 1 Hz `0/1`. | Enabled on `UserRepresent` in main scene. |
 | `Assets/Scripts/ServerRelated/SampledActionSignalSourceBase.cs` | `SampledActionSignalSourceBase` | Base sampler for strict 1 Hz action signal and timeline CSV. | Appends commas internally, trims final comma for strict output. |
-| `Assets/Scripts/ServerRelated/NfcDoorScanActionSignalSource.cs` | `NfcDoorScanActionSignalSource` | NFC-style door scan action source with debounce and simulated scan button. | Not wired to the standalone NFC test bridge or production recorder flow. Needs verification before integration. |
-| `Assets/Scripts/NFC/NfcBridge.cs` | `NfcBridge` | Unity wrapper around the Android NFC reader-mode plugin. | Android-only real scanning; Editor shows a clear Android-only message and supports simulated tag data. |
+| `Assets/Scripts/ServerRelated/NfcDoorScanActionSignalSource.cs` | `NfcDoorScanActionSignalSource` | Registered one-room NFC action source with reader lifecycle, matching/debounce, source-driven completion, mistake retry, and event logging. | Real scanning is Android-only; Editor simulation is supported. |
+| `Assets/Scripts/NFC/NfcBridge.cs` | `NfcBridge` | Unity wrapper around the Android NFC reader-mode plugin. | Shared by production one-room NFC and the NFC test scene; Editor supports simulated tag data. |
 | `Assets/Scripts/NFC/NfcTagTestController.cs` | `NfcTagTestController` | Runtime UI for the standalone NFC tag test scene. | Builds the Canvas at runtime and displays status, UID, technologies, NDEF data, and raw JSON. |
-| `Assets/Scripts/NFC/NfcTagInfo.cs` | `NfcTagInfo` | Serializable tag scan DTO for UID, technologies, NDEF metadata, records, and raw JSON. | Intended to be reusable by future action-source integration. |
-| `Assets/Scripts/ServerRelated/ActionSignalSourceSelector.cs` | `ActionSignalSourceSelector` | Delegates to one selected action source. | Source file is present, but no scene wiring was found in the audited scenes. |
+| `Assets/Scripts/NFC/NfcTagInfo.cs` | `NfcTagInfo` | Serializable tag scan DTO for UID, technologies, NDEF metadata, records, and raw JSON. | `uidHex` is normalized and used as the stable one-room tag ID. |
+| `Assets/Scripts/ServerRelated/ActionSignalSourceSelector.cs` | `ActionSignalSourceSelector` | Delegates sampling, preflight, action windows, and optional source-driven completion to one selected action source. | Runtime-wired by `ActionCountingMethodSetupUI` in `RpiIntegration`. |
+| `Assets/Scripts/ServerRelated/ActionCountingMethodSetupUI.cs` | `ActionCountingMethodSetupUI` | Persists AR+Button/NFC selection, wires the selector, builds the inline method control, and opens the touch-friendly one-room NFC setup modal. | Attached to `Managers`; uses `ActionMethodInlineContainer` and does not modify the Bluetooth debug canvas. |
+| `Assets/Scripts/ActionSignals/NfcActionStateMachine.cs` | `NfcActionStateMachine` | Pure UID matching, action transition, debounce, and retry logic in the small `CamDetect.ActionSignals` assembly. | Covered by EditMode tests under `Assets/Tests/Editor`. |
 | `Assets/Scripts/AlgorithmBridge/Algo2Bridge.cs` | `Algo2Bridge` | Calls `com.wispr.AlgorithumTwoService.runAlgorithmFromJson(...)` via JNI. | Android-only real call; Editor returns `{"status":"editor-mock"}`. |
 | `Assets/Scripts/AlgorithmBridge/Algo2FakeDataProvider.cs` | `Algo2FakeDataProvider` | Builds strict fake action CSV and synthetic rowData JSON. | Used by fake/offline algorithm tests. |
 | `Assets/Scripts/AlgorithmBridge/Algo2PhoneTester.cs` | `Algo2PhoneTester` | Button-driven Android phone tester for fake/offline algorithm runs. | The real phone-side rowData path now reports unsupported. |
@@ -283,7 +314,7 @@ Expected outputs are APK/AAB artifacts from Unity's Android build pipeline. This
 
 `Assets/Scenes/NfcTagTest.unity` is a standalone Android test harness for physical NFC tags. It is intended for SummerBrite NTAG215 tags, treated as standard NTAG215 / NFC Forum Type 2 / ISO-14443 Type A tags.
 
-This scene is not wired into `TimerManager`, `ActionSignalRecorder`, or the production action-signal workflow. It is a safe place to verify phone hardware, Android NFC settings, tag UID reads, Android technology lists, and NDEF text/URI records before future integration.
+This scene remains a standalone diagnostic harness and is not wired to `TimerManager`. It is a safe place to verify phone hardware, Android NFC settings, tag UID reads, Android technology lists, and NDEF text/URI records independently of the production action workflow.
 
 How to run:
 
@@ -320,7 +351,7 @@ Troubleshooting:
 - App lacks NFC permission: confirm `Assets/Plugins/Android/NfcManifest.androidlib/AndroidManifest.xml` is included in the Android build merge.
 - Reader mode not active: tap `Start NFC Reader` and watch the status panel for the last error.
 
-Future integration note: `NfcTagInfo` and `NfcBridge` are intentionally small enough to feed `NfcDoorScanActionSignalSource` later. That future work should map validated tag scans into `ActionSignalRecorder` or another 1 Hz `ActionSignalSourceBase` implementation, but this sample scene does not implement that integration.
+Production note: the same `NfcBridge`/`NfcTagInfo` pair now feeds `NfcDoorScanActionSignalSource` in `RpiIntegration`; this standalone scene still does not start experiments or upload an action signal.
 
 ## Running with Local Server / Raspberry Pi
 
@@ -479,7 +510,7 @@ Rules:
 - Values are `0` or `1`.
 - Strict format has no trailing comma.
 - `ActionSignalRecorder` emits `1` when the UI user icon is inside the room rectangle and `0` when outside.
-- `NfcDoorScanActionSignalSource` toggles between `0` and `1` on accepted door scans.
+- In NFC mode, idle/pre-action samples are `0`, the first matching tag tap changes the signal to `1`, and the second matching tag tap changes it to `0`. Wrong tags, out-of-window taps, and debounced duplicates do not change the signal.
 
 ### action.bin
 
@@ -658,11 +689,9 @@ Duplicate or ambiguous scene wiring:
 - The previous main scene name was `ESP32Integration`; the current main workflow scene is `RpiIntegration`.
 - Which `TimerManager` is intended long term; the enabled one is on `Managers`, while a disabled duplicate exists on `timer`.
 - Whether `MovementTracker` is still needed in the production workflow; it is disabled in the main scene, while `ActionSignalRecorder` is enabled.
-- Whether and how `NfcDoorScanActionSignalSource` should consume `NfcBridge`/`NfcTagInfo`; the standalone NFC test scene is not yet wired into production action recording.
 - Expected production server IP/port.
 - Expected result schema beyond the fields currently parsed by `MonitorServerClient`.
 - Whether Google Drive settings are used by any current workflow; no script references were found in this audit.
-- Several C# files under `Assets/Scripts/ServerRelated/` were found with untracked `.meta` files in the working tree: `ActionSignalSourceBase.cs`, `SampledActionSignalSourceBase.cs`, `ActionSignalSourceSelector.cs`, and `NfcDoorScanActionSignalSource.cs`. Unity metadata should be reviewed and committed or regenerated intentionally.
 
 ## References
 
@@ -678,6 +707,10 @@ Duplicate or ambiguous scene wiring:
 - `Assets/Scripts/ServerRelated/SampledActionSignalSourceBase.cs`
 - `Assets/Scripts/ServerRelated/NfcDoorScanActionSignalSource.cs`
 - `Assets/Scripts/ServerRelated/ActionSignalSourceSelector.cs`
+- `Assets/Scripts/ServerRelated/ActionCountingMethodSetupUI.cs`
+- `Assets/Scripts/ServerRelated/ActionSignalSourceCapabilities.cs`
+- `Assets/Scripts/ActionSignals/NfcActionStateMachine.cs`
+- `Assets/Tests/Editor/NfcActionStateMachineTests.cs`
 - `Assets/Scripts/NFC/NfcTagInfo.cs`
 - `Assets/Scripts/NFC/NfcBridge.cs`
 - `Assets/Scripts/NFC/NfcTagTestController.cs`

@@ -21,6 +21,7 @@ public class ActionSignalRecorder : SampledActionSignalSourceBase, IDragHandler
     private bool insideRoom = true;
 
     public override string SourceId => "ar_room_presence";
+    public override string MethodCondition => "AR+Button";
     public override string PreparationHint => "Complete settings and move the User ICON to your Start Position";
     public override string BuildActionPrompt(int actionIndex) =>
         $"It's time to do Action#{actionIndex}! Click Finish action after exit the room.";

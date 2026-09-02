@@ -122,7 +122,15 @@ public class NfcBridge : MonoBehaviour
         {
             return false;
         }
-        return nativeBridge != null && nativeBridge.Call<bool>("isNfcAvailable");
+        try
+        {
+            return nativeBridge != null && nativeBridge.Call<bool>("isNfcAvailable");
+        }
+        catch (Exception ex)
+        {
+            ReportError("Failed to query NFC hardware availability: " + ex.Message);
+            return false;
+        }
 #else
         return false;
 #endif
@@ -135,7 +143,15 @@ public class NfcBridge : MonoBehaviour
         {
             return false;
         }
-        return nativeBridge != null && nativeBridge.Call<bool>("isNfcEnabled");
+        try
+        {
+            return nativeBridge != null && nativeBridge.Call<bool>("isNfcEnabled");
+        }
+        catch (Exception ex)
+        {
+            ReportError("Failed to query whether NFC is enabled: " + ex.Message);
+            return false;
+        }
 #else
         return false;
 #endif

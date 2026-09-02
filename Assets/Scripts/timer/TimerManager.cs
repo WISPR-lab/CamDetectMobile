@@ -27,6 +27,8 @@ public class TimerManager : MonoBehaviour
         public int dt_ms = 1000;
         public float sample_rate_hz = 1f;
         public bool ReachMaxInterval;
+        public string method_condition;
+        public string source_id;
     }
 
     [Header("UI References")]
@@ -96,10 +98,15 @@ public class TimerManager : MonoBehaviour
     private Coroutine afterActionCheckCo;
     private Coroutine beginTimerCo;
     private Coroutine backgroundAnalysisCo;
+    private IActionCompletionNotifier subscribedCompletionNotifier;
 
     // prevent overlapping remote requests
     private bool _remoteBusy;
     private float _algoRunT0 = -1f;
+
+    public bool IsExperimentActive => timerActive || beginTimerCo != null;
+    public bool IsWaitingForActionCompletion => timerActive && waitingForFinish;
+    public int CurrentActionIndex => waitingForFinish ? actionCountInPhase + 1 : actionCountInPhase;
 
 
     void Awake()
@@ -114,17 +121,44 @@ public class TimerManager : MonoBehaviour
         hintText.text = GetPreparationHint();
         finishButton.interactable = false;
 
+        SubscribeToActionSourceCompletion();
+
         MonitoringSharedState.OnChanged += RefreshMonitoringUI;
     }
 
     private void OnDestroy()
     {
+        UnsubscribeFromActionSourceCompletion();
         MonitoringSharedState.OnChanged -= RefreshMonitoringUI;
         if (backgroundAnalysisCo != null)
         {
             StopCoroutine(backgroundAnalysisCo);
             backgroundAnalysisCo = null;
         }
+    }
+
+    public bool ConfigureActionSignalSource(ActionSignalSourceBase source)
+    {
+        if (IsExperimentActive)
+        {
+            Debug.LogWarning("[Timer] Cannot switch action-counting method during an active experiment.");
+            return false;
+        }
+
+        UnsubscribeFromActionSourceCompletion();
+        actionSignalSource = source;
+        SubscribeToActionSourceCompletion();
+        RefreshActionSourceHint();
+
+        string sourcePath = source ? GetTransformPath(source.transform) : "(none)";
+        Debug.Log($"[Timer] Configured action source source_id={(source ? source.SourceId : "(none)")} method={(source ? source.MethodCondition : "(none)")} object_path={sourcePath}");
+        return source != null;
+    }
+
+    public void RefreshActionSourceHint()
+    {
+        if (!timerActive && hintText)
+            hintText.text = GetPreparationHint();
     }
 
     private void OnApplicationQuit()
@@ -208,12 +242,26 @@ public class TimerManager : MonoBehaviour
         finishButton.interactable = false;
         startButton.interactable = false;
 
+        // Validate the selected local source before Bluetooth health/connect work and,
+        // critically, before session.create or sniffer.start can be requested.
+        if (!actionSignalSource)
+        {
+            FailBeginPreflight("Assign an action signal source before starting the experiment.");
+            yield break;
+        }
+
+        if (actionSignalSource is IActionSignalSourcePreflight sourcePreflight &&
+            !sourcePreflight.TryValidateReady(out string sourceError))
+        {
+            FailBeginPreflight(sourceError);
+            yield break;
+        }
+
+        Debug.Log($"[Timer] Start preflight method={actionSignalSource.MethodCondition} source_id={actionSignalSource.SourceId} object_path={GetTransformPath(actionSignalSource.transform)}");
+
         if (!HasConfiguredServerTransport(out string transportError))
         {
-            startButton.interactable = true;
-            hintText.text = transportError;
-            Debug.LogError("[Timer] " + transportError);
-            beginTimerCo = null;
+            FailBeginPreflight(transportError);
             yield break;
         }
 
@@ -227,28 +275,15 @@ public class TimerManager : MonoBehaviour
 
         if (!preflightOk)
         {
-            startButton.interactable = true;
-            hintText.text = preflightMsg;
-            Debug.LogError("[Timer] " + preflightMsg);
-            beginTimerCo = null;
+            FailBeginPreflight(preflightMsg);
             yield break;
         }
 
         // Start local action tracking and server-side sniffing together.
-        if (!actionSignalSource)
-        {
-            startButton.interactable = true;
-            hintText.text = "Assign an action signal source before starting the experiment.";
-            beginTimerCo = null;
-            yield break;
-        }
-
         actionSignalSource.BeginTracking();
         if (!actionSignalSource.IsTracking)
         {
-            startButton.interactable = true;
-            hintText.text = "The selected action signal source could not start. Check its setup.";
-            beginTimerCo = null;
+            FailBeginPreflight("The selected action signal source could not start. Check its setup.");
             yield break;
         }
 
@@ -289,13 +324,27 @@ public class TimerManager : MonoBehaviour
     // ------------------ Action flow ------------------
     private void OnFinishAction()
     {
+        CompleteCurrentAction("finish_button");
+    }
+
+    private void HandleActionCompletedBySource()
+    {
+        CompleteCurrentAction("source");
+    }
+
+    private void CompleteCurrentAction(string completionOrigin)
+    {
         if (!timerActive || !waitingForFinish) return;
 
         waitingForFinish = false;
         finishButton.interactable = false;
         hintText.text = "Waiting for the next Instruction...";
 
+        if (actionSignalSource is IActionWindowController windowController)
+            windowController.OnActionWindowClosed();
+
         actionCountInPhase++;
+        Debug.Log($"[Timer] Action completed origin={completionOrigin} method={actionSignalSource.MethodCondition} source_id={actionSignalSource.SourceId} phase={phaseIndex + 1} action={actionCountInPhase}");
 
         if (actionCountInPhase < 4)
         {
@@ -388,8 +437,15 @@ public class TimerManager : MonoBehaviour
     private void FireHint()
     {
         waitingForFinish = true;
-        finishButton.interactable = true;
         int nextActionIndex = actionCountInPhase + 1;
+
+        if (actionSignalSource is IActionWindowController windowController)
+            windowController.OnActionPrompted(nextActionIndex);
+
+        // NFC's second valid tag tap is the sole normal completion action. Keeping
+        // Finish disabled prevents a premature button press from truncating signal=1.
+        // AR+Button retains the existing Finish behavior unchanged.
+        finishButton.interactable = actionSignalSource == null || !actionSignalSource.UsesSourceDrivenCompletion;
         hintText.text = actionSignalSource ? actionSignalSource.BuildActionPrompt(nextActionIndex)
                                            : $"It's time to do Action#{nextActionIndex}! Press Finish after completing the action.";
         timeRemainText.text = "Time Remain for Next:";
@@ -399,6 +455,44 @@ public class TimerManager : MonoBehaviour
     {
         return actionSignalSource ? actionSignalSource.PreparationHint
                                   : "Complete the setup and get ready to start.";
+    }
+
+    private void FailBeginPreflight(string message)
+    {
+        string safeMessage = string.IsNullOrWhiteSpace(message)
+            ? "Experiment preflight failed. Check action and server setup."
+            : message;
+        startButton.interactable = true;
+        hintText.text = safeMessage;
+        Debug.LogError("[Timer] " + safeMessage);
+        beginTimerCo = null;
+    }
+
+    private void SubscribeToActionSourceCompletion()
+    {
+        UnsubscribeFromActionSourceCompletion();
+        subscribedCompletionNotifier = actionSignalSource as IActionCompletionNotifier;
+        if (subscribedCompletionNotifier != null)
+            subscribedCompletionNotifier.OnActionCompleted += HandleActionCompletedBySource;
+    }
+
+    private void UnsubscribeFromActionSourceCompletion()
+    {
+        if (subscribedCompletionNotifier != null)
+            subscribedCompletionNotifier.OnActionCompleted -= HandleActionCompletedBySource;
+
+        subscribedCompletionNotifier = null;
+    }
+
+    private static string GetTransformPath(Transform target)
+    {
+        if (!target) return "(none)";
+
+        var names = new List<string>();
+        for (Transform current = target; current != null; current = current.parent)
+            names.Add(current.name);
+        names.Reverse();
+        return string.Join("/", names);
     }
 
     private IEnumerator PhaseEndDecisionCoroutine()
@@ -513,7 +607,9 @@ public class TimerManager : MonoBehaviour
             sample_rate_hz = 1f,
             dt_ms = 1000,
             action_file = "action.bin",
-            filename = "action.bin"
+            filename = "action.bin",
+            method_condition = actionSignalSource.MethodCondition,
+            source_id = actionSignalSource.SourceId
         });
 
 
