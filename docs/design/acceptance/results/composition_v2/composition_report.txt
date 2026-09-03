@@ -1,0 +1,398 @@
+Screenshot=welcome_720x1280.png
+[Multi-room composition audit]
+Screen=Welcome
+SafeAreaHeight=2036.467
+HeaderHeight=0
+FooterHeight=128
+BodyViewportHeight=1884.467
+IntrinsicContentHeight=1090
+FinalContentHeight=1884.467
+SemanticSpan=1178
+SemanticSpanRatio=0.625
+LargestSemanticGap=40
+LargestSemanticGapRatio=0.021
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/BrandingSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection
+ScrollingRequired=False
+AppliedInterSectionSpacing=40
+AppliedTopMargin=36
+AppliedBottomMargin=36
+RemainingBackgroundHeight=634.467
+Targets: semanticSpan >= 78.0 % [FAIL], largestGap <= 14.0 % [PASS]
+WelcomeBrandingToIntroGap=40; Maximum=120; Order=branding-before-intro; Sections=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/BrandingSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/SpaceMapHero; FinalHeight=320
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/BrandingSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=82; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=304; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/SpaceMapHero; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=3; Min=320; Preferred=440; Max=580; Final=320; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/DisclosureCard; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1; Min=268; Preferred=300; Max=360; Final=268; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/StopSessionNote; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=44; Visible=True
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/BrandingSection; Top=-36; Bottom=-118; Height=82
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection; Top=-158; Bottom=-462; Height=304
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/SpaceMapHero; Top=-502; Bottom=-822; Height=320
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/DisclosureCard; Top=-862; Bottom=-1130; Height=268
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/StopSessionNote; Top=-1170; Bottom=-1214; Height=44
+
+Screenshot=welcome_1080x2160.png
+[Multi-room composition audit]
+Screen=Welcome
+SafeAreaHeight=2160
+HeaderHeight=0
+FooterHeight=144
+BodyViewportHeight=1984
+IntrinsicContentHeight=1266
+FinalContentHeight=1984
+SemanticSpan=1850
+SemanticSpanRatio=0.932
+LargestSemanticGap=120
+LargestSemanticGapRatio=0.06
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/SpaceMapHero
+ScrollingRequired=False
+AppliedInterSectionSpacing=120
+AppliedTopMargin=67
+AppliedBottomMargin=67
+RemainingBackgroundHeight=0
+Targets: semanticSpan >= 78.0 % [PASS], largestGap <= 14.0 % [PASS]
+WelcomeBrandingToIntroGap=120; Maximum=120; Order=branding-before-intro; Sections=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/BrandingSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/SpaceMapHero; FinalHeight=580
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/BrandingSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=82; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=304; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/SpaceMapHero; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=3; Min=320; Preferred=440; Max=580; Final=580; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/DisclosureCard; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1; Min=268; Preferred=300; Max=360; Final=360; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/StopSessionNote; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=44; Visible=True
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/BrandingSection; Top=-67; Bottom=-149; Height=82
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection; Top=-269; Bottom=-573; Height=304
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/SpaceMapHero; Top=-693; Bottom=-1273; Height=580
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/DisclosureCard; Top=-1393; Bottom=-1753; Height=360
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/StopSessionNote; Top=-1873; Bottom=-1917; Height=44
+
+Screenshot=welcome_1080x2400.png
+[Multi-room composition audit]
+Screen=Welcome
+SafeAreaHeight=2276.84
+HeaderHeight=0
+FooterHeight=144
+BodyViewportHeight=2100.84
+IntrinsicContentHeight=1278
+FinalContentHeight=2100.84
+SemanticSpan=1850
+SemanticSpanRatio=0.881
+LargestSemanticGap=120
+LargestSemanticGapRatio=0.057
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/SpaceMapHero
+ScrollingRequired=False
+AppliedInterSectionSpacing=120
+AppliedTopMargin=125.42
+AppliedBottomMargin=125.42
+RemainingBackgroundHeight=0
+Targets: semanticSpan >= 78.0 % [PASS], largestGap <= 14.0 % [PASS]
+WelcomeBrandingToIntroGap=120; Maximum=120; Order=branding-before-intro; Sections=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/BrandingSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/SpaceMapHero; FinalHeight=580
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/BrandingSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=82; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=304; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/SpaceMapHero; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=3; Min=320; Preferred=440; Max=580; Final=580; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/DisclosureCard; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1; Min=268; Preferred=300; Max=360; Final=360; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/StopSessionNote; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=44; Visible=True
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/BrandingSection; Top=-125; Bottom=-207; Height=82
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/IntroSection; Top=-327; Bottom=-631; Height=304
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/SpaceMapHero; Top=-751; Bottom=-1331; Height=580
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/DisclosureCard; Top=-1451; Bottom=-1811; Height=360
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/WelcomeScreen/ScrollView/Viewport/Content/StopSessionNote; Top=-1931; Bottom=-1975; Height=44
+
+Screenshot=method_720x1280.png
+[Multi-room composition audit]
+Screen=Method
+SafeAreaHeight=2036.467
+HeaderHeight=112
+FooterHeight=128
+BodyViewportHeight=1772.467
+IntrinsicContentHeight=1070
+FinalContentHeight=1772.467
+SemanticSpan=1130
+SemanticSpanRatio=0.638
+LargestSemanticGap=40
+LargestSemanticGapRatio=0.023
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/IntroSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection
+ScrollingRequired=False
+AppliedInterSectionSpacing=40
+AppliedTopMargin=36
+AppliedBottomMargin=36
+RemainingBackgroundHeight=570.467
+Targets: semanticSpan >= 74.0 % [FAIL], largestGap <= 14.0 % [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection; FinalHeight=512
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=180; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=3; Min=512; Preferred=587; Max=692; Final=512; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/SelectedMethodPreview; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1; Min=220; Preferred=300; Max=380; Final=220; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/OneActionCallout; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=98; Visible=True
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/IntroSection; Top=-36; Bottom=-216; Height=180
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection; Top=-256; Bottom=-768; Height=512
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/SelectedMethodPreview; Top=-808; Bottom=-1028; Height=220
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/OneActionCallout; Top=-1068; Bottom=-1166; Height=98
+
+Screenshot=method_1080x2160.png
+[Multi-room composition audit]
+Screen=Method
+SafeAreaHeight=2160
+HeaderHeight=128
+FooterHeight=144
+BodyViewportHeight=1856
+IntrinsicContentHeight=1245
+FinalContentHeight=1856
+SemanticSpan=1782
+SemanticSpanRatio=0.96
+LargestSemanticGap=144
+LargestSemanticGapRatio=0.078
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/SelectedMethodPreview
+ScrollingRequired=False
+AppliedInterSectionSpacing=144
+AppliedTopMargin=37
+AppliedBottomMargin=37
+RemainingBackgroundHeight=0
+Targets: semanticSpan >= 74.0 % [PASS], largestGap <= 14.0 % [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection; FinalHeight=692
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=180; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=3; Min=512; Preferred=587; Max=692; Final=692; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/SelectedMethodPreview; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1; Min=220; Preferred=300; Max=380; Final=380; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/OneActionCallout; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=98; Visible=True
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/IntroSection; Top=-37; Bottom=-217; Height=180
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection; Top=-361; Bottom=-1053; Height=692
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/SelectedMethodPreview; Top=-1197; Bottom=-1577; Height=380
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/OneActionCallout; Top=-1721; Bottom=-1819; Height=98
+
+Screenshot=method_1080x2400.png
+[Multi-room composition audit]
+Screen=Method
+SafeAreaHeight=2276.84
+HeaderHeight=128
+FooterHeight=144
+BodyViewportHeight=1972.84
+IntrinsicContentHeight=1255
+FinalContentHeight=1972.84
+SemanticSpan=1830
+SemanticSpanRatio=0.928
+LargestSemanticGap=160
+LargestSemanticGapRatio=0.081
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/IntroSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection
+ScrollingRequired=False
+AppliedInterSectionSpacing=160
+AppliedTopMargin=71.42
+AppliedBottomMargin=71.42
+RemainingBackgroundHeight=0
+Targets: semanticSpan >= 74.0 % [PASS], largestGap <= 14.0 % [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection; FinalHeight=692
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=180; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=3; Min=512; Preferred=587; Max=692; Final=692; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/SelectedMethodPreview; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1; Min=220; Preferred=300; Max=380; Final=380; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/OneActionCallout; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=98; Visible=True
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/IntroSection; Top=-71; Bottom=-251; Height=180
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/MethodOptionsSection; Top=-411; Bottom=-1103; Height=692
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/SelectedMethodPreview; Top=-1263; Bottom=-1643; Height=380
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/MethodScreen/ScrollView/Viewport/Content/OneActionCallout; Top=-1803; Bottom=-1901; Height=98
+
+Screenshot=space_count_720x1280.png
+[Multi-room composition audit]
+Screen=SpaceCount
+SafeAreaHeight=2036.467
+HeaderHeight=112
+FooterHeight=128
+BodyViewportHeight=1772.467
+IntrinsicContentHeight=1018
+FinalContentHeight=1772.467
+SemanticSpan=1078
+SemanticSpanRatio=0.608
+LargestSemanticGap=40
+LargestSemanticGapRatio=0.023
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GeneratedSpacesPreview
+ScrollingRequired=False
+AppliedInterSectionSpacing=40
+AppliedTopMargin=36
+AppliedBottomMargin=36
+RemainingBackgroundHeight=622.467
+Targets: semanticSpan >= 70.0 % [FAIL], largestGap <= 15.0 % [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard; FinalHeight=320
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=216; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=3; Min=320; Preferred=400; Max=480; Final=320; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GeneratedSpacesPreview; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1.5; Min=310; Preferred=340; Max=380; Final=310; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GuidanceCard; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=112; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/Notice; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=100; Visible=False
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/IntroSection; Top=-36; Bottom=-252; Height=216
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard; Top=-292; Bottom=-612; Height=320
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GeneratedSpacesPreview; Top=-652; Bottom=-962; Height=310
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GuidanceCard; Top=-1002; Bottom=-1114; Height=112
+
+Screenshot=space_count_1080x2160.png
+[Multi-room composition audit]
+Screen=SpaceCount
+SafeAreaHeight=2160
+HeaderHeight=128
+FooterHeight=144
+BodyViewportHeight=1856
+IntrinsicContentHeight=1148
+FinalContentHeight=1856
+SemanticSpan=1620
+SemanticSpanRatio=0.873
+LargestSemanticGap=144
+LargestSemanticGapRatio=0.078
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/IntroSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard
+ScrollingRequired=False
+AppliedInterSectionSpacing=144
+AppliedTopMargin=118
+AppliedBottomMargin=118
+RemainingBackgroundHeight=0
+Targets: semanticSpan >= 70.0 % [PASS], largestGap <= 15.0 % [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard; FinalHeight=480
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=216; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=3; Min=320; Preferred=400; Max=480; Final=480; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GeneratedSpacesPreview; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1.5; Min=310; Preferred=340; Max=380; Final=380; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GuidanceCard; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=112; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/Notice; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=100; Visible=False
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/IntroSection; Top=-118; Bottom=-334; Height=216
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard; Top=-478; Bottom=-958; Height=480
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GeneratedSpacesPreview; Top=-1102; Bottom=-1482; Height=380
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GuidanceCard; Top=-1626; Bottom=-1738; Height=112
+
+Screenshot=space_count_1080x2400.png
+[Multi-room composition audit]
+Screen=SpaceCount
+SafeAreaHeight=2276.84
+HeaderHeight=128
+FooterHeight=144
+BodyViewportHeight=1972.84
+IntrinsicContentHeight=1158
+FinalContentHeight=1972.84
+SemanticSpan=1668
+SemanticSpanRatio=0.845
+LargestSemanticGap=160
+LargestSemanticGapRatio=0.081
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/IntroSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard
+ScrollingRequired=False
+AppliedInterSectionSpacing=160
+AppliedTopMargin=152.42
+AppliedBottomMargin=152.42
+RemainingBackgroundHeight=0
+Targets: semanticSpan >= 70.0 % [PASS], largestGap <= 15.0 % [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard; FinalHeight=480
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=216; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=3; Min=320; Preferred=400; Max=480; Final=480; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GeneratedSpacesPreview; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1.5; Min=310; Preferred=340; Max=380; Final=380; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GuidanceCard; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=112; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/Notice; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=100; Visible=False
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/IntroSection; Top=-152; Bottom=-368; Height=216
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/CountHeroCard; Top=-528; Bottom=-1008; Height=480
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GeneratedSpacesPreview; Top=-1168; Bottom=-1548; Height=380
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/SpaceCountScreen/ScrollView/Viewport/Content/GuidanceCard; Top=-1708; Bottom=-1820; Height=112
+
+Screenshot=registration_720x1280.png
+[Multi-room composition audit]
+Screen=Registration
+SafeAreaHeight=2036.467
+HeaderHeight=112
+FooterHeight=128
+BodyViewportHeight=1772.467
+IntrinsicContentHeight=1038
+FinalContentHeight=1772.467
+SemanticSpan=1098
+SemanticSpanRatio=0.619
+LargestSemanticGap=40
+LargestSemanticGapRatio=0.023
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/SpaceConfigurationSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationHeroCard
+ScrollingRequired=False
+AppliedInterSectionSpacing=40
+AppliedTopMargin=36
+AppliedBottomMargin=36
+RemainingBackgroundHeight=602.467
+Targets: semanticSpan >= 74.0 % [FAIL], largestGap <= 14.0 % [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationHeroCard; FinalHeight=260
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=216; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/SpaceConfigurationSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=390; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationHeroCard; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=4; Min=260; Preferred=360; Max=500; Final=260; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationGuidance; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1; Min=112; Preferred=150; Max=190; Final=112; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/Notice; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=100; Visible=False
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/IntroSection; Top=-36; Bottom=-252; Height=216
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/SpaceConfigurationSection; Top=-292; Bottom=-682; Height=390
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationHeroCard; Top=-722; Bottom=-982; Height=260
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationGuidance; Top=-1022; Bottom=-1134; Height=112
+
+Screenshot=registration_1080x2160.png
+[Multi-room composition audit]
+Screen=Registration
+SafeAreaHeight=2160
+HeaderHeight=128
+FooterHeight=144
+BodyViewportHeight=1856
+IntrinsicContentHeight=1196
+FinalContentHeight=1856
+SemanticSpan=1728
+SemanticSpanRatio=0.931
+LargestSemanticGap=144
+LargestSemanticGapRatio=0.078
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/IntroSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/SpaceConfigurationSection
+ScrollingRequired=False
+AppliedInterSectionSpacing=144
+AppliedTopMargin=64
+AppliedBottomMargin=64
+RemainingBackgroundHeight=0
+Targets: semanticSpan >= 74.0 % [PASS], largestGap <= 14.0 % [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationHeroCard; FinalHeight=500
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=216; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/SpaceConfigurationSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=390; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationHeroCard; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=4; Min=260; Preferred=360; Max=500; Final=500; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationGuidance; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1; Min=112; Preferred=150; Max=190; Final=190; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/Notice; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=100; Visible=False
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/IntroSection; Top=-64; Bottom=-280; Height=216
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/SpaceConfigurationSection; Top=-424; Bottom=-814; Height=390
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationHeroCard; Top=-958; Bottom=-1458; Height=500
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationGuidance; Top=-1602; Bottom=-1792; Height=190
+
+Screenshot=registration_1080x2400.png
+[Multi-room composition audit]
+Screen=Registration
+SafeAreaHeight=2276.84
+HeaderHeight=128
+FooterHeight=144
+BodyViewportHeight=1972.84
+IntrinsicContentHeight=1206
+FinalContentHeight=1972.84
+SemanticSpan=1776
+SemanticSpanRatio=0.9
+LargestSemanticGap=160
+LargestSemanticGapRatio=0.081
+LargestSemanticGapBetween=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/IntroSection -> MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/SpaceConfigurationSection
+ScrollingRequired=False
+AppliedInterSectionSpacing=160
+AppliedTopMargin=98.42
+AppliedBottomMargin=98.42
+RemainingBackgroundHeight=0
+Targets: semanticSpan >= 74.0 % [PASS], largestGap <= 14.0 % [PASS]
+PrimaryAdaptiveRegion=MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationHeroCard; FinalHeight=500
+Regions (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/IntroSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=216; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/SpaceConfigurationSection; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=390; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationHeroCard; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=4; Min=260; Preferred=360; Max=500; Final=500; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationGuidance; Strategy=GrowInternalPadding; Semantic=True; TopLevel=True; Adaptive=True; CollapseOnCompact=False; Weight=1; Min=112; Preferred=150; Max=190; Final=190; Visible=True
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/Notice; Strategy=GrowContainerHeight; Semantic=True; TopLevel=True; Adaptive=False; CollapseOnCompact=False; Weight=0; Min=-1; Preferred=-1; Max=-1; Final=100; Visible=False
+Semantic sections, top to bottom (reference units):
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/IntroSection; Top=-98; Bottom=-314; Height=216
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/SpaceConfigurationSection; Top=-474; Bottom=-864; Height=390
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationHeroCard; Top=-1024; Bottom=-1524; Height=500
+- MultiRoomPrototype/Canvas/SafeArea/ScreenHost/RegistrationScreen/ScrollView/Viewport/Content/RegistrationGuidance; Top=-1684; Bottom=-1874; Height=190

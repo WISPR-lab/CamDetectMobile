@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="14" result="Passed" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-09-03 20:13:53Z" end-time="2026-09-03 20:13:59Z" duration="6.7425942">
+  <test-suite type="TestSuite" id="1000" name="camdetectRpi" fullname="camdetectRpi" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-09-03 20:13:53Z" end-time="2026-09-03 20:13:59Z" duration="6.742594" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <properties />
+    <test-suite type="Assembly" id="1016" name="CamDetect.MultiRoomPrototype.PlayModeTests.dll" fullname="E:/Researches/SP/hiddenCamera/camdect-work/CamDetectMobile/Library/ScriptAssemblies/CamDetect.MultiRoomPrototype.PlayModeTests.dll" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-09-03 20:13:53Z" end-time="2026-09-03 20:13:59Z" duration="6.738583" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="33016" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="PlayMode" />
+      </properties>
+      <test-suite type="TestSuite" id="1017" name="CamDetect" fullname="CamDetect" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-09-03 20:13:53Z" end-time="2026-09-03 20:13:59Z" duration="6.738136" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <test-suite type="TestSuite" id="1018" name="MultiRoomPrototype" fullname="CamDetect.MultiRoomPrototype" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-09-03 20:13:53Z" end-time="2026-09-03 20:13:59Z" duration="6.737880" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <test-suite type="TestSuite" id="1019" name="Tests" fullname="CamDetect.MultiRoomPrototype.Tests" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-09-03 20:13:53Z" end-time="2026-09-03 20:13:59Z" duration="6.737620" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <test-suite type="TestFixture" id="1001" name="MultiRoomPrototypeFlowTests" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-09-03 20:13:53Z" end-time="2026-09-03 20:13:59Z" duration="6.736611" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1013" name="CountChangeConfirmationCancelPreservesAndConfirmResets" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.CountChangeConfirmationCancelPreservesAndConfirmResets" methodname="CountChangeConfirmationCancelPreservesAndConfirmResets" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="1708216909" result="Passed" start-time="2026-09-03 20:13:53Z" end-time="2026-09-03 20:13:53Z" duration="0.708162" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1005" name="CountThreeRegistrationRenameAddAndDynamicRoiFollowAcceptancePath" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.CountThreeRegistrationRenameAddAndDynamicRoiFollowAcceptancePath" methodname="CountThreeRegistrationRenameAddAndDynamicRoiFollowAcceptancePath" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="1762668089" result="Passed" start-time="2026-09-03 20:13:53Z" end-time="2026-09-03 20:13:54Z" duration="0.808389" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1006" name="DynamicRoiRowsMatchCountsOneTwoFiveEightAndTwenty" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.DynamicRoiRowsMatchCountsOneTwoFiveEightAndTwenty" methodname="DynamicRoiRowsMatchCountsOneTwoFiveEightAndTwenty" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="2133408744" result="Passed" start-time="2026-09-03 20:13:54Z" end-time="2026-09-03 20:13:55Z" duration="0.440677" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1004" name="GeneratedPreviewUsesSixChipCapAndRemainder" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.GeneratedPreviewUsesSixChipCapAndRemainder" methodname="GeneratedPreviewUsesSixChipCapAndRemainder" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="270415274" result="Passed" start-time="2026-09-03 20:13:55Z" end-time="2026-09-03 20:13:55Z" duration="0.506211" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1010" name="IncrementingSpaceCountPreservesSpaceCountScrollPosition" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.IncrementingSpaceCountPreservesSpaceCountScrollPosition" methodname="IncrementingSpaceCountPreservesSpaceCountScrollPosition" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="1852960087" result="Passed" start-time="2026-09-03 20:13:55Z" end-time="2026-09-03 20:13:56Z" duration="0.451736" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1008" name="InvalidCountDisablesContinueAndDirectInputUsesConfiguredLimit" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.InvalidCountDisablesContinueAndDirectInputUsesConfiguredLimit" methodname="InvalidCountDisablesContinueAndDirectInputUsesConfiguredLimit" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="1381634397" result="Passed" start-time="2026-09-03 20:13:56Z" end-time="2026-09-03 20:13:56Z" duration="0.484119" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1007" name="LongDynamicSpaceNameWrapsWithoutOverlappingRowStatus" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.LongDynamicSpaceNameWrapsWithoutOverlappingRowStatus" methodname="LongDynamicSpaceNameWrapsWithoutOverlappingRowStatus" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="378974804" result="Passed" start-time="2026-09-03 20:13:56Z" end-time="2026-09-03 20:13:56Z" duration="0.378049" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1003" name="MethodPreviewTracksEverySelectedMethod" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.MethodPreviewTracksEverySelectedMethod" methodname="MethodPreviewTracksEverySelectedMethod" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="40111039" result="Passed" start-time="2026-09-03 20:13:56Z" end-time="2026-09-03 20:13:57Z" duration="0.420705" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1012" name="NavigatingToDifferentScreenResetsDestinationToTop" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.NavigatingToDifferentScreenResetsDestinationToTop" methodname="NavigatingToDifferentScreenResetsDestinationToTop" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="575520266" result="Passed" start-time="2026-09-03 20:13:57Z" end-time="2026-09-03 20:13:57Z" duration="0.380570" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1011" name="RegisteringSpacePreservesRegistrationScrollPosition" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.RegisteringSpacePreservesRegistrationScrollPosition" methodname="RegisteringSpacePreservesRegistrationScrollPosition" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="845483365" result="Passed" start-time="2026-09-03 20:13:57Z" end-time="2026-09-03 20:13:58Z" duration="0.443318" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1014" name="RegistrationHasOneFooterActionAndTraversesAllConfiguredSpaces" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.RegistrationHasOneFooterActionAndTraversesAllConfiguredSpaces" methodname="RegistrationHasOneFooterActionAndTraversesAllConfiguredSpaces" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="571159183" result="Passed" start-time="2026-09-03 20:13:58Z" end-time="2026-09-03 20:13:58Z" duration="0.527115" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1009" name="SelectingMethodPreservesMethodScrollPosition" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.SelectingMethodPreservesMethodScrollPosition" methodname="SelectingMethodPreservesMethodScrollPosition" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="336032818" result="Passed" start-time="2026-09-03 20:13:58Z" end-time="2026-09-03 20:13:59Z" duration="0.380150" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1002" name="WelcomeMethodConnectionAndSpaceCountFollowSevenStageFlow" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.WelcomeMethodConnectionAndSpaceCountFollowSevenStageFlow" methodname="WelcomeMethodConnectionAndSpaceCountFollowSevenStageFlow" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="1956059923" result="Passed" start-time="2026-09-03 20:13:59Z" end-time="2026-09-03 20:13:59Z" duration="0.432891" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+              <test-case id="1015" name="WrongTagIsDisabledWithoutAnotherRegisteredSpace" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests.WrongTagIsDisabledWithoutAnotherRegisteredSpace" methodname="WrongTagIsDisabledWithoutAnotherRegisteredSpace" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeFlowTests" runstate="Runnable" seed="26247228" result="Passed" start-time="2026-09-03 20:13:59Z" end-time="2026-09-03 20:13:59Z" duration="0.363994" asserts="0">
+                <properties>
+                  <property name="_JOINTYPE" value="UnityCombinatorial" />
+                </properties>
+                <output><![CDATA[LightshipSimulationProvider construct
+]]></output>
+              </test-case>
+            </test-suite>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

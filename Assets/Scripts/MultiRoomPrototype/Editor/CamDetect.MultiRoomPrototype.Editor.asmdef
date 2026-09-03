@@ -1,0 +1,20 @@
+{
+  "name": "CamDetect.MultiRoomPrototype.Editor",
+  "rootNamespace": "CamDetect.MultiRoomPrototype.Editor",
+  "references": [
+    "CamDetect.MultiRoomPrototype",
+    "Unity.TextMeshPro",
+    "Unity.ugui"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

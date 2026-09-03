@@ -1,0 +1,252 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="61" result="Passed" total="61" passed="61" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:26Z" duration="14.6615195">
+  <test-suite type="TestSuite" id="1081" name="camdetectRpi" fullname="camdetectRpi" runstate="Runnable" testcasecount="61" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:26Z" duration="14.661520" total="61" passed="61" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <properties />
+    <test-suite type="Assembly" id="1088" name="CamDetect.ActionSignals.Tests.dll" fullname="E:/Researches/SP/hiddenCamera/camdect-work/CamDetectMobile/Library/ScriptAssemblies/CamDetect.ActionSignals.Tests.dll" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:11Z" duration="0.019055" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="37232" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+      </properties>
+      <test-suite type="TestFixture" id="1082" name="NfcActionStateMachineTests" fullname="NfcActionStateMachineTests" classname="NfcActionStateMachineTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:11Z" duration="0.018129" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <test-case id="1086" name="DuplicateMatchingTapInsideDebounceIsIgnored" fullname="NfcActionStateMachineTests.DuplicateMatchingTapInsideDebounceIsIgnored" methodname="DuplicateMatchingTapInsideDebounceIsIgnored" classname="NfcActionStateMachineTests" runstate="Runnable" seed="910248546" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:11Z" duration="0.007944" asserts="0">
+          <properties />
+        </test-case>
+        <test-case id="1084" name="FirstMatchingTapStarts_SecondMatchingTapEnds" fullname="NfcActionStateMachineTests.FirstMatchingTapStarts_SecondMatchingTapEnds" methodname="FirstMatchingTapStarts_SecondMatchingTapEnds" classname="NfcActionStateMachineTests" runstate="Runnable" seed="1610828944" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:11Z" duration="0.000411" asserts="0">
+          <properties />
+        </test-case>
+        <test-case id="1087" name="ReportMistakeResetsSignalAndKeepsCurrentStepOpenForRetry" fullname="NfcActionStateMachineTests.ReportMistakeResetsSignalAndKeepsCurrentStepOpenForRetry" methodname="ReportMistakeResetsSignalAndKeepsCurrentStepOpenForRetry" classname="NfcActionStateMachineTests" runstate="Runnable" seed="1000591616" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:11Z" duration="0.000279" asserts="0">
+          <properties />
+        </test-case>
+        <test-case id="1083" name="UidMatching_IgnoresSeparatorsAndCase" fullname="NfcActionStateMachineTests.UidMatching_IgnoresSeparatorsAndCase" methodname="UidMatching_IgnoresSeparatorsAndCase" classname="NfcActionStateMachineTests" runstate="Runnable" seed="1665565772" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:11Z" duration="0.000157" asserts="0">
+          <properties />
+        </test-case>
+        <test-case id="1085" name="WrongTagDoesNotStopActiveAction" fullname="NfcActionStateMachineTests.WrongTagDoesNotStopActiveAction" methodname="WrongTagDoesNotStopActiveAction" classname="NfcActionStateMachineTests" runstate="Runnable" seed="572831942" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:11Z" duration="0.000145" asserts="0">
+          <properties />
+        </test-case>
+      </test-suite>
+    </test-suite>
+    <test-suite type="Assembly" id="1154" name="CamDetect.MultiRoomPrototype.Tests.dll" fullname="E:/Researches/SP/hiddenCamera/camdect-work/CamDetectMobile/Library/ScriptAssemblies/CamDetect.MultiRoomPrototype.Tests.dll" runstate="Runnable" testcasecount="56" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:26Z" duration="14.631318" total="56" passed="56" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="37232" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+      </properties>
+      <test-suite type="TestSuite" id="1155" name="CamDetect" fullname="CamDetect" runstate="Runnable" testcasecount="56" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:26Z" duration="14.630471" total="56" passed="56" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <test-suite type="TestSuite" id="1156" name="MultiRoomPrototype" fullname="CamDetect.MultiRoomPrototype" runstate="Runnable" testcasecount="56" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:26Z" duration="14.626176" total="56" passed="56" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <test-suite type="TestSuite" id="1157" name="Tests" fullname="CamDetect.MultiRoomPrototype.Tests" runstate="Runnable" testcasecount="56" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:26Z" duration="14.621501" total="56" passed="56" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <test-suite type="TestFixture" id="1089" name="MultiRoomPrototypeCompositionAuditTests" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" testcasecount="12" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:16Z" duration="4.418266" total="12" passed="12" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-suite type="ParameterizedMethod" id="1103" name="CompactRequiredControlsRemainReachable" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.CompactRequiredControlsRemainReachable" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" testcasecount="4" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:13Z" duration="1.666173" total="4" passed="4" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1099" name="CompactRequiredControlsRemainReachable(Welcome,0)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.CompactRequiredControlsRemainReachable(Welcome,0)" methodname="CompactRequiredControlsRemainReachable" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="1861670285" result="Passed" start-time="2026-09-03 20:13:11Z" end-time="2026-09-03 20:13:12Z" duration="0.607652" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1100" name="CompactRequiredControlsRemainReachable(Method,3)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.CompactRequiredControlsRemainReachable(Method,3)" methodname="CompactRequiredControlsRemainReachable" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="306563934" result="Passed" start-time="2026-09-03 20:13:12Z" end-time="2026-09-03 20:13:12Z" duration="0.352460" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1101" name="CompactRequiredControlsRemainReachable(SpaceCount,3)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.CompactRequiredControlsRemainReachable(SpaceCount,3)" methodname="CompactRequiredControlsRemainReachable" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="1617958448" result="Passed" start-time="2026-09-03 20:13:12Z" end-time="2026-09-03 20:13:13Z" duration="0.357199" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1102" name="CompactRequiredControlsRemainReachable(Registration,3)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.CompactRequiredControlsRemainReachable(Registration,3)" methodname="CompactRequiredControlsRemainReachable" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="214462579" result="Passed" start-time="2026-09-03 20:13:13Z" end-time="2026-09-03 20:13:13Z" duration="0.345316" asserts="0">
+                  <properties />
+                </test-case>
+              </test-suite>
+              <test-suite type="ParameterizedMethod" id="1098" name="TargetScreenMeetsCompositionContract" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.TargetScreenMeetsCompositionContract" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" testcasecount="8" result="Passed" start-time="2026-09-03 20:13:13Z" end-time="2026-09-03 20:13:16Z" duration="2.747874" total="8" passed="8" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <output><![CDATA[GfxDevice renderer is null. Unity cannot update the Ambient Probe and Reflection Probes that the SkyManager generates. Run the Editor without the -nographics argument or generate lighting for your scene.
+]]></output>
+                <test-case id="1090" name="TargetScreenMeetsCompositionContract(Welcome,1080,2160,0.78f,0.14f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.TargetScreenMeetsCompositionContract(Welcome,1080,2160,0.78f,0.14f)" methodname="TargetScreenMeetsCompositionContract" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="1431329859" result="Passed" start-time="2026-09-03 20:13:13Z" end-time="2026-09-03 20:13:13Z" duration="0.336239" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1091" name="TargetScreenMeetsCompositionContract(Welcome,1080,2400,0.78f,0.14f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.TargetScreenMeetsCompositionContract(Welcome,1080,2400,0.78f,0.14f)" methodname="TargetScreenMeetsCompositionContract" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="1374279311" result="Passed" start-time="2026-09-03 20:13:13Z" end-time="2026-09-03 20:13:14Z" duration="0.333475" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1092" name="TargetScreenMeetsCompositionContract(Method,1080,2160,0.74f,0.14f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.TargetScreenMeetsCompositionContract(Method,1080,2160,0.74f,0.14f)" methodname="TargetScreenMeetsCompositionContract" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="1811894080" result="Passed" start-time="2026-09-03 20:13:14Z" end-time="2026-09-03 20:13:14Z" duration="0.336091" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1093" name="TargetScreenMeetsCompositionContract(Method,1080,2400,0.74f,0.14f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.TargetScreenMeetsCompositionContract(Method,1080,2400,0.74f,0.14f)" methodname="TargetScreenMeetsCompositionContract" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="1626378623" result="Passed" start-time="2026-09-03 20:13:14Z" end-time="2026-09-03 20:13:14Z" duration="0.342085" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1094" name="TargetScreenMeetsCompositionContract(SpaceCount,1080,2160,0.7f,0.15f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.TargetScreenMeetsCompositionContract(SpaceCount,1080,2160,0.7f,0.15f)" methodname="TargetScreenMeetsCompositionContract" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="97479991" result="Passed" start-time="2026-09-03 20:13:14Z" end-time="2026-09-03 20:13:15Z" duration="0.341953" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1095" name="TargetScreenMeetsCompositionContract(SpaceCount,1080,2400,0.7f,0.15f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.TargetScreenMeetsCompositionContract(SpaceCount,1080,2400,0.7f,0.15f)" methodname="TargetScreenMeetsCompositionContract" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="499820430" result="Passed" start-time="2026-09-03 20:13:15Z" end-time="2026-09-03 20:13:15Z" duration="0.343501" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1096" name="TargetScreenMeetsCompositionContract(Registration,1080,2160,0.74f,0.14f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.TargetScreenMeetsCompositionContract(Registration,1080,2160,0.74f,0.14f)" methodname="TargetScreenMeetsCompositionContract" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="657934383" result="Passed" start-time="2026-09-03 20:13:15Z" end-time="2026-09-03 20:13:15Z" duration="0.362670" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1097" name="TargetScreenMeetsCompositionContract(Registration,1080,2400,0.74f,0.14f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests.TargetScreenMeetsCompositionContract(Registration,1080,2400,0.74f,0.14f)" methodname="TargetScreenMeetsCompositionContract" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeCompositionAuditTests" runstate="Runnable" seed="651941601" result="Passed" start-time="2026-09-03 20:13:15Z" end-time="2026-09-03 20:13:16Z" duration="0.349334" asserts="0">
+                  <properties />
+                </test-case>
+              </test-suite>
+            </test-suite>
+            <test-suite type="TestFixture" id="1104" name="MultiRoomPrototypeSceneTests" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-09-03 20:13:16Z" end-time="2026-09-03 20:13:20Z" duration="4.610339" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <output><![CDATA[GfxDevice renderer is null. Unity cannot update the Ambient Probe and Reflection Probes that the SkyManager generates. Run the Editor without the -nographics argument or generate lighting for your scene.
+]]></output>
+              <test-case id="1115" name="EveryPrototypeRectTransformHasUnitTransform" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.EveryPrototypeRectTransformHasUnitTransform" methodname="EveryPrototypeRectTransformHasUnitTransform" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="744360762" result="Passed" start-time="2026-09-03 20:13:16Z" end-time="2026-09-03 20:13:16Z" duration="0.339067" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1119" name="FormsSerializeKeyboardAvoidanceAndLongNameCapacity" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.FormsSerializeKeyboardAvoidanceAndLongNameCapacity" methodname="FormsSerializeKeyboardAvoidanceAndLongNameCapacity" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="95758797" result="Passed" start-time="2026-09-03 20:13:16Z" end-time="2026-09-03 20:13:16Z" duration="0.327271" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1118" name="LiveScreensUseTopHeroAndSupportRegions" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.LiveScreensUseTopHeroAndSupportRegions" methodname="LiveScreensUseTopHeroAndSupportRegions" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="126924273" result="Passed" start-time="2026-09-03 20:13:16Z" end-time="2026-09-03 20:13:17Z" duration="0.331362" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1105" name="PortraitCanvasAndCameraAreSerializedCorrectly" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.PortraitCanvasAndCameraAreSerializedCorrectly" methodname="PortraitCanvasAndCameraAreSerializedCorrectly" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="1933398275" result="Passed" start-time="2026-09-03 20:13:17Z" end-time="2026-09-03 20:13:17Z" duration="0.318110" asserts="0">
+                <properties />
+              </test-case>
+              <test-suite type="ParameterizedMethod" id="1114" name="PortraitShellRegionsArePositiveAndDoNotOverlap" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.PortraitShellRegionsArePositiveAndDoNotOverlap" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-09-03 20:13:17Z" end-time="2026-09-03 20:13:19Z" duration="1.596652" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <output><![CDATA[GfxDevice renderer is null. Unity cannot update the Ambient Probe and Reflection Probes that the SkyManager generates. Run the Editor without the -nographics argument or generate lighting for your scene.
+]]></output>
+                <test-case id="1109" name="PortraitShellRegionsArePositiveAndDoNotOverlap(1080.0f,2160.0f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.PortraitShellRegionsArePositiveAndDoNotOverlap(1080.0f,2160.0f)" methodname="PortraitShellRegionsArePositiveAndDoNotOverlap" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="2008050644" result="Passed" start-time="2026-09-03 20:13:17Z" end-time="2026-09-03 20:13:17Z" duration="0.321161" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1110" name="PortraitShellRegionsArePositiveAndDoNotOverlap(1080.0f,2400.0f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.PortraitShellRegionsArePositiveAndDoNotOverlap(1080.0f,2400.0f)" methodname="PortraitShellRegionsArePositiveAndDoNotOverlap" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="2029451852" result="Passed" start-time="2026-09-03 20:13:17Z" end-time="2026-09-03 20:13:18Z" duration="0.321043" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1111" name="PortraitShellRegionsArePositiveAndDoNotOverlap(1080.0f,1920.0f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.PortraitShellRegionsArePositiveAndDoNotOverlap(1080.0f,1920.0f)" methodname="PortraitShellRegionsArePositiveAndDoNotOverlap" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="74520005" result="Passed" start-time="2026-09-03 20:13:18Z" end-time="2026-09-03 20:13:18Z" duration="0.318616" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1112" name="PortraitShellRegionsArePositiveAndDoNotOverlap(720.0f,1600.0f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.PortraitShellRegionsArePositiveAndDoNotOverlap(720.0f,1600.0f)" methodname="PortraitShellRegionsArePositiveAndDoNotOverlap" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="835331121" result="Passed" start-time="2026-09-03 20:13:18Z" end-time="2026-09-03 20:13:18Z" duration="0.314916" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1113" name="PortraitShellRegionsArePositiveAndDoNotOverlap(720.0f,1280.0f)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.PortraitShellRegionsArePositiveAndDoNotOverlap(720.0f,1280.0f)" methodname="PortraitShellRegionsArePositiveAndDoNotOverlap" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="1083201900" result="Passed" start-time="2026-09-03 20:13:18Z" end-time="2026-09-03 20:13:19Z" duration="0.317958" asserts="0">
+                  <properties />
+                </test-case>
+              </test-suite>
+              <test-case id="1106" name="PrototypeHasNoRenderingEffectsOrBadViewportMask" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.PrototypeHasNoRenderingEffectsOrBadViewportMask" methodname="PrototypeHasNoRenderingEffectsOrBadViewportMask" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="1360144990" result="Passed" start-time="2026-09-03 20:13:19Z" end-time="2026-09-03 20:13:19Z" duration="0.326515" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1117" name="ResponsiveShellAndEveryScreenPolicyAreSerialized" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.ResponsiveShellAndEveryScreenPolicyAreSerialized" methodname="ResponsiveShellAndEveryScreenPolicyAreSerialized" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="1215178640" result="Passed" start-time="2026-09-03 20:13:19Z" end-time="2026-09-03 20:13:19Z" duration="0.395093" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1107" name="ShellAndEveryProtocolScreenExistBeforePlayMode" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.ShellAndEveryProtocolScreenExistBeforePlayMode" methodname="ShellAndEveryProtocolScreenExistBeforePlayMode" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="381961798" result="Passed" start-time="2026-09-03 20:13:19Z" end-time="2026-09-03 20:13:20Z" duration="0.336257" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1116" name="SpaceCountDynamicRoiAndRegistrationControlsAreSerialized" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.SpaceCountDynamicRoiAndRegistrationControlsAreSerialized" methodname="SpaceCountDynamicRoiAndRegistrationControlsAreSerialized" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="1194783418" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.320961" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1108" name="WelcomeAndMethodContentAreSerialized" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests.WelcomeAndMethodContentAreSerialized" methodname="WelcomeAndMethodContentAreSerialized" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeSceneTests" runstate="Runnable" seed="1784090495" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.315218" asserts="0">
+                <properties />
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1120" name="MultiRoomPrototypeStateTests" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" testcasecount="13" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.011544" total="13" passed="13" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <output><![CDATA[GfxDevice renderer is null. Unity cannot update the Ambient Probe and Reflection Probes that the SkyManager generates. Run the Editor without the -nographics argument or generate lighting for your scene.
+]]></output>
+              <test-case id="1125" name="AddSpaceUsesMonotonicNameAndPreservesExistingNames" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.AddSpaceUsesMonotonicNameAndPreservesExistingNames" methodname="AddSpaceUsesMonotonicNameAndPreservesExistingNames" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="1814187845" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.000957" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1126" name="ConfigureSpacesDestructivelyResetsDependentData" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.ConfigureSpacesDestructivelyResetsDependentData" methodname="ConfigureSpacesDestructivelyResetsDependentData" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="2137017142" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.001486" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1122" name="ConfigureSpacesFiveUsesOnlyStableGenericDefaults" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.ConfigureSpacesFiveUsesOnlyStableGenericDefaults" methodname="ConfigureSpacesFiveUsesOnlyStableGenericDefaults" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="420070047" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.000959" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1121" name="ConfigureSpacesOneCreatesOneUnregisteredDefault" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.ConfigureSpacesOneCreatesOneUnregisteredDefault" methodname="ConfigureSpacesOneCreatesOneUnregisteredDefault" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="296841632" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.000224" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1127" name="ConfigureSpacesRejectsZero" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.ConfigureSpacesRejectsZero" methodname="ConfigureSpacesRejectsZero" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="1792882934" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.000618" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1123" name="ConfigureSpacesTwentyHasValidPairReferences" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.ConfigureSpacesTwentyHasValidPairReferences" methodname="ConfigureSpacesTwentyHasValidPairReferences" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="1909826511" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.001586" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1133" name="CurrentActionCountersAdvanceFromConfiguredState" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.CurrentActionCountersAdvanceFromConfiguredState" methodname="CurrentActionCountersAdvanceFromConfiguredState" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="489049039" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.001122" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1128" name="GroupingSeparatesConnectedTargetSpaces" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.GroupingSeparatesConnectedTargetSpaces" methodname="GroupingSeparatesConnectedTargetSpaces" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="329761366" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.000616" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1132" name="MockAdaptersNeverRequireHardwareToCompleteSetup" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.MockAdaptersNeverRequireHardwareToCompleteSetup" methodname="MockAdaptersNeverRequireHardwareToCompleteSetup" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="1632001976" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.000480" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1129" name="PassThroughSpaceRemainsGraphContextAndCannotBecomeTarget" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.PassThroughSpaceRemainsGraphContextAndCannotBecomeTarget" methodname="PassThroughSpaceRemainsGraphContextAndCannotBecomeTarget" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="1857024810" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.000196" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1124" name="RenamePersistsThroughRoiAndGroupingState" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.RenamePersistsThroughRoiAndGroupingState" methodname="RenamePersistsThroughRoiAndGroupingState" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="38999596" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.000198" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1130" name="WholeHomeIncludesOnlyTargetCapableSpaces" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.WholeHomeIncludesOnlyTargetCapableSpaces" methodname="WholeHomeIncludesOnlyTargetCapableSpaces" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="1929882064" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.000192" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1131" name="WrongTagCandidateIsRegisteredAndNeverCurrentTarget" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests.WrongTagCandidateIsRegisteredAndNeverCurrentTarget" methodname="WrongTagCandidateIsRegisteredAndNeverCurrentTarget" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomPrototypeStateTests" runstate="Runnable" seed="998232955" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:20Z" duration="0.000384" asserts="0">
+                <properties />
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1134" name="MultiRoomResponsiveLayoutTests" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" testcasecount="17" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:26Z" duration="5.577167" total="17" passed="17" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-suite type="ParameterizedMethod" id="1153" name="BaselineLiveHeroOccupiesTheCentralViewportBand" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.BaselineLiveHeroOccupiesTheCentralViewportBand" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:21Z" duration="0.666315" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1151" name="BaselineLiveHeroOccupiesTheCentralViewportBand(1080,2160)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.BaselineLiveHeroOccupiesTheCentralViewportBand(1080,2160)" methodname="BaselineLiveHeroOccupiesTheCentralViewportBand" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="1741781415" result="Passed" start-time="2026-09-03 20:13:20Z" end-time="2026-09-03 20:13:21Z" duration="0.330294" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1152" name="BaselineLiveHeroOccupiesTheCentralViewportBand(1080,2400)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.BaselineLiveHeroOccupiesTheCentralViewportBand(1080,2400)" methodname="BaselineLiveHeroOccupiesTheCentralViewportBand" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="487639967" result="Passed" start-time="2026-09-03 20:13:21Z" end-time="2026-09-03 20:13:21Z" duration="0.335577" asserts="0">
+                  <properties />
+                </test-case>
+              </test-suite>
+              <test-case id="1148" name="FooterUsesFullWidthPrimaryAndStacksOnlyWhenLabelsNeedIt" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.FooterUsesFullWidthPrimaryAndStacksOnlyWhenLabelsNeedIt" methodname="FooterUsesFullWidthPrimaryAndStacksOnlyWhenLabelsNeedIt" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="122640783" result="Passed" start-time="2026-09-03 20:13:21Z" end-time="2026-09-03 20:13:21Z" duration="0.326527" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1150" name="KeyboardAvoidanceTemporarilyInsetsAndThenRestoresTheFormViewport" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.KeyboardAvoidanceTemporarilyInsetsAndThenRestoresTheFormViewport" methodname="KeyboardAvoidanceTemporarilyInsetsAndThenRestoresTheFormViewport" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="600362187" result="Passed" start-time="2026-09-03 20:13:21Z" end-time="2026-09-03 20:13:22Z" duration="0.333938" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1149" name="ResponsiveVisualsStayWithinDeclaredBounds" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.ResponsiveVisualsStayWithinDeclaredBounds" methodname="ResponsiveVisualsStayWithinDeclaredBounds" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="1539539993" result="Passed" start-time="2026-09-03 20:13:22Z" end-time="2026-09-03 20:13:22Z" duration="0.326076" asserts="0">
+                <properties />
+              </test-case>
+              <test-suite type="ParameterizedMethod" id="1144" name="SafeAreaProfileUsesWidthAndAspect" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.SafeAreaProfileUsesWidthAndAspect" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" testcasecount="9" result="Passed" start-time="2026-09-03 20:13:22Z" end-time="2026-09-03 20:13:25Z" duration="2.940791" total="9" passed="9" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <output><![CDATA[GfxDevice renderer is null. Unity cannot update the Ambient Probe and Reflection Probes that the SkyManager generates. Run the Editor without the -nographics argument or generate lighting for your scene.
+]]></output>
+                <test-case id="1135" name="SafeAreaProfileUsesWidthAndAspect(720.0f,1280.0f,CompactPhone)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.SafeAreaProfileUsesWidthAndAspect(720.0f,1280.0f,CompactPhone)" methodname="SafeAreaProfileUsesWidthAndAspect" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="840678952" result="Passed" start-time="2026-09-03 20:13:22Z" end-time="2026-09-03 20:13:22Z" duration="0.333509" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1136" name="SafeAreaProfileUsesWidthAndAspect(1080.0f,1920.0f,StandardPhone)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.SafeAreaProfileUsesWidthAndAspect(1080.0f,1920.0f,StandardPhone)" methodname="SafeAreaProfileUsesWidthAndAspect" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="394129797" result="Passed" start-time="2026-09-03 20:13:22Z" end-time="2026-09-03 20:13:23Z" duration="0.341718" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1137" name="SafeAreaProfileUsesWidthAndAspect(1080.0f,2160.0f,StandardPhone)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.SafeAreaProfileUsesWidthAndAspect(1080.0f,2160.0f,StandardPhone)" methodname="SafeAreaProfileUsesWidthAndAspect" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="337836735" result="Passed" start-time="2026-09-03 20:13:23Z" end-time="2026-09-03 20:13:23Z" duration="0.344401" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1138" name="SafeAreaProfileUsesWidthAndAspect(1080.0f,2340.0f,TallPhone)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.SafeAreaProfileUsesWidthAndAspect(1080.0f,2340.0f,TallPhone)" methodname="SafeAreaProfileUsesWidthAndAspect" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="912606633" result="Passed" start-time="2026-09-03 20:13:23Z" end-time="2026-09-03 20:13:23Z" duration="0.318609" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1139" name="SafeAreaProfileUsesWidthAndAspect(1080.0f,2400.0f,TallPhone)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.SafeAreaProfileUsesWidthAndAspect(1080.0f,2400.0f,TallPhone)" methodname="SafeAreaProfileUsesWidthAndAspect" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="567895721" result="Passed" start-time="2026-09-03 20:13:23Z" end-time="2026-09-03 20:13:24Z" duration="0.319935" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1140" name="SafeAreaProfileUsesWidthAndAspect(1440.0f,3200.0f,TallPhone)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.SafeAreaProfileUsesWidthAndAspect(1440.0f,3200.0f,TallPhone)" methodname="SafeAreaProfileUsesWidthAndAspect" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="1113807038" result="Passed" start-time="2026-09-03 20:13:24Z" end-time="2026-09-03 20:13:24Z" duration="0.318774" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1141" name="SafeAreaProfileUsesWidthAndAspect(1200.0f,1920.0f,TabletOrFoldable)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.SafeAreaProfileUsesWidthAndAspect(1200.0f,1920.0f,TabletOrFoldable)" methodname="SafeAreaProfileUsesWidthAndAspect" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="1804481504" result="Passed" start-time="2026-09-03 20:13:24Z" end-time="2026-09-03 20:13:24Z" duration="0.317022" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1142" name="SafeAreaProfileUsesWidthAndAspect(1600.0f,2560.0f,TabletOrFoldable)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.SafeAreaProfileUsesWidthAndAspect(1600.0f,2560.0f,TabletOrFoldable)" methodname="SafeAreaProfileUsesWidthAndAspect" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="960586341" result="Passed" start-time="2026-09-03 20:13:24Z" end-time="2026-09-03 20:13:25Z" duration="0.320840" asserts="0">
+                  <properties />
+                </test-case>
+                <test-case id="1143" name="SafeAreaProfileUsesWidthAndAspect(1768.0f,2208.0f,TabletOrFoldable)" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.SafeAreaProfileUsesWidthAndAspect(1768.0f,2208.0f,TabletOrFoldable)" methodname="SafeAreaProfileUsesWidthAndAspect" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="1946766639" result="Passed" start-time="2026-09-03 20:13:25Z" end-time="2026-09-03 20:13:25Z" duration="0.322129" asserts="0">
+                  <properties />
+                </test-case>
+              </test-suite>
+              <test-case id="1145" name="ShellGeometryStaysInsideSafeAreaAcrossAcceptanceRange" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.ShellGeometryStaysInsideSafeAreaAcrossAcceptanceRange" methodname="ShellGeometryStaysInsideSafeAreaAcrossAcceptanceRange" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="1696986324" result="Passed" start-time="2026-09-03 20:13:25Z" end-time="2026-09-03 20:13:25Z" duration="0.330828" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1147" name="ViewportFillAndAdaptiveRegionsRespondToCompactAndTallProfiles" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.ViewportFillAndAdaptiveRegionsRespondToCompactAndTallProfiles" methodname="ViewportFillAndAdaptiveRegionsRespondToCompactAndTallProfiles" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="1526675812" result="Passed" start-time="2026-09-03 20:13:25Z" end-time="2026-09-03 20:13:26Z" duration="0.330082" asserts="0">
+                <properties />
+              </test-case>
+              <test-case id="1146" name="WidthRuleUsesPhoneMarginsAndCapsTabletColumn" fullname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests.WidthRuleUsesPhoneMarginsAndCapsTabletColumn" methodname="WidthRuleUsesPhoneMarginsAndCapsTabletColumn" classname="CamDetect.MultiRoomPrototype.Tests.MultiRoomResponsiveLayoutTests" runstate="Runnable" seed="2009955056" result="Passed" start-time="2026-09-03 20:13:26Z" end-time="2026-09-03 20:13:26Z" duration="0.320897" asserts="0">
+                <properties />
+              </test-case>
+            </test-suite>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

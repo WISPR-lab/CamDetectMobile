@@ -1,0 +1,21 @@
+{
+  "name": "CamDetect.MultiRoomPrototype.PlayModeTests",
+  "rootNamespace": "CamDetect.MultiRoomPrototype.Tests",
+  "references": [
+    "CamDetect.MultiRoomPrototype",
+    "Unity.TextMeshPro",
+    "Unity.ugui"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false,
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

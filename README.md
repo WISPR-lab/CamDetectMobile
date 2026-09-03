@@ -15,7 +15,14 @@ Verified project facts:
 - Android target SDK: `34`.
 - Android scripting backend: IL2CPP (`scriptingBackend.Android: 1`).
 - Android target architectures: `AndroidTargetArchitectures: 3`, which corresponds to ARMv7 + ARM64 in Unity's Android bitmask.
-- Active build scene: `Assets/Scenes/RpiIntegration.unity`.
+- Default build entry scene: `Assets/Scenes/MultiRoomPrototype.unity` (UI-only, mock-backed).
+- Frozen one-room workflow scene retained in Build Settings: `Assets/Scenes/RpiIntegration.unity`.
+
+## Multi-Room Version A UI Prototype
+
+`Assets/Scenes/MultiRoomPrototype.unity` is a separate portrait prototype for the multi-room study. It follows the checked-in Version A visual reference and covers disclosure, AR/QR/NFC method selection, mock detector readiness, participant-defined space count, method-specific space registration and roles, space review, connection relationships, dynamic ROI/Safe Zone selection, automatic target grouping, session readiness, baseline/action states, wrong-tag recovery, transit-only disambiguation, and a bounded completion summary.
+
+The prototype uses `Assets/Scripts/MultiRoomPrototype/` and a dedicated assembly. Its adapters are intentionally inert: they do not call `TimerManager`, action-signal sources, AR, NFC, QR, Bluetooth RFCOMM, HTTP, capture, analysis, or Android plugins, and they do not persist participant data. `RpiIntegration.unity` and the one-room production scripts remain the real hardware/server workflow.
 
 ## System Architecture
 
@@ -49,7 +56,8 @@ flowchart TD
 
 | Path | Purpose |
 | --- | --- |
-| `Assets/Scenes/RpiIntegration.unity` | Active build scene for the RPi Bluetooth RFCOMM workflow. |
+| `Assets/Scenes/MultiRoomPrototype.unity` | Default build entry for the UI-only, mock-backed multi-room Version A prototype. |
+| `Assets/Scenes/RpiIntegration.unity` | Frozen one-room scene for the real RPi Bluetooth RFCOMM workflow. |
 | `Assets/Scenes/NfcTagTest.unity` | Standalone Android NFC tag test scene for NTAG215 / NFC Forum Type 2 tags. |
 | `Assets/Scenes/ActionSignalGenerator.unity` | AR room/action-signal prototype scene. |
 | `Assets/Scenes/IndoorPos.unity` | AR meshing and room bounds prototype scene. |
@@ -72,9 +80,9 @@ flowchart TD
 | `data/` | Contains log output. Security note: committed logs include API-key-like entries. |
 | `Built/` | Committed APKs and Burst debug output. Treat as generated build artifacts. |
 
-## Main Scene and App Flow
+## One-Room Scene and App Flow
 
-The active build scene is `Assets/Scenes/RpiIntegration.unity`.
+The frozen one-room workflow scene is `Assets/Scenes/RpiIntegration.unity`.
 
 ### Main Bluetooth RFCOMM Setup
 
@@ -295,7 +303,8 @@ Build settings verified from project settings:
 - Target SDK: `34`.
 - Scripting backend: IL2CPP.
 - Target architectures: ARMv7 + ARM64 bitmask (`AndroidTargetArchitectures: 3`).
-- Active build scene: `Assets/Scenes/RpiIntegration.unity`.
+- Default build entry scene: `Assets/Scenes/MultiRoomPrototype.unity`.
+- Real one-room workflow scene retained in Build Settings: `Assets/Scenes/RpiIntegration.unity`.
 - Camera usage string: `Augmented Reality requires the camera`.
 - Location usage string: `Lightship VPS needs access to your location.`
 - Cleartext HTTP appears allowed (`insecureHttpOption: 2`), which matches the local `http://<server-ip>:8000` server workflow.
