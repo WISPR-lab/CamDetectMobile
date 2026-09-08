@@ -176,19 +176,133 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [Test]
-        public void MockAdaptersNeverRequireHardwareToCompleteSetup()
+        public void MockServicesNeverRequireHardwareToCompleteSetup()
         {
             var space = new PrototypeArea("space_01", "space1");
-            IMultiRoomPrototypeAdapter adapter = MultiRoomPrototypeAdapterFactory.Create(PrototypeActionMethod.QrCode);
+            IMultiRoomActionMethodService method = MultiRoomActionMethodServiceFactory.Create(PrototypeActionMethod.QrCode);
+            var connection = new MultiRoomMockConnectionService();
+            MultiRoomPreflightResult result = null;
 
-            string tag = adapter.RegisterArea(space, 0);
-            MockConnectionStatus connection = adapter.RunConnectionCheck();
+            string tag = method.RegisterArea(space, 0);
+            bool accepted = connection.TryRunPreflight(1f, value => result = value);
 
             StringAssert.StartsWith("QR", tag);
-            Assert.IsTrue(connection.BluetoothConnected);
-            Assert.IsTrue(connection.DetectionServerReady);
-            Assert.IsTrue(connection.SnifferAttached);
-            Assert.IsTrue(connection.CaptureDeferred);
+            Assert.IsTrue(accepted);
+            Assert.IsNotNull(result);
+            Assert.IsTrue(result.CanContinue);
+            Assert.AreEqual(MultiRoomPreflightState.Ready, result.State);
+            Assert.AreEqual(MultiRoomPreflightComponentState.Ready,
+                result.Find(MultiRoomPreflightComponent.AndroidBluetooth).State);
+            Assert.AreEqual(MultiRoomPreflightComponentState.Ready,
+                result.Find(MultiRoomPreflightComponent.CaptureState).State);
+        }
+
+        [Test]
+        public void MockCompletionUsesItsCapturedResultDuringFinalNotificationReentrancy()
+        {
+            var connection = new MultiRoomMockConnectionService();
+            MultiRoomPreflightResult completed = null;
+            connection.StateChanged += result =>
+            {
+                if (result.State == MultiRoomPreflightState.Ready)
+                    connection.SimulateConnectionLoss("Reentrant test loss.");
+            };
+
+            Assert.IsTrue(connection.TryRunPreflight(1f, result => completed = result));
+
+            Assert.IsNotNull(completed);
+            Assert.AreEqual(MultiRoomPreflightState.Ready, completed.State);
+            Assert.AreEqual(MultiRoomPreflightState.ConnectionLost, connection.CurrentResult.State);
+        }
+
+        [Test]
+        public void ReadyPreflightCannotOmitASafetyCriticalComponent()
+        {
+            var result = new MultiRoomPreflightResult(
+                MultiRoomPreflightState.Ready,
+                new[]
+                {
+                    MultiRoomPreflightResult.Check(MultiRoomPreflightComponent.AndroidBluetooth, "Bluetooth", MultiRoomPreflightComponentState.Ready, true, "Ready"),
+                    MultiRoomPreflightResult.Check(MultiRoomPreflightComponent.RfcommConnection, "Raspberry Pi", MultiRoomPreflightComponentState.Ready, true, "Ready"),
+                    MultiRoomPreflightResult.Check(MultiRoomPreflightComponent.DetectionServer, "Detection server", MultiRoomPreflightComponentState.Ready, true, "Ready")
+                },
+                "Incorrectly reported ready.");
+
+            Assert.IsFalse(result.CanContinue, "Missing capture state must fail closed.");
+        }
+
+        [Test]
+        public void ReadyPreflightCannotDowngradeASafetyCriticalComponentToOptional()
+        {
+            var result = new MultiRoomPreflightResult(
+                MultiRoomPreflightState.Ready,
+                new[]
+                {
+                    MultiRoomPreflightResult.Check(MultiRoomPreflightComponent.AndroidBluetooth, "Bluetooth", MultiRoomPreflightComponentState.Ready, true, "Ready"),
+                    MultiRoomPreflightResult.Check(MultiRoomPreflightComponent.RfcommConnection, "Raspberry Pi", MultiRoomPreflightComponentState.Ready, true, "Ready"),
+                    MultiRoomPreflightResult.Check(MultiRoomPreflightComponent.DetectionServer, "Detection server", MultiRoomPreflightComponentState.Ready, false, "Ready"),
+                    MultiRoomPreflightResult.Check(MultiRoomPreflightComponent.CaptureState, "Network capture", MultiRoomPreflightComponentState.Ready, true, "Ready")
+                },
+                "Incorrectly reported ready.");
+
+            Assert.IsFalse(result.CanContinue, "Detection server cannot be made optional by an adapter.");
+        }
+
+        [Test]
+        public void ReadyPreflightRejectsNullOrDuplicateSafetyResults()
+        {
+            MultiRoomPreflightComponentResult bluetooth = MultiRoomPreflightResult.Check(
+                MultiRoomPreflightComponent.AndroidBluetooth, "Bluetooth", MultiRoomPreflightComponentState.Ready, true, "Ready");
+            MultiRoomPreflightComponentResult rpi = MultiRoomPreflightResult.Check(
+                MultiRoomPreflightComponent.RfcommConnection, "Raspberry Pi", MultiRoomPreflightComponentState.Ready, true, "Ready");
+            MultiRoomPreflightComponentResult server = MultiRoomPreflightResult.Check(
+                MultiRoomPreflightComponent.DetectionServer, "Detection server", MultiRoomPreflightComponentState.Ready, true, "Ready");
+            MultiRoomPreflightComponentResult capture = MultiRoomPreflightResult.Check(
+                MultiRoomPreflightComponent.CaptureState, "Network capture", MultiRoomPreflightComponentState.Ready, true, "Ready");
+
+            var withNull = new MultiRoomPreflightResult(
+                MultiRoomPreflightState.Ready,
+                new[] { bluetooth, rpi, server, capture, null },
+                "Malformed result.");
+            var withDuplicate = new MultiRoomPreflightResult(
+                MultiRoomPreflightState.Ready,
+                new[] { bluetooth, bluetooth, rpi, server, capture },
+                "Malformed result.");
+
+            Assert.IsFalse(withNull.CanContinue, "A malformed component list must fail closed.");
+            Assert.IsFalse(withDuplicate.CanContinue, "Duplicate safety results must fail closed.");
+        }
+
+        [Test]
+        public void ReadyPreflightRequiresExactlyOneOptionalSnifferDisclosure()
+        {
+            MultiRoomPreflightComponentResult bluetooth = MultiRoomPreflightResult.Check(
+                MultiRoomPreflightComponent.AndroidBluetooth, "Bluetooth", MultiRoomPreflightComponentState.Ready, true, "Ready");
+            MultiRoomPreflightComponentResult rpi = MultiRoomPreflightResult.Check(
+                MultiRoomPreflightComponent.RfcommConnection, "Raspberry Pi", MultiRoomPreflightComponentState.Ready, true, "Ready");
+            MultiRoomPreflightComponentResult server = MultiRoomPreflightResult.Check(
+                MultiRoomPreflightComponent.DetectionServer, "Detection server", MultiRoomPreflightComponentState.Ready, true, "Ready");
+            MultiRoomPreflightComponentResult capture = MultiRoomPreflightResult.Check(
+                MultiRoomPreflightComponent.CaptureState, "Network capture", MultiRoomPreflightComponentState.Ready, true, "Ready");
+            MultiRoomPreflightComponentResult sniffer = MultiRoomPreflightResult.Check(
+                MultiRoomPreflightComponent.SnifferReadiness, "Wi-Fi sniffer", MultiRoomPreflightComponentState.NotExposed, false, "Not exposed");
+
+            var missing = new MultiRoomPreflightResult(
+                MultiRoomPreflightState.Ready, new[] { bluetooth, rpi, server, capture }, "Malformed result.");
+            var duplicate = new MultiRoomPreflightResult(
+                MultiRoomPreflightState.Ready, new[] { bluetooth, rpi, server, capture, sniffer, sniffer }, "Malformed result.");
+            var promotedToRequired = new MultiRoomPreflightResult(
+                MultiRoomPreflightState.Ready,
+                new[]
+                {
+                    bluetooth, rpi, server, capture,
+                    MultiRoomPreflightResult.Check(MultiRoomPreflightComponent.SnifferReadiness, "Wi-Fi sniffer", MultiRoomPreflightComponentState.Ready, true, "Ready")
+                },
+                "Malformed result.");
+
+            Assert.IsFalse(missing.CanContinue);
+            Assert.IsFalse(duplicate.CanContinue);
+            Assert.IsFalse(promotedToRequired.CanContinue);
         }
 
         [Test]

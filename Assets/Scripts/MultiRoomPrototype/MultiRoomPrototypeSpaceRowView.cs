@@ -48,9 +48,7 @@ namespace CamDetect.MultiRoomPrototype
             roleLabel.text = role;
             stateLabel.text = state;
             toggleButton.interactable = interactable;
-            toggleButton.onClick.RemoveAllListeners();
-            if (action != null)
-                toggleButton.onClick.AddListener(action);
+            // Command ownership belongs to the shared presenter binder.
 
             if (ColorUtility.TryParseHtmlString(selected ? "#F0EDFF" : "#FFFFFF", out Color fill))
                 background.color = fill;

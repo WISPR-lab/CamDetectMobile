@@ -6,11 +6,78 @@ public class NfcBridge : MonoBehaviour
     public const string ReceiverGameObjectName = "NfcBridgeReceiver";
 
     public event Action<NfcTagInfo> OnTagScanned;
+    public event Action<string> OnUidReaderEnabled;
     public event Action<string> OnError;
 
     public bool IsInitialized { get; private set; }
     public bool IsReaderActive { get; private set; }
     public string LastError { get; private set; }
+    private string uidOperation = "";
+    private bool uidPathSelected;
+#if UNITY_EDITOR
+    private CamDetect.MultiRoomPrototype.INfcUidReaderPlatform uidReaderTestPlatform;
+    public void ConfigureUidReaderForTests(CamDetect.MultiRoomPrototype.INfcUidReaderPlatform platform)
+    {
+        StopUidReader();
+        uidReaderTestPlatform = platform ?? throw new ArgumentNullException(nameof(platform));
+        IsInitialized = true;
+        LastError = string.Empty;
+    }
+#endif
+
+    public bool StartUidReader(string operation)
+    {
+        Initialize();
+        uidPathSelected = true;
+        uidOperation = operation;
+        IsReaderActive = false;
+#if UNITY_EDITOR
+        if (uidReaderTestPlatform != null) return uidReaderTestPlatform.StartUidReader(operation);
+#endif
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try { return nativeBridge != null && nativeBridge.Call<bool>("startUidReader", operation); }
+        catch (Exception) { ReportError("NFC reader error. Check NFC settings and retry."); }
+#endif
+        return false;
+    }
+
+    public void StopUidReader()
+    {
+        uidOperation = "";
+        IsReaderActive = false;
+#if UNITY_EDITOR
+        uidReaderTestPlatform?.StopUidReader();
+#endif
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (nativeBridge != null) try { nativeBridge.Call("stopUidReader"); } catch (Exception) { }
+#endif
+    }
+
+    [Serializable] private sealed class UidReaderState { public string operation; public bool active; public string error; }
+    [UnityEngine.Scripting.Preserve]
+    public void OnNativeUidReaderState(string json)
+    {
+        UidReaderState state;
+        try { state = JsonUtility.FromJson<UidReaderState>(json); } catch (Exception) { return; }
+        if (state == null || string.IsNullOrEmpty(uidOperation) || state.operation != uidOperation) return;
+        if (state.active && IsReaderActive) return;
+        IsReaderActive = state.active;
+        if (state.active) OnUidReaderEnabled?.Invoke(state.operation);
+        if (!state.active) ReportError(state.error == "device_locked" ? "device_locked" : "NFC reader interrupted. Register the tag again.");
+    }
+
+    private void OnApplicationPause(bool paused) { if (paused && uidPathSelected) StopUidReader(); }
+    private void OnDestroy()
+    {
+        if (!uidPathSelected) return;
+        StopUidReader();
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (nativeBridge != null) try { nativeBridge.Call("disposeUidReader"); } catch (Exception) { }
+#endif
+        OnTagScanned = null;
+        OnUidReaderEnabled = null;
+        OnError = null;
+    }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
     private AndroidJavaObject nativeBridge;
@@ -27,6 +94,7 @@ public class NfcBridge : MonoBehaviour
 
     private void OnDisable()
     {
+        if (uidPathSelected) { StopUidReader(); return; }
         StopReader();
     }
 
@@ -117,6 +185,9 @@ public class NfcBridge : MonoBehaviour
 
     public bool IsAvailable()
     {
+#if UNITY_EDITOR
+        if (uidReaderTestPlatform != null) return uidReaderTestPlatform.Available;
+#endif
 #if UNITY_ANDROID && !UNITY_EDITOR
         if (!IsInitialized)
         {
@@ -138,6 +209,9 @@ public class NfcBridge : MonoBehaviour
 
     public bool IsEnabled()
     {
+#if UNITY_EDITOR
+        if (uidReaderTestPlatform != null) return uidReaderTestPlatform.Enabled;
+#endif
 #if UNITY_ANDROID && !UNITY_EDITOR
         if (!IsInitialized)
         {
@@ -208,13 +282,16 @@ public class NfcBridge : MonoBehaviour
                 return;
             }
 
+            if (uidPathSelected && (!IsReaderActive || string.IsNullOrEmpty(uidOperation) || tag.readerOperationId != uidOperation ||
+                tag.callbackSource != "android_reader_mode")) return;
+
             tag.rawJson = json;
             LastError = string.Empty;
             OnTagScanned?.Invoke(tag);
         }
         catch (Exception ex)
         {
-            ReportError("Failed to parse NFC tag JSON: " + ex.Message);
+            ReportError(uidPathSelected ? "NFC reader error: invalid callback." : "Failed to parse NFC tag JSON: " + ex.Message);
         }
     }
 

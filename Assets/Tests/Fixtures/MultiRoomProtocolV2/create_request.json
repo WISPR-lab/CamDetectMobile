@@ -1,0 +1,45 @@
+{
+  "id": "fixture_create",
+  "op": "multiroom.session.create",
+  "sent_unix_ms": 1700000000000,
+  "token": "fixture_token",
+  "body": {
+    "schema_version": 2,
+    "client_session_id": "fixture_client",
+    "app_version": "fixture-1",
+    "method": "nfc_tag",
+    "spaces": [
+      {
+        "space_id": "space_01",
+        "display_name": "space1",
+        "role": "target"
+      },
+      {
+        "space_id": "space_02",
+        "display_name": "space2",
+        "role": "target"
+      },
+      {
+        "space_id": "space_03",
+        "display_name": "hall",
+        "role": "transit"
+      }
+    ],
+    "channel_map": [
+      {
+        "channel_index": 0,
+        "space_id": "space_01"
+      },
+      {
+        "channel_index": 1,
+        "space_id": "space_02"
+      }
+    ],
+    "schedule": {
+      "round_count": 1,
+      "repetitions_per_target": 1
+    },
+    "client_created_unix_ms": 1700000000000,
+    "notes": null
+  }
+}

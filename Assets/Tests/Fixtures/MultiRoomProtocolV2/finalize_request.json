@@ -1,0 +1,19 @@
+{
+  "id": "fixture_finalize",
+  "op": "multiroom.session.finalize",
+  "sent_unix_ms": 1700000000000,
+  "token": "fixture_token",
+  "body": {
+    "schema_version": 2,
+    "session_id": "mr2_fixture",
+    "finalization_id": "final_01",
+    "client_end_unix_ms": 1700000006000,
+    "outcome": "completed",
+    "summary": {
+      "completed_action_count": 2,
+      "retry_count": 0,
+      "wrong_tag_count": 0,
+      "unknown_tag_count": 0
+    }
+  }
+}

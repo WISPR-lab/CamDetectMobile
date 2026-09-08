@@ -1,0 +1,29 @@
+{
+  "id": "fixture_server_info",
+  "op": "server_info",
+  "ok": true,
+  "status": 200,
+  "error": null,
+  "body": {
+    "service": "CamDetectRfcommDebug",
+    "uuid": "8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21",
+    "protocol": "uint32_be_json_len + uint32_be_binary_len + json + binary",
+    "server_time": "2023-11-14T22:13:20+00:00",
+    "fastapi_present": true,
+    "multiroom_protocol_versions": [
+      2
+    ],
+    "capabilities": [
+      "multiroom.session.create",
+      "multiroom.session.upload_action",
+      "multiroom.session.append_events",
+      "multiroom.session.status",
+      "multiroom.session.finalize",
+      "multiroom.session.abort"
+    ],
+    "multiroom_max_spaces": 20,
+    "multiroom_action_dtype": "float32_le",
+    "multiroom_action_layout": "sample_major",
+    "multiroom_analysis_supported": false
+  }
+}

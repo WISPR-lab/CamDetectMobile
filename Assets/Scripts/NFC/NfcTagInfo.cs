@@ -17,6 +17,8 @@ public class NfcTagInfo
     public string[] uriRecords = new string[0];
     public string rawJson;
     public long scannedAtUnixMs;
+    public string readerOperationId;
+    public string callbackSource;
 }
 
 [Serializable]

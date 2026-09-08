@@ -17,12 +17,30 @@ Verified project facts:
 - Android target architectures: `AndroidTargetArchitectures: 3`, which corresponds to ARMv7 + ARM64 in Unity's Android bitmask.
 - Default build entry scene: `Assets/Scenes/MultiRoomPrototype.unity` (UI-only, mock-backed).
 - Frozen one-room workflow scene retained in Build Settings: `Assets/Scenes/RpiIntegration.unity`.
+- Production-integration study scene: `Assets/Scenes/MultiRoomStudy.unity` (appended disabled; not build index 0).
 
 ## Multi-Room Version A UI Prototype
 
 `Assets/Scenes/MultiRoomPrototype.unity` is a separate portrait prototype for the multi-room study. It follows the checked-in Version A visual reference and covers disclosure, AR/QR/NFC method selection, mock detector readiness, participant-defined space count, method-specific space registration and roles, space review, connection relationships, dynamic ROI/Safe Zone selection, automatic target grouping, session readiness, baseline/action states, wrong-tag recovery, transit-only disambiguation, and a bounded completion summary.
 
 The prototype uses `Assets/Scripts/MultiRoomPrototype/` and a dedicated assembly. Its adapters are intentionally inert: they do not call `TimerManager`, action-signal sources, AR, NFC, QR, Bluetooth RFCOMM, HTTP, capture, analysis, or Android plugins, and they do not persist participant data. `RpiIntegration.unity` and the one-room production scripts remain the real hardware/server workflow.
+
+### Multi-Room Study Integration Scene
+
+`Assets/Scenes/MultiRoomStudy.unity` uses the accepted Version A UI and starts in **Production / NfcDeviceValidation**. `MultiRoomPrototype.unity` remains permanently Mock-only. Ordinary Build Settings still select the visual prototype; use the dedicated command below for physical tests.
+
+1. Use Unity **2022.3.37f1**.
+2. Run **CamDetect > Multi-Room > Validate Production Device Build**. It reports all blocking scene/service/text errors.
+3. Run **CamDetect > Multi-Room > Build NFC Validation Development APK**.
+4. Install `Builds/NfcValidation/CamDetect-NfcValidation-Development.apk`.
+
+The build supplies **only MultiRoomStudy** to `BuildPipeline.BuildPlayer` and does not change ordinary EditorBuildSettings. It requires serialized Production/NfcDeviceValidation and exactly one coordinator, production connection provider, production NFC provider and NfcBridge. Do not use ordinary Build And Run for this device-validation test.
+
+The Connection button uses the existing real RFCOMM path: `EnsureConnected` ? `server_info` ? exact service/UUID/protocol validation ? `sniffer.status` ? require `stopped`. There is no mock fallback. Hardware attachment is not exposed by this preflight. Connection loss, cancellation and timeout disable readiness.
+
+Register NFC tag explicitly arms UID-only Android foreground reader mode through the existing NFC plugin. Empty NDEF tags are valid. Navigation, app pause and connection loss cancel the reader. Completed mappings remain local; participant text masks tag identity.
+
+Session creation/finalization, capture start/stop, action/event uploads, analysis and results remain unwired. QR/AR production registration is not included. Physical Android NFC and real Raspberry Pi preflight must still be verified on devices. See [production launch and NFC wiring](docs/multi-room/production-launch-and-nfc-wiring.md) for expected behavior, diagnostics and the verification report.
 
 ## System Architecture
 
@@ -57,6 +75,7 @@ flowchart TD
 | Path | Purpose |
 | --- | --- |
 | `Assets/Scenes/MultiRoomPrototype.unity` | Default build entry for the UI-only, mock-backed multi-room Version A prototype. |
+| `Assets/Scenes/MultiRoomStudy.unity` | Multi-room production-integration scene; defaults to Mock, permits explicit Production selection, and currently wires only read-only connection preflight. |
 | `Assets/Scenes/RpiIntegration.unity` | Frozen one-room scene for the real RPi Bluetooth RFCOMM workflow. |
 | `Assets/Scenes/NfcTagTest.unity` | Standalone Android NFC tag test scene for NTAG215 / NFC Forum Type 2 tags. |
 | `Assets/Scenes/ActionSignalGenerator.unity` | AR room/action-signal prototype scene. |
@@ -305,6 +324,7 @@ Build settings verified from project settings:
 - Target architectures: ARMv7 + ARM64 bitmask (`AndroidTargetArchitectures: 3`).
 - Default build entry scene: `Assets/Scenes/MultiRoomPrototype.unity`.
 - Real one-room workflow scene retained in Build Settings: `Assets/Scenes/RpiIntegration.unity`.
+- `Assets/Scenes/MultiRoomStudy.unity` stays disabled in ordinary Build Settings; the dedicated NFC validation build supplies it as the only scene.
 - Camera usage string: `Augmented Reality requires the camera`.
 - Location usage string: `Lightship VPS needs access to your location.`
 - Cleartext HTTP appears allowed (`insecureHttpOption: 2`), which matches the local `http://<server-ip>:8000` server workflow.

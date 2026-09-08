@@ -311,6 +311,16 @@ namespace CamDetect.MultiRoomPrototype
             Screen = PrototypeScreen.Baseline;
         }
 
+        // Explicit local-validation progress. The coordinator owns its separate schedule;
+        // normal study repetition constants and mock transitions remain unchanged.
+        public void SetDeviceValidationProgress(string spaceId, int repetition, int completed, PrototypeScreen screen)
+        {
+            int index = Areas.FindIndex(a => a.Id == spaceId);
+            if (index < 0) throw new ArgumentException("Unknown stable space ID", nameof(spaceId));
+            ActiveAreaIndex = index; CurrentRepetition = repetition; CompletedActionCount = completed;
+            ActionActive = false; Screen = screen;
+        }
+
         public void StartAction()
         {
             ActionActive = true;

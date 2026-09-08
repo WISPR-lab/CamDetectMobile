@@ -1,0 +1,15 @@
+{
+  "id": "fixture_abort",
+  "op": "multiroom.session.abort",
+  "ok": true,
+  "status": 200,
+  "error": null,
+  "body": {
+    "schema_version": 2,
+    "session_id": "mr2_fixture",
+    "state": "aborted",
+    "server_end_unix_ms": 1700000006000,
+    "idempotent_replay": false,
+    "abort_id": "abort_01"
+  }
+}

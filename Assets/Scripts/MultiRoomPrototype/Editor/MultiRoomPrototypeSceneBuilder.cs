@@ -271,6 +271,7 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 typeof(Canvas),
                 typeof(CanvasScaler),
                 typeof(GraphicRaycaster),
+                typeof(MultiRoomMockFlowController),
                 typeof(MultiRoomPrototypeController));
             Canvas canvas = canvasObject.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -326,6 +327,8 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 modal.GetComponent<RectTransform>(),
                 footerObject.GetComponent<ResponsiveFooterLayout>());
 
+            MultiRoomMockFlowController coordinator = canvasObject.GetComponent<MultiRoomMockFlowController>();
+            coordinator.ConfigureScene(MultiRoomRuntimeMode.Mock, true, null);
             canvasObject.GetComponent<MultiRoomPrototypeController>().Configure(
                 safeAreaRect,
                 header,
@@ -341,7 +344,8 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 modalSecondaryLabel,
                 dynamicRowPrefab,
                 responsiveLayout,
-                20);
+                20,
+                coordinator);
 
             headerObject.SetActive(false);
             responsiveLayout.SetHeaderSuppressed(true);
@@ -766,8 +770,10 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 TextAlignmentOptions.Center);
             elements.Add(new MultiRoomPrototypeElementReference("instruction", steps.gameObject, steps));
             elements.Add(new MultiRoomPrototypeElementReference("tag", tag.gameObject, tag));
-            AddInfoBlock(support, "ACTIVE", "Waiting for completion | the mock action signal is active", Dark,
+            TMP_Text actionStatus = AddInfoBlock(support, "ACTIVE", "Waiting for completion | the mock action signal is active", Dark,
                 Color.white, 98f);
+            elements.Add(new MultiRoomPrototypeElementReference(
+                "actionStatus", actionStatus.transform.parent.gameObject, actionStatus));
             GameObject report = CreateButton("ReportMistakeButton", support, "Report Mistake", RoseSoft, Rose, 72f, 0f);
             elements.Add(ReferenceForButton("reportMistake", report));
             AddStopSessionLink(support, elements);

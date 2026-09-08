@@ -50942,6 +50942,7 @@ GameObject:
   - component: {fileID: 1561503024}
   - component: {fileID: 1561503023}
   - component: {fileID: 1561503022}
+  - component: {fileID: 2000000001}
   m_Layer: 5
   m_Name: Canvas
   m_TagString: Untagged
@@ -50983,6 +50984,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   authoredVersion: 4
+  coordinator: {fileID: 2000000001}
   safeAreaRoot: {fileID: 1428386803}
   header: {fileID: 1521040565}
   screenHost: {fileID: 4300131}
@@ -51015,6 +51017,22 @@ MonoBehaviour:
   modalPrimaryButton: {fileID: 1544229516}
   modalSecondaryLabel: {fileID: 842361824}
   modalSecondaryButton: {fileID: 378755971}
+--- !u!114 &2000000001
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1561503020}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8c1a426614284df690d16e50e79d06f6, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  runtimeMode: 0
+  lockRuntimeModeToMock: 1
+  productionConnectionService: {fileID: 0}
+  preflightTimeoutSeconds: 45
 --- !u!114 &1561503023
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -57697,6 +57715,15 @@ MonoBehaviour:
   - id: tag
     target: {fileID: 217356907}
     text: {fileID: 217356911}
+    button: {fileID: 0}
+    image: {fileID: 0}
+    fillImage: {fileID: 0}
+    selectedIndicator: {fileID: 0}
+    selectedCaption: {fileID: 0}
+    input: {fileID: 0}
+  - id: actionStatus
+    target: {fileID: 1200761207}
+    text: {fileID: 1972565058}
     button: {fileID: 0}
     image: {fileID: 0}
     fillImage: {fileID: 0}

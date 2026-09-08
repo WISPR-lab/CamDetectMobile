@@ -168,7 +168,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             yield return ClickModalPrimary();
 
             controller.State.StopSession();
-            controller.SendMessage("BindCurrentScreen");
+            controller.Coordinator.RefreshPresentation();
             yield return null;
             StringAssert.Contains("Living Area", Screen(PrototypeScreen.Complete).Element("detail").Text.text);
         }
@@ -183,7 +183,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             {
                 controller.State.ConfigureSpaces(count);
                 controller.State.Screen = PrototypeScreen.RoiSelection;
-                controller.SendMessage("BindCurrentScreen");
+                controller.Coordinator.RefreshPresentation();
                 yield return null;
 
                 Assert.AreEqual(count, controller.DynamicRoiRows.Count, $"count={count}");
@@ -214,7 +214,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             controller.State.ConfigureSpaces(2);
             controller.State.Areas[0].Name = "Large Combined Living and Dining Area";
             controller.State.Screen = PrototypeScreen.RoiSelection;
-            controller.SendMessage("BindCurrentScreen");
+            controller.Coordinator.RefreshPresentation();
             yield return null;
             Canvas.ForceUpdateCanvases();
 
@@ -383,12 +383,39 @@ namespace CamDetect.MultiRoomPrototype.Tests
             controller.State.Areas[0].IsRoi = true;
             Assert.IsTrue(controller.State.TryBuildGroups(out _));
             controller.State.Screen = PrototypeScreen.ActionReady;
-            controller.SendMessage("BindCurrentScreen");
+            controller.Coordinator.RefreshPresentation();
             yield return null;
 
             Assert.IsTrue(FooterSecondary().gameObject.activeSelf);
             Assert.IsFalse(FooterSecondary().interactable);
             Assert.IsTrue(Screen(PrototypeScreen.ActionReady).Element("wrongTagHint").Target.activeSelf);
+        }
+
+        [UnityTest]
+        public IEnumerator DisablingReadyProductionCoordinatorInvalidatesContinueInPlayMode()
+        {
+            yield return LoadPrototype();
+            var root = new GameObject("ProductionCoordinatorLifecycleProbe");
+            root.SetActive(false);
+            MultiRoomStudyCoordinator coordinator = root.AddComponent<MultiRoomStudyCoordinator>();
+            coordinator.ConfigureForTests(
+                MultiRoomRuntimeMode.Production,
+                new MultiRoomMockConnectionService());
+            root.SetActive(true);
+            coordinator.NavigateTo(PrototypeScreen.Connection);
+
+            Assert.IsTrue(coordinator.TryRunConnectionPreflight());
+            Assert.IsTrue(coordinator.CanContinueFromConnection);
+
+            coordinator.enabled = false;
+            yield return null;
+
+            Assert.AreEqual(MultiRoomPreflightState.ConnectionLost, coordinator.LatestPreflight.State);
+            Assert.IsFalse(coordinator.CanContinueFromConnection);
+            Assert.IsFalse(coordinator.State.ConnectionChecked);
+
+            Object.Destroy(root);
+            yield return null;
         }
 
         private static IEnumerator ReachSpaceCount()

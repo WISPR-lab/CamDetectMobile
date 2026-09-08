@@ -1,0 +1,16 @@
+{
+  "id": "fixture_append_events",
+  "op": "multiroom.session.append_events",
+  "ok": true,
+  "status": 200,
+  "error": null,
+  "body": {
+    "schema_version": 2,
+    "session_id": "mr2_fixture",
+    "batch_id": "batch_01",
+    "accepted_count": 1,
+    "duplicate_count": 0,
+    "last_sequence": 1,
+    "idempotent_replay": false
+  }
+}

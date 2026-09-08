@@ -1,0 +1,10 @@
+{
+  "id": "fixture_status",
+  "op": "multiroom.session.status",
+  "sent_unix_ms": 1700000000000,
+  "token": "fixture_token",
+  "body": {
+    "schema_version": 2,
+    "session_id": "mr2_fixture"
+  }
+}

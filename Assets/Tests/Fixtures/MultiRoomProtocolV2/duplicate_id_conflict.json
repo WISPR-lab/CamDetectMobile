@@ -1,0 +1,27 @@
+{
+  "id": "fixture_upload_action",
+  "op": "multiroom.session.upload_action",
+  "sent_unix_ms": 1700000000000,
+  "token": "fixture_token",
+  "body": {
+    "schema_version": 2,
+    "session_id": "mr2_fixture",
+    "upload_id": "upload_01",
+    "sample_start_index": 0,
+    "sample_count": 6,
+    "channel_count": 2,
+    "dtype": "float32_le",
+    "layout": "sample_major",
+    "dt_ms": 1000,
+    "client_t0_unix_ms": 1700000000000,
+    "sniffer_t0_unix_ms": null,
+    "channel_map_hash": "5d9dd97e9fae42a2e45dbba9630a1f0646fae4fc2da3816fce1654a8ab601400",
+    "metadata": {
+      "round_index": 1,
+      "repetition_index": 1,
+      "first_action_index": 1,
+      "last_action_index": 3,
+      "method": "nfc_tag"
+    }
+  }
+}

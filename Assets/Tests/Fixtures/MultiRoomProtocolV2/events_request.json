@@ -1,0 +1,29 @@
+{
+  "id": "fixture_append_events",
+  "op": "multiroom.session.append_events",
+  "sent_unix_ms": 1700000000000,
+  "token": "fixture_token",
+  "body": {
+    "schema_version": 2,
+    "session_id": "mr2_fixture",
+    "batch_id": "batch_01",
+    "events": [
+      {
+        "event_id": "event_01",
+        "sequence": 1,
+        "event_type": "action_window_opened",
+        "client_unix_ms": 1700000000000,
+        "client_monotonic_ms": 1200,
+        "method": "nfc_tag",
+        "expected_space_id": "space_01",
+        "detected_space_id": null,
+        "round_index": 1,
+        "repetition_index": 1,
+        "action_index": 1,
+        "retry_count": 0,
+        "result": "ready",
+        "details": {}
+      }
+    ]
+  }
+}

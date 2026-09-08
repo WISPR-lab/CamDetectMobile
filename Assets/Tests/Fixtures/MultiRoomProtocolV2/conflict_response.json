@@ -1,0 +1,8 @@
+{
+  "id": "fixture_upload_action",
+  "op": "multiroom.session.upload_action",
+  "ok": false,
+  "status": 409,
+  "error": "upload_id conflict",
+  "body": {}
+}

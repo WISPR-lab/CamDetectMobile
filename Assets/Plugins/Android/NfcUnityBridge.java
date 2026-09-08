@@ -1,6 +1,9 @@
 package com.wispr.nfc;
 
 import android.app.Activity;
+import android.app.Application;
+import android.app.KeyguardManager;
+import android.content.Context;
 import android.nfc.NdefMessage;
 import android.nfc.NdefRecord;
 import android.nfc.NfcAdapter;
@@ -8,6 +11,7 @@ import android.nfc.Tag;
 import android.nfc.tech.Ndef;
 import android.nfc.tech.NdefFormatable;
 import android.os.Bundle;
+import android.util.Log;
 
 import com.unity3d.player.UnityPlayer;
 
@@ -22,11 +26,165 @@ import java.util.Locale;
 public class NfcUnityBridge implements NfcAdapter.ReaderCallback {
     private static final String UNITY_TAG_SCANNED_METHOD = "OnNativeTagScanned";
     private static final String UNITY_ERROR_METHOD = "OnNativeNfcError";
+    private static final String UID_LOG_TAG = "CamDetectNfc";
 
     private Activity activity;
     private NfcAdapter adapter;
     private String unityGameObjectName;
     private volatile boolean readerActive;
+    private volatile String uidOperation = "";
+    private Tag lastUidTag;
+    private String lastUidTagOperation = "";
+    private static final int UID_REMOVAL_DEBOUNCE_MS = 1000;
+    private Application.ActivityLifecycleCallbacks uidLifecycle;
+
+    // Opt-in UID-only path. The existing one-room startReader/NDEF path stays intact.
+    public boolean startUidReader(final String operation) {
+        boolean validOperation = operation != null && operation.matches("[A-Za-z0-9_-]{1,64}");
+        Log.i(UID_LOG_TAG, "startUidReader requested operation=" + (validOperation ? operation.substring(0, Math.min(8, operation.length())) : "invalid"));
+        if (activity == null || activity != UnityPlayer.currentActivity || adapter == null || !adapter.isEnabled()
+            || !validOperation || !"NfcBridgeReceiver".equals(unityGameObjectName)) {
+            Log.w(UID_LOG_TAG, "reader disabled reason=start_rejected");
+            return false;
+        }
+        synchronized (this) {
+            uidOperation = operation;
+            readerActive = false;
+            lastUidTag = null;
+            lastUidTagOperation = "";
+        }
+        activity.runOnUiThread(() -> {
+            if (!operation.equals(uidOperation)) return;
+            try {
+                KeyguardManager keyguard = (KeyguardManager) activity.getSystemService(Context.KEYGUARD_SERVICE);
+                // Unity can occlude the lockscreen while NFC still reports ON_LOCKED.
+                // enableReaderMode returning then does not establish an active polling reader.
+                if (keyguard != null && keyguard.isKeyguardLocked()) {
+                    synchronized (this) {
+                        if (!operation.equals(uidOperation)) return;
+                        uidOperation = "";
+                        readerActive = false;
+                    }
+                    try { adapter.disableReaderMode(activity); } catch (Exception ignored) { }
+                    Log.w(UID_LOG_TAG, "reader disabled reason=device_locked");
+                    sendUidState(operation, false, "device_locked");
+                    return;
+                }
+                if (uidLifecycle == null) {
+                    uidLifecycle = new Application.ActivityLifecycleCallbacks() {
+                        public void onActivityPaused(Activity a) { if (a == activity) stopUidReader("activity_paused"); }
+                        public void onActivityDestroyed(Activity a) { if (a == activity) disposeUidReader(); }
+                        public void onActivityCreated(Activity a, Bundle b) { }
+                        public void onActivityStarted(Activity a) { }
+                        public void onActivityResumed(Activity a) { } // Explicit re-arm only.
+                        public void onActivityStopped(Activity a) { }
+                        public void onActivitySaveInstanceState(Activity a, Bundle b) { }
+                    };
+                    activity.getApplication().registerActivityLifecycleCallbacks(uidLifecycle);
+                }
+                int flags = NfcAdapter.FLAG_READER_NFC_A | NfcAdapter.FLAG_READER_NFC_B
+                    | NfcAdapter.FLAG_READER_NFC_F | NfcAdapter.FLAG_READER_NFC_V
+                    | NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK;
+                adapter.enableReaderMode(activity, tag -> {
+                    if (!operation.equals(uidOperation) || !readerActive || tag == null) return;
+                    try {
+                        JSONObject json = new JSONObject();
+                        byte[] id = tag.getId();
+                        Log.i(UID_LOG_TAG, "onTagDiscovered idLength=" + (id == null ? 0 : id.length));
+                        if (id == null || id.length == 0) {
+                            sendUidState(operation, false, "empty_uid");
+                            return;
+                        }
+                        json.put("uidHex", bytesToHex(id, true));
+                        json.put("rawUidLength", id == null ? 0 : id.length);
+                        json.put("scannedAtUnixMs", System.currentTimeMillis());
+                        json.put("readerOperationId", operation);
+                        json.put("callbackSource", "android_reader_mode");
+                        // Retain the real Tag before Unity can accept it and request stop.
+                        synchronized (NfcUnityBridge.this) {
+                            if (!operation.equals(uidOperation) || !readerActive) return;
+                            lastUidTag = tag;
+                            lastUidTagOperation = operation;
+                        }
+                        if (operation.equals(uidOperation)) {
+                            UnityPlayer.UnitySendMessage(unityGameObjectName, UNITY_TAG_SCANNED_METHOD, json.toString());
+                            Log.i(UID_LOG_TAG, "Unity callback dispatched");
+                        }
+                    } catch (Exception ignored) { sendUidState(operation, false, "tag_callback_failed"); }
+                }, flags, new Bundle());
+                synchronized (this) {
+                    if (!operation.equals(uidOperation)) return;
+                    Log.i(UID_LOG_TAG, "enableReaderMode success");
+                    sendUidState(operation, true, "");
+                    readerActive = true;
+                }
+            } catch (Exception ignored) {
+                synchronized (this) {
+                    if (!operation.equals(uidOperation)) return;
+                    readerActive = false;
+                    uidOperation = "";
+                }
+                Log.w(UID_LOG_TAG, "reader disabled reason=reader_enable_failed");
+                sendUidState(operation, false, "reader_enable_failed");
+            }
+        });
+        return true;
+    }
+
+    public void stopUidReader() {
+        stopUidReader("managed_end");
+    }
+
+    private void stopUidReader(final String reason) {
+        final String previous;
+        final Tag releasedTag;
+        synchronized (this) {
+            previous = uidOperation;
+            releasedTag = previous.equals(lastUidTagOperation) ? lastUidTag : null;
+            uidOperation = ""; // Invalidates native and queued callbacks immediately.
+            readerActive = false;
+            lastUidTag = null;
+            lastUidTagOperation = "";
+        }
+        if (previous.isEmpty()) return;
+        if (activity == null || adapter == null) return;
+        activity.runOnUiThread(() -> {
+            if (!uidOperation.isEmpty()) return; // A newer explicit arm owns the reader.
+            // Otherwise normal Android dispatch can rediscover the still-held tag
+            // as soon as reader mode is disabled and launch the external tag viewer.
+            if (releasedTag != null) {
+                try {
+                    boolean ignored = adapter.ignore(releasedTag, UID_REMOVAL_DEBOUNCE_MS, null, null);
+                    Log.i(UID_LOG_TAG, "held tag ignore accepted=" + ignored);
+                } catch (Exception ignored) {
+                    Log.w(UID_LOG_TAG, "held tag ignore failed reason=reader_release_failed");
+                }
+            }
+            try { adapter.disableReaderMode(activity); }
+            catch (Exception ignored) { }
+            if (!previous.isEmpty()) {
+                Log.i(UID_LOG_TAG, "reader disabled reason=" + reason);
+                sendUidState(previous, false, "reader_disabled");
+            }
+        });
+    }
+
+    public void disposeUidReader() {
+        stopUidReader("disposed");
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (uidLifecycle != null) activity.getApplication().unregisterActivityLifecycleCallbacks(uidLifecycle);
+            uidLifecycle = null;
+        });
+    }
+
+    private void sendUidState(String operation, boolean active, String error) {
+        try {
+            JSONObject json = new JSONObject();
+            json.put("operation", operation); json.put("active", active); json.put("error", error);
+            UnityPlayer.UnitySendMessage(unityGameObjectName, "OnNativeUidReaderState", json.toString());
+        } catch (Exception ignored) { }
+    }
 
     public void init(Activity activity, String unityGameObjectName) {
         this.activity = activity;

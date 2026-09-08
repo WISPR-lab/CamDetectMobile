@@ -1,0 +1,1347 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using TMPro;
+using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.UI;
+
+namespace CamDetect.MultiRoomPrototype
+{
+    /// <summary>Owner-held view-model builder and setup helpers. Only the configured command
+    /// sink can execute its commands; this object never owns a Unity button listener.</summary>
+    internal sealed partial class MultiRoomFlowPresentation : IDisposable
+    {
+        private readonly MultiRoomPrototypeController presenter;
+        private readonly MultiRoomFlowControllerCore coordinator;
+        private readonly Dictionary<int, UnityAction> actions = new();
+        private GameObject gameObject => presenter.gameObject;
+        private Transform transform => presenter.transform;
+        private bool isActiveAndEnabled => presenter.isActiveAndEnabled;
+        private MultiRoomRuntimeMode RuntimeMode => coordinator.RuntimeMode;
+        private RectTransform safeAreaRoot => presenter.SafeAreaRoot;
+        private MultiRoomPrototypeHeaderView header => presenter.Header;
+        private RectTransform screenHost => presenter.ScreenHost;
+        private MultiRoomPrototypeFooterView footer => presenter.Footer;
+        private GameObject modalLayer => presenter.ModalLayer;
+        private MultiRoomResponsiveLayout responsiveLayout => presenter.ResponsiveLayout;
+        private IReadOnlyList<MultiRoomPrototypeScreenView> screens => presenter.Screens;
+        private int maxSpaceCount => presenter.MaxSpaceCount;
+        private MultiRoomPrototypeSpaceRowView dynamicSpaceRowPrefab => presenter.DynamicSpaceRowPrefab;
+        private TMP_Text modalTitle => presenter.ModalTitle;
+        private TMP_Text modalBody => presenter.ModalBody;
+        private TMP_Text modalPrimaryLabel => presenter.ModalPrimaryLabel;
+        private Button modalPrimaryButton => presenter.ModalPrimaryButton;
+        private TMP_Text modalSecondaryLabel => presenter.ModalSecondaryLabel;
+        private Button modalSecondaryButton => presenter.ModalSecondaryButton;
+        private readonly Dictionary<PrototypeScreen, MultiRoomPrototypeScreenView> screenLookup = new();
+        private List<MultiRoomPrototypeSpaceRowView> dynamicRoiRows => presenter.dynamicRoiRows;
+        private MultiRoomPrototypeState state => coordinator.State;
+        private IMultiRoomActionMethodService actionMethodService;
+        private Rect lastSafeArea;
+        private bool sessionStoppedEarly;
+        private bool countResetModalVisible;
+        private bool suppressInputCallbacks;
+        private int pendingSpaceCount = MultiRoomPrototypeState.DefaultSpaceCount;
+        private bool pendingSpaceCountValid = true;
+        private string notice = string.Empty;
+        private bool resetScrollToTopRequested;
+        private bool hasBoundScreen;
+        private PrototypeScreen lastBoundScreen;
+
+        public MultiRoomFlowPresentation(MultiRoomPrototypeController view, MultiRoomFlowControllerCore owner) { presenter = view; coordinator = owner; }
+        public void Initialize()
+        {
+            pendingSpaceCount = state.Areas.Count;
+            actionMethodService = coordinator.ActionMethodService;
+            IndexSerializedScreens(); WireSerializedControls();
+            coordinator.PreflightChanged += HandlePreflightChanged;
+            coordinator.DeviceChanged += RefreshNfcView;
+            ApplyResponsiveLayout(); BindCurrentScreen();
+        }
+        public void TickLayout() { if (Screen.safeArea != lastSafeArea) ApplyResponsiveLayout(); }
+        public void Dispose() { coordinator.PreflightChanged -= HandlePreflightChanged; coordinator.DeviceChanged -= RefreshNfcView; actions.Clear(); }
+        public void Execute(MultiRoomUiIntent intent)
+        {
+            if (intent.Binding == 0 && intent.Command == MultiRoomUiCommand.ConfigureSpaceCount) OnSpaceCountInputChanged(intent.Value);
+            else if (intent.Binding == 0 && intent.Command == MultiRoomUiCommand.ChangeSpaceName) OnSpaceNameChanged(intent.Value);
+            else if (actions.TryGetValue(intent.Binding, out var action)) action?.Invoke();
+        }
+        public void SetNotice(string message) { notice = message; BindCurrentScreen(); }
+        private void IndexSerializedScreens()
+        {
+            screenLookup.Clear();
+            foreach (MultiRoomPrototypeScreenView view in screens)
+            {
+                if (view != null)
+                    screenLookup[view.Screen] = view;
+            }
+
+            foreach (PrototypeScreen required in Enum.GetValues(typeof(PrototypeScreen)))
+            {
+                if (!screenLookup.ContainsKey(required))
+                    Debug.LogError($"[Multi-room UI] Missing serialized screen: {required}", presenter);
+            }
+        }
+
+        private void WireSerializedControls()
+        {
+            SetButtonAction(header.BackButton, GoBack);
+
+            Wire(PrototypeScreen.Method, "ar", () => SelectMethod(PrototypeActionMethod.ArButton));
+            Wire(PrototypeScreen.Method, "qr", () => SelectMethod(PrototypeActionMethod.QrCode));
+            Wire(PrototypeScreen.Method, "nfc", () => SelectMethod(PrototypeActionMethod.NfcTag));
+            Wire(PrototypeScreen.Connection, "runTest", RunConnectionTest);
+            Wire(PrototypeScreen.SpaceCount, "minus", DecrementSpaceCount);
+            Wire(PrototypeScreen.SpaceCount, "plus", IncrementSpaceCount);
+            Wire(PrototypeScreen.Registration, "regularRole", () => SetCurrentSpaceRole(false));
+            Wire(PrototypeScreen.Registration, "transitRole", () => SetCurrentSpaceRole(true));
+            Wire(PrototypeScreen.AreaReview, "addArea", AddAnotherArea);
+            Wire(PrototypeScreen.Connections, "boundary", () => ToggleRelationship(RelationshipKind.Boundary));
+            Wire(PrototypeScreen.Connections, "passThrough", () => ToggleRelationship(RelationshipKind.PassThrough));
+            Wire(PrototypeScreen.Connections, "visible", () => ToggleRelationship(RelationshipKind.Visible));
+            Wire(PrototypeScreen.RoiSelection, "wholeHome", ToggleWholeHome);
+            Wire(PrototypeScreen.ActionReady, "reportMistake", ReportMistake);
+            Wire(PrototypeScreen.ActionActive, "reportMistake", ReportMistake);
+            Wire(PrototypeScreen.Baseline, "stopSession", StopSessionEarly);
+            Wire(PrototypeScreen.ActionReady, "stopSession", StopSessionEarly);
+            Wire(PrototypeScreen.ActionActive, "stopSession", StopSessionEarly);
+            Wire(PrototypeScreen.Ambiguity, "stopSession", StopSessionEarly);
+
+            if (TryElement(PrototypeScreen.SpaceCount, "countInput", out MultiRoomPrototypeElementReference countInput) &&
+                countInput.Input != null)
+            {
+                presenter.PresentInput(countInput.Input, new MultiRoomUiIntent(MultiRoomUiCommand.ConfigureSpaceCount));
+            }
+
+            if (TryElement(PrototypeScreen.Registration, "spaceInput", out MultiRoomPrototypeElementReference spaceInput) &&
+                spaceInput.Input != null)
+            {
+                presenter.PresentInput(spaceInput.Input, new MultiRoomUiIntent(MultiRoomUiCommand.ChangeSpaceName));
+            }
+        }
+
+        private void Wire(PrototypeScreen screen, string id, UnityAction action)
+        {
+            if (!screenLookup.TryGetValue(screen, out MultiRoomPrototypeScreenView view) ||
+                !view.TryElement(id, out MultiRoomPrototypeElementReference element) ||
+                element.Button == null)
+                return;
+
+            MultiRoomUiCommand? command = screen == PrototypeScreen.Method ? MultiRoomUiCommand.SelectMethod :
+                screen == PrototypeScreen.SpaceCount ? MultiRoomUiCommand.ConfigureSpaceCount :
+                screen == PrototypeScreen.Registration ? MultiRoomUiCommand.ChangeSpaceRole :
+                screen == PrototypeScreen.Connections || screen == PrototypeScreen.RoiSelection || id == "addArea" ? MultiRoomUiCommand.Setup : null;
+            SetButtonAction(element.Button, action, command);
+        }
+
+        private void ApplyResponsiveLayout()
+        {
+            if (safeAreaRoot == null)
+                return;
+
+            lastSafeArea = Screen.safeArea;
+            if (responsiveLayout != null)
+            {
+                responsiveLayout.ApplyCurrentDevice();
+                return;
+            }
+
+            if (Screen.width <= 0 || Screen.height <= 0 || lastSafeArea.width <= 0f || lastSafeArea.height <= 0f)
+            {
+                safeAreaRoot.anchorMin = Vector2.zero;
+                safeAreaRoot.anchorMax = Vector2.one;
+            }
+            else
+            {
+                Vector2 min = lastSafeArea.position;
+                Vector2 max = lastSafeArea.position + lastSafeArea.size;
+                min.x /= Screen.width;
+                min.y /= Screen.height;
+                max.x /= Screen.width;
+                max.y /= Screen.height;
+                safeAreaRoot.anchorMin = min;
+                safeAreaRoot.anchorMax = max;
+            }
+
+            safeAreaRoot.offsetMin = Vector2.zero;
+            safeAreaRoot.offsetMax = Vector2.zero;
+        }
+
+        public void BindCurrentScreen()
+        {
+            bool screenChanged = !hasBoundScreen || lastBoundScreen != state.Screen;
+            bool resetScroll = screenChanged || resetScrollToTopRequested;
+            float preservedScrollPosition = 1f;
+            if (!resetScroll && screenLookup.TryGetValue(state.Screen, out MultiRoomPrototypeScreenView currentView))
+                preservedScrollPosition = currentView.ScrollRect.verticalNormalizedPosition;
+
+            foreach (MultiRoomPrototypeScreenView view in screens)
+                view.gameObject.SetActive(view.Screen == state.Screen);
+
+            bool showModal = state.Screen == PrototypeScreen.WrongTag || countResetModalVisible;
+            modalLayer.SetActive(showModal);
+            BindHeader();
+            BindScreen();
+            BindFooter();
+            if (screenLookup.TryGetValue(state.Screen, out MultiRoomPrototypeScreenView activeView))
+                activeView.MarkLayoutDirty();
+            if (responsiveLayout != null)
+                responsiveLayout.RefreshContent();
+            if (countResetModalVisible)
+                BindCountResetModal();
+            else if (state.Screen == PrototypeScreen.WrongTag)
+                BindWrongTagModal();
+
+            if (coordinator.IsNfcDeviceValidation) BindNfcDeviceView();
+
+            Canvas.ForceUpdateCanvases();
+            foreach (MultiRoomPrototypeScreenView view in screens)
+            {
+                if (!view.gameObject.activeSelf)
+                    continue;
+                LayoutRebuilder.ForceRebuildLayoutImmediate(view.Content);
+                view.ScrollRect.verticalNormalizedPosition = resetScroll ? 1f : preservedScrollPosition;
+            }
+            LayoutRebuilder.ForceRebuildLayoutImmediate(screenHost);
+            LayoutRebuilder.ForceRebuildLayoutImmediate(footer.transform as RectTransform);
+            Canvas.ForceUpdateCanvases();
+            lastBoundScreen = state.Screen;
+            hasBoundScreen = true;
+            resetScrollToTopRequested = false;
+        }
+
+        private void BindHeader()
+        {
+            bool welcome = state.Screen == PrototypeScreen.Welcome;
+            bool live = IsLiveScreen(state.Screen);
+            header.gameObject.SetActive(!welcome);
+            if (!welcome)
+                header.SetWelcomeMode(false);
+            if (responsiveLayout != null)
+                responsiveLayout.SetHeaderSuppressed(welcome);
+            header.BackButton.gameObject.SetActive(!welcome && !live);
+
+            LayoutElement stepLayout = header.StepText.GetComponent<LayoutElement>();
+            if (stepLayout != null)
+            {
+                // Live progress carries both round and action context. Reserve enough
+                // width for two complete lines instead of allowing TMP ellipsis.
+                float stepWidth = live ? 280f : 164f;
+                stepLayout.minWidth = stepWidth;
+                stepLayout.preferredWidth = stepWidth;
+            }
+
+            if (welcome)
+            {
+                header.BadgeText.text = RuntimeMode == MultiRoomRuntimeMode.Mock
+                    ? "v1 prototype"
+                    : "integration";
+                header.ProgressFill.anchorMax = new Vector2(0f, 1f);
+            }
+            else if (live)
+            {
+                header.StepText.text = sessionStoppedEarly
+                    ? "SESSION STOPPED"
+                    : $"Round {state.CurrentRound} of {Math.Max(1, state.RoundCount)}  |  " +
+                      $"Action {Math.Min(state.CompletedActionCount + 1, Math.Max(1, state.TotalActionCount))} of {Math.Max(1, state.TotalActionCount)}";
+                header.BadgeText.text = sessionStoppedEarly
+                    ? "STOPPED"
+                    : RuntimeMode == MultiRoomRuntimeMode.Mock ? "CAPTURING  |  MOCK" : "SESSION PREVIEW";
+                header.ProgressFill.anchorMax = new Vector2(
+                    state.TotalActionCount == 0 ? 0f : (float)state.CompletedActionCount / state.TotalActionCount,
+                    1f);
+            }
+            else
+            {
+                int step = SetupStep(state.Screen);
+                header.StepText.text = $"Step {step} of 7";
+                header.BadgeText.text = "VERSION A";
+                header.ProgressFill.anchorMax = new Vector2(Mathf.Clamp01(step / 7f), 1f);
+            }
+        }
+
+        private void BindScreen()
+        {
+            switch (state.Screen)
+            {
+                case PrototypeScreen.Method:
+                    BindMethod();
+                    break;
+                case PrototypeScreen.Connection:
+                    BindConnection();
+                    break;
+                case PrototypeScreen.SpaceCount:
+                    BindSpaceCount();
+                    break;
+                case PrototypeScreen.Registration:
+                    BindRegistration();
+                    break;
+                case PrototypeScreen.AreaReview:
+                    BindAreaReview();
+                    break;
+                case PrototypeScreen.Connections:
+                    BindConnections();
+                    break;
+                case PrototypeScreen.RoiSelection:
+                    BindRoiSelection();
+                    break;
+                case PrototypeScreen.Groups:
+                    BindGroups();
+                    break;
+                case PrototypeScreen.Readiness:
+                    BindReadiness();
+                    break;
+                case PrototypeScreen.Baseline:
+                case PrototypeScreen.ActionReady:
+                case PrototypeScreen.ActionActive:
+                    BindLiveActionScreen(state.Screen);
+                    break;
+                case PrototypeScreen.WrongTag:
+                    BindWrongTagScreen();
+                    break;
+                case PrototypeScreen.Ambiguity:
+                    BindAmbiguity();
+                    break;
+                case PrototypeScreen.Complete:
+                    BindComplete();
+                    break;
+                case PrototypeScreen.ComponentReference:
+                    SetText(PrototypeScreen.ComponentReference, "detail", $"Selected method: {actionMethodService.MethodLabel}");
+                    break;
+            }
+
+            if (!string.IsNullOrEmpty(notice))
+            {
+                SetText(state.Screen, "notice", notice);
+                SetTarget(state.Screen, "notice", true);
+                notice = string.Empty;
+            }
+            else
+            {
+                SetTarget(state.Screen, "notice", false);
+            }
+        }
+
+        private void BindMethod()
+        {
+            SetSelected(PrototypeScreen.Method, "ar", state.Method == PrototypeActionMethod.ArButton);
+            SetSelected(PrototypeScreen.Method, "qr", state.Method == PrototypeActionMethod.QrCode);
+            SetSelected(PrototypeScreen.Method, "nfc", state.Method == PrototypeActionMethod.NfcTag);
+
+            string icon;
+            string title;
+            string before;
+            string after;
+            switch (state.Method)
+            {
+                case PrototypeActionMethod.ArButton:
+                    icon = "AR";
+                    title = "AR + Button";
+                    before = "1  Before entering  ·  Tap Start Action";
+                    after = "2  After exiting  ·  Tap Action Finished";
+                    break;
+                case PrototypeActionMethod.QrCode:
+                    icon = "QR";
+                    title = "QR Code";
+                    before = "1  Before entering  ·  Scan the assigned space code";
+                    after = "2  After exiting  ·  Scan the same space code";
+                    break;
+                default:
+                    icon = "NFC";
+                    title = "NFC Tag";
+                    before = "1  Before entering  ·  Tap the assigned space tag";
+                    after = "2  After exiting  ·  Tap the same space tag";
+                    break;
+            }
+
+            SetText(PrototypeScreen.Method, "methodPreviewIcon", icon);
+            SetText(PrototypeScreen.Method, "methodPreviewTitle", title);
+            SetText(PrototypeScreen.Method, "methodPreviewStep1", before);
+            SetText(PrototypeScreen.Method, "methodPreviewStep2", after);
+        }
+
+        private void BindConnection()
+        {
+            MultiRoomPreflightResult result = coordinator.LatestPreflight;
+
+            // Keep the accepted Version A mock copy pixel-for-pixel stable. The
+            // production scene uses the richer component-level result below.
+            if (RuntimeMode == MultiRoomRuntimeMode.Mock)
+            {
+                string mockStatus = !result.CanContinue
+                    ? "Run the connection test before setup can continue.\n\nBluetooth        Not checked\nDetection server Not checked\nWi-Fi sniffer    Not checked\nNetwork capture  Starts with Detection"
+                    : "Bluetooth        Connected\nDetection server Ready\nWi-Fi sniffer    Attached\nNetwork capture  Starts with Detection";
+                SetText(PrototypeScreen.Connection, "detail", mockStatus);
+                if (TryElement(PrototypeScreen.Connection, "runTest", out MultiRoomPrototypeElementReference mockRunTest))
+                {
+                    if (mockRunTest.Text != null)
+                        mockRunTest.Text.text = "Run connection test";
+                    if (mockRunTest.Button != null)
+                        mockRunTest.Button.interactable = true;
+                }
+                return;
+            }
+
+            var lines = new List<string> { result.ParticipantMessage, string.Empty };
+            foreach (MultiRoomPreflightComponentResult component in result.Components)
+            {
+                if (component == null)
+                    continue;
+                string label = component.Component == MultiRoomPreflightComponent.CaptureState ? "Capture process" :
+                    component.Component == MultiRoomPreflightComponent.RfcommConnection ? "Bluetooth RFCOMM" :
+                    component.Component == MultiRoomPreflightComponent.SnifferReadiness ? "Sniffer hardware" : component.Label;
+                string message = ProductionStatus(component);
+                lines.Add($"{label,-18}{message}");
+            }
+            if (coordinator.IsNfcDeviceValidation) lines.Add("Network capture: Not started");
+            SetText(PrototypeScreen.Connection, "detail", string.Join("\n", lines));
+
+            if (TryElement(PrototypeScreen.Connection, "runTest", out MultiRoomPrototypeElementReference runTest))
+            {
+                if (runTest.Text != null)
+                    runTest.Text.text = result.State == MultiRoomPreflightState.Checking
+                        ? "Checking…"
+                        : result.CanRetry ? "Retry connection test" : "Run connection test";
+                if (runTest.Button != null)
+                    runTest.Button.interactable = result.State != MultiRoomPreflightState.Checking;
+            }
+        }
+
+        private static string ProductionStatus(MultiRoomPreflightComponentResult component)
+        {
+            if (component.Component == MultiRoomPreflightComponent.SnifferReadiness) return "Not checked by this preflight";
+            if (component.State == MultiRoomPreflightComponentState.Checking) return "Checking";
+            if (component.State == MultiRoomPreflightComponentState.NotChecked) return "Not checked";
+            if (component.State == MultiRoomPreflightComponentState.Ready)
+                return component.Component == MultiRoomPreflightComponent.RfcommConnection ? "Connected" :
+                    component.Component == MultiRoomPreflightComponent.CaptureState ? "Stopped" : "Ready";
+            if (component.Component == MultiRoomPreflightComponent.CaptureState &&
+                (component.ParticipantMessage == "Already running" || component.ParticipantMessage == "Capture state is unknown"))
+                return "Unexpected state";
+            return "Failed";
+        }
+
+        private void BindSpaceCount()
+        {
+            if (TryElement(PrototypeScreen.SpaceCount, "countInput", out MultiRoomPrototypeElementReference countInput) &&
+                countInput.Input != null)
+            {
+                suppressInputCallbacks = true;
+                countInput.Input.text = pendingSpaceCountValid ? pendingSpaceCount.ToString() : countInput.Input.text;
+                suppressInputCallbacks = false;
+            }
+
+            if (TryElement(PrototypeScreen.SpaceCount, "minus", out MultiRoomPrototypeElementReference minus) && minus.Button != null)
+                minus.Button.interactable = pendingSpaceCountValid && pendingSpaceCount > 1;
+            if (TryElement(PrototypeScreen.SpaceCount, "plus", out MultiRoomPrototypeElementReference plus) && plus.Button != null)
+                plus.Button.interactable = pendingSpaceCountValid && pendingSpaceCount < maxSpaceCount;
+
+            if (TryElement(PrototypeScreen.SpaceCount, "preview", out MultiRoomPrototypeElementReference preview) &&
+                preview.Target != null && preview.Target.TryGetComponent(out MultiRoomSpaceChipPreview chipPreview))
+                chipPreview.BindCount(pendingSpaceCount, pendingSpaceCountValid);
+            SetText(PrototypeScreen.SpaceCount, "validation", pendingSpaceCountValid
+                ? $"Choose between 1 and {maxSpaceCount} spaces."
+                : $"Enter a whole number from 1 to {maxSpaceCount}.");
+        }
+
+        private void BindRegistration()
+        {
+            PrototypeArea area = state.CurrentArea;
+            if (area == null)
+                return;
+            bool production = RuntimeMode == MultiRoomRuntimeMode.Production;
+            SetText(PrototypeScreen.Registration, "eyebrow", actionMethodService.MethodLabel.ToUpperInvariant() + " SPACE SETUP");
+            SetText(PrototypeScreen.Registration, "title", $"Register space {state.RegistrationIndex + 1} of {state.Areas.Count}");
+            SetText(PrototypeScreen.Registration, "body", production
+                ? "Registration is not production-wired in this integration build."
+                : actionMethodService.RegistrationTitle + ", then save this space.");
+            SetText(PrototypeScreen.Registration, "registrationIcon", area.IsRegistered ? "OK" : MethodIcon(state.Method));
+            SetText(PrototypeScreen.Registration, "detail", production
+                ? "Production registration unavailable"
+                : area.IsRegistered ? "Space registered" : "Ready to register");
+            SetText(PrototypeScreen.Registration, "registrationName", area.Name);
+            SetText(PrototypeScreen.Registration, "registrationInstruction", production
+                ? "Space registration is intentionally unavailable in this integration build. Ask the researcher to continue with the approved test plan."
+                : area.IsRegistered ? "The mock identifier is assigned to this space." : RegistrationInstruction(state.Method));
+            SetText(PrototypeScreen.Registration, "registrationIdentifier",
+                production ? "No production identifier" : area.IsRegistered ? area.TagId : "No tag assigned");
+            SetText(PrototypeScreen.Registration, "registrationBadge",
+                production ? "NOT WIRED" : area.IsRegistered ? "REGISTERED" : "WAITING FOR MOCK TAG");
+            SetSelected(PrototypeScreen.Registration, "regularRole", !area.IsTransit);
+            SetSelected(PrototypeScreen.Registration, "transitRole", area.IsTransit);
+            if (TryElement(PrototypeScreen.Registration, "spaceInput", out MultiRoomPrototypeElementReference input) && input.Input != null &&
+                input.Input.text != area.Name)
+            {
+                suppressInputCallbacks = true;
+                input.Input.text = area.Name;
+                suppressInputCallbacks = false;
+            }
+        }
+
+        private void BindAreaReview()
+        {
+            SetText(PrototypeScreen.AreaReview, "title", $"{state.Areas.Count} spaces mapped");
+            SetText(PrototypeScreen.AreaReview, "detail", string.Join("\n", state.Areas.Select((area, index) =>
+                $"{index + 1}.  {area.Name}  |  {(area.IsTransit ? "Pass-through / Safe" : "Regular / target-capable")}\n     {area.TagId}")));
+            SetElementHeight(PrototypeScreen.AreaReview, "detail", Mathf.Max(330f, state.Areas.Count * 74f));
+            if (TryElement(PrototypeScreen.AreaReview, "addArea", out MultiRoomPrototypeElementReference addArea) && addArea.Button != null)
+                addArea.Button.interactable = state.Areas.Count < maxSpaceCount;
+        }
+
+        private void BindConnections()
+        {
+            PrototypeConnection connection = state.CurrentConnection;
+            SetText(PrototypeScreen.Connections, "title", state.GraphReviewVisible
+                ? "Review the connection graph"
+                : "How are these spaces connected?");
+
+            if (connection == null)
+            {
+                SetText(PrototypeScreen.Connections, "pair", "One configured space\nNo connection pairs are needed.");
+                SetText(PrototypeScreen.Connections, "detail", state.Areas.Count == 0
+                    ? "No spaces configured."
+                    : $"Configured: {state.Areas[0].Name}");
+                SetSelected(PrototypeScreen.Connections, "boundary", false);
+                SetSelected(PrototypeScreen.Connections, "passThrough", false);
+                SetSelected(PrototypeScreen.Connections, "visible", false);
+                return;
+            }
+
+            PrototypeArea from = state.FindArea(connection.FromId);
+            PrototypeArea to = state.FindArea(connection.ToId);
+            SetText(PrototypeScreen.Connections, "pair", $"FROM\n{from?.Name ?? "Missing space"}\n\nTO\n{to?.Name ?? "Missing space"}");
+            SetText(PrototypeScreen.Connections, "detail", state.GraphReviewVisible
+                ? BuildConnectionReview()
+                : $"Pair {state.ConnectionIndex + 1} of {state.Connections.Count}");
+            SetElementHeight(PrototypeScreen.Connections, "detail", state.GraphReviewVisible
+                ? Mathf.Max(180f, 104f + state.Connections.Count(connection => connection.IsConnected) * 40f)
+                : 42f);
+            SetSelected(PrototypeScreen.Connections, "boundary", connection.DoorOrOpenBoundary);
+            SetSelected(PrototypeScreen.Connections, "passThrough", connection.RequiredPassThrough);
+            SetSelected(PrototypeScreen.Connections, "visible", connection.VisibleFromEachOther);
+        }
+
+        private void BindRoiSelection()
+        {
+            SetSelected(PrototypeScreen.RoiSelection, "wholeHome", state.WholeHome);
+            PopulateRoiRows();
+            SetText(PrototypeScreen.RoiSelection, "detail", $"{state.TargetCount} target spaces selected. Pass-through spaces remain visible as Safe/Transit context.");
+        }
+
+        private string BuildConnectionReview()
+        {
+            List<string> selected = state.Connections
+                .Where(connection => connection.IsConnected)
+                .Select(connection =>
+                {
+                    PrototypeArea from = state.FindArea(connection.FromId);
+                    PrototypeArea to = state.FindArea(connection.ToId);
+                    return from == null || to == null ? null : $"{from.Name}  <->  {to.Name}";
+                })
+                .Where(value => value != null)
+                .ToList();
+
+            string configured = "Configured spaces: " + string.Join(", ", state.Areas.Select(area => area.Name));
+            return selected.Count == 0
+                ? configured + "\n\nNo direct relationships selected."
+                : configured + "\n\n" + string.Join("\n", selected);
+        }
+
+        private void PopulateRoiRows()
+        {
+            foreach (MultiRoomPrototypeSpaceRowView row in dynamicRoiRows)
+            {
+                if (row != null)
+                {
+                    if (Application.isPlaying)
+                    {
+                        row.gameObject.SetActive(false);
+                        UnityEngine.Object.Destroy(row.gameObject);
+                    }
+                    else
+                        UnityEngine.Object.DestroyImmediate(row.gameObject);
+                }
+            }
+            dynamicRoiRows.Clear();
+
+            if (dynamicSpaceRowPrefab == null ||
+                !TryElement(PrototypeScreen.RoiSelection, "spaceList", out MultiRoomPrototypeElementReference list) ||
+                list.Target == null)
+                return;
+
+            foreach (PrototypeArea area in state.Areas)
+            {
+                string stableId = area.Id;
+                bool selected = !area.IsTransit && (state.WholeHome || area.IsRoi);
+                MultiRoomPrototypeSpaceRowView row = UnityEngine.Object.Instantiate(dynamicSpaceRowPrefab, list.Target.transform);
+                row.name = "SpaceRow_" + stableId;
+                row.gameObject.SetActive(true);
+                row.Bind(
+                    stableId,
+                    area.Name,
+                    area.IsTransit ? "Pass-through space" : "Regular / target-capable space",
+                    area.IsTransit ? "Safe / Transit" : selected ? "ROI selected" : "Safe Zone",
+                    selected,
+                    !area.IsTransit && !state.WholeHome,
+                    null);
+                SetButtonAction(row.ToggleButton, () => ToggleRoi(stableId), MultiRoomUiCommand.Setup);
+                dynamicRoiRows.Add(row);
+            }
+        }
+
+        private void BindGroups()
+        {
+            SetText(PrototypeScreen.Groups, "title", $"{state.RoundCount} rounds created");
+            SetText(PrototypeScreen.Groups, "detail", string.Join("\n\n",
+                Enumerable.Range(1, state.RoundCount).Select(group =>
+                    $"ROUND {group}   " +
+                    string.Join(" | ", state.Areas.Where(area => area.Group == group).Select(area => area.Name)) +
+                    $"\n{state.Areas.Count(area => area.Group == group) * MultiRoomPrototypeState.RepetitionsPerArea} actions")));
+        }
+
+        private void BindReadiness()
+        {
+            string runtimeLine = RuntimeMode == MultiRoomRuntimeMode.Mock
+                ? "OK  RPi and sniffer connected | mock"
+                : "WAIT  Session, capture, and action services are not production-wired";
+            SetText(PrototypeScreen.Readiness, "detail",
+                $"OK  {actionMethodService.MethodLabel} action method\n" +
+                $"OK  {state.Areas.Count} spaces mapped: {string.Join(", ", state.Areas.Select(area => area.Name))}\n" +
+                $"OK  {state.TargetCount} ROIs | {state.RoundCount} rounds\n" +
+                runtimeLine);
+            if (RuntimeMode == MultiRoomRuntimeMode.Production)
+            {
+                SetText(PrototypeScreen.Readiness, "body",
+                    "Session, capture, and action-method integration is intentionally unavailable in this build.");
+            }
+        }
+
+        private void BindLiveActionScreen(PrototypeScreen screen)
+        {
+            if (state.ActiveArea == null)
+                return;
+            SetText(screen, "area", state.ActiveArea.Name);
+            SetText(screen, "round", $"ROUND {state.CurrentRound} OF {Math.Max(1, state.RoundCount)}");
+            SetText(screen, "repetition", $"REPETITION {state.CurrentRepetition} OF {MultiRoomPrototypeState.RepetitionsPerArea}");
+            SetText(screen, "actionCount", $"ACTION {Math.Min(state.CompletedActionCount + 1, Math.Max(1, state.TotalActionCount))} OF {Math.Max(1, state.TotalActionCount)}");
+            SetText(screen, "instruction", screen == PrototypeScreen.ActionActive
+                ? actionMethodService.FinishActionInstruction(state.ActiveArea.Name)
+                : actionMethodService.StartActionInstruction(state.ActiveArea.Name));
+            SetText(screen, "tag", string.IsNullOrEmpty(state.ActiveArea.TagId) ? "Expected tag not registered" : $"Expected: {state.ActiveArea.TagId}");
+            if (screen == PrototypeScreen.ActionActive && RuntimeMode == MultiRoomRuntimeMode.Production)
+            {
+                SetText(screen, "actionStatus",
+                    "Action capture is not production-wired in this integration build.");
+            }
+            if (screen == PrototypeScreen.Baseline)
+                SetText(screen, "startingPosition", BuildStartingPositionText());
+            if (screen == PrototypeScreen.ActionReady)
+            {
+                bool unavailable = state.Method != PrototypeActionMethod.ArButton && !state.CanSimulateWrongTag;
+                SetTarget(screen, "wrongTagHint", unavailable);
+                SetText(screen, "wrongTagHint", "Wrong-tag simulation needs another registered space; the current target is never used as the detected space.");
+            }
+        }
+
+        private string BuildStartingPositionText()
+        {
+            if (state.ActiveArea == null)
+                return "Outside the configured target space.";
+
+            IReadOnlyList<PrototypeArea> transit = state.TransitAreasForActiveArea;
+            return transit.Count == 0
+                ? $"Outside {state.ActiveArea.Name}. No pass-through space is configured for this target."
+                : $"Outside {state.ActiveArea.Name}. Approach through {string.Join(" or ", transit.Select(area => area.Name))}.";
+        }
+
+        private void BindWrongTagScreen()
+        {
+            if (!state.TryGetDetectedWrongArea(out PrototypeArea detected))
+                return;
+            SetText(PrototypeScreen.WrongTag, "area", state.ActiveArea.Name);
+            SetText(PrototypeScreen.WrongTag, "detail", $"Expected {state.ActiveArea.Name}, detected {detected.Name}. The attempted signal was not counted.");
+        }
+
+        private void BindWrongTagModal()
+        {
+            if (!state.TryGetDetectedWrongArea(out PrototypeArea detected))
+                return;
+            modalTitle.text = $"{detected.Name} tag detected";
+            modalBody.text =
+                $"The current target is {state.ActiveArea.Name}. No new space action was started.\n\n" +
+                $"EXPECTED   {state.ActiveArea.Name} | {state.ActiveArea.TagId}\n" +
+                $"DETECTED   {detected.Name} | {detected.TagId}";
+            modalPrimaryLabel.text = $"Try {state.ActiveArea.Name} tag again";
+            modalSecondaryLabel.text = "Report mistake & restart step";
+            SetButtonAction(modalPrimaryButton, ReturnFromWrongTag);
+            SetButtonAction(modalSecondaryButton, ReportMistake);
+        }
+
+        private void BindCountResetModal()
+        {
+            modalTitle.text = "Change the number of spaces?";
+            modalBody.text =
+                $"Changing from {state.Areas.Count} to {pendingSpaceCount} spaces resets tag registrations, space roles, " +
+                "relationships, ROI choices, groups, and session progress.";
+            modalPrimaryLabel.text = "Change count & reset";
+            modalSecondaryLabel.text = "Cancel";
+            SetButtonAction(modalPrimaryButton, ConfirmSpaceCountReset);
+            SetButtonAction(modalSecondaryButton, CancelSpaceCountReset);
+        }
+
+        private void BindAmbiguity()
+        {
+            IReadOnlyList<PrototypeArea> configuredTransit = state.TransitAreasForActiveArea;
+            PrototypeArea transit = configuredTransit.FirstOrDefault() ?? state.Areas.FirstOrDefault(area => area.IsTransit);
+            string transitName = transit != null ? transit.Name : "the configured pass-through space";
+            PrototypeArea approach = transit == null
+                ? null
+                : state.Connections
+                    .Where(connection => connection.IsConnected &&
+                        (connection.FromId == transit.Id || connection.ToId == transit.Id))
+                    .Select(connection => state.FindArea(connection.FromId == transit.Id
+                        ? connection.ToId
+                        : connection.FromId))
+                    .FirstOrDefault(area => area != state.ActiveArea);
+            string approachName = approach != null ? approach.Name : "the starting point";
+
+            SetText(PrototypeScreen.Ambiguity, "title", $"Transit-only control near {transitName}");
+            SetText(PrototypeScreen.Ambiguity, "detail",
+                $"Walk from {approachName} through {transitName} to the {state.ActiveArea.Name} doorway, then return.\n\n" +
+                $"Do not enter or walk inside {state.ActiveArea.Name}. Target-space signals remain 0 during this check.");
+        }
+
+        private void BindComplete()
+        {
+            SetText(PrototypeScreen.Complete, "title", sessionStoppedEarly
+                ? "The guided session was stopped"
+                : "Guided detection finished");
+            SetText(PrototypeScreen.Complete, "detail",
+                RuntimeMode == MultiRoomRuntimeMode.Production
+                    ? "Production session operations are not wired in this integration build. No session, capture, or action was started."
+                    : sessionStoppedEarly
+                    ? $"Stopped after {state.CompletedActionCount} of {state.TotalActionCount} mock actions. No hardware was active and no participant data was stored."
+                    : $"{state.RoundCount} rounds | {state.CompletedActionCount} target-space actions\n" +
+                      $"Spaces: {string.Join(", ", state.Areas.Select(area => area.Name))}\n" +
+                      "Mock capture saved | no participant or network data was stored.");
+            if (RuntimeMode == MultiRoomRuntimeMode.Production)
+            {
+                SetText(PrototypeScreen.Complete, "body",
+                    "No production session, capture, or action operation was run.");
+            }
+        }
+
+        private void BindFooter()
+        {
+            footer.gameObject.SetActive(state.Screen != PrototypeScreen.WrongTag);
+            footer.SecondaryButton.gameObject.SetActive(false);
+            footer.PrimaryButton.gameObject.SetActive(true);
+
+            switch (state.Screen)
+            {
+                case PrototypeScreen.Welcome:
+                    Primary("Begin setup  >", () => Navigate(PrototypeScreen.Method));
+                    break;
+                case PrototypeScreen.Method:
+                    Primary("Continue", ContinueFromMethod);
+                    break;
+                case PrototypeScreen.Connection:
+                    Primary("Continue", ContinueFromConnection, coordinator.CanContinueFromConnection);
+                    break;
+                case PrototypeScreen.SpaceCount:
+                    Primary("Continue", ContinueFromSpaceCount, pendingSpaceCountValid);
+                    break;
+                case PrototypeScreen.Registration:
+                    if (RuntimeMode == MultiRoomRuntimeMode.Production)
+                    {
+                        Secondary("Registration not wired", () => { }, false);
+                        Primary("Save & next", SaveAreaAndContinue, false);
+                    }
+                    else
+                    {
+                        Secondary(state.CurrentArea.IsRegistered ? "Register again" : actionMethodService.RegistrationVerb, RegisterCurrentArea);
+                        Primary("Save & next", SaveAreaAndContinue, state.CurrentArea.IsRegistered);
+                    }
+                    break;
+                case PrototypeScreen.AreaReview:
+                    Primary("Continue to connections", () => Navigate(PrototypeScreen.Connections));
+                    break;
+                case PrototypeScreen.Connections:
+                    if (state.Connections.Count == 0)
+                    {
+                        Primary("Continue", () => Navigate(PrototypeScreen.RoiSelection));
+                    }
+                    else if (state.GraphReviewVisible)
+                    {
+                        Secondary("Edit pairs", () => { state.GraphReviewVisible = false; BindCurrentScreen(); });
+                        Primary("Continue", () => Navigate(PrototypeScreen.RoiSelection));
+                    }
+                    else
+                    {
+                        Secondary("Next pair", NextConnectionPair, state.Connections.Count > 1);
+                        Primary("Review graph", () => { state.GraphReviewVisible = true; BindCurrentScreen(); });
+                    }
+                    break;
+                case PrototypeScreen.RoiSelection:
+                    Primary("Build detection groups", BuildDetectionGroups, state.TargetCount > 0);
+                    break;
+                case PrototypeScreen.Groups:
+                    Primary("Continue", () => Navigate(PrototypeScreen.Readiness));
+                    break;
+                case PrototypeScreen.Readiness:
+                    Primary(RuntimeMode == MultiRoomRuntimeMode.Mock ? "Start Detection" : "Detection not wired",
+                        StartPreviewSession,
+                        RuntimeMode == MultiRoomRuntimeMode.Mock);
+                    break;
+                case PrototypeScreen.Baseline:
+                    Primary("Continue to prompt", () => Navigate(PrototypeScreen.ActionReady));
+                    break;
+                case PrototypeScreen.ActionReady:
+                    if (state.Method != PrototypeActionMethod.ArButton)
+                        Secondary("Simulate wrong tag", ShowWrongTag, state.CanSimulateWrongTag);
+                    Primary(StartActionLabel(), StartPreviewAction);
+                    break;
+                case PrototypeScreen.ActionActive:
+                    Primary(FinishActionLabel(), FinishPreviewAction);
+                    break;
+                case PrototypeScreen.Ambiguity:
+                    Secondary(RuntimeMode == MultiRoomRuntimeMode.Mock ? "Complete mock session" : "Complete session preview", StopSessionNormally);
+                    Primary(state.TransitCheckStarted ? "Finish transit-only check" : "Start transit-only check", AdvanceTransitCheck);
+                    break;
+                case PrototypeScreen.Complete:
+                    Secondary("Restart prototype", RestartPrototype);
+                    Primary("Continue to questionnaire", () => Navigate(PrototypeScreen.ComponentReference));
+                    break;
+                case PrototypeScreen.ComponentReference:
+                    Primary("Restart prototype", RestartPrototype);
+                    break;
+                default:
+                    footer.PrimaryButton.gameObject.SetActive(false);
+                    break;
+            }
+        }
+
+        private void Primary(string label, UnityAction action, bool enabled = true)
+        {
+            footer.PrimaryLabel.text = label;
+            footer.PrimaryButton.interactable = enabled;
+            SetButtonAction(footer.PrimaryButton, action);
+        }
+
+        private void Secondary(string label, UnityAction action, bool enabled = true)
+        {
+            footer.SecondaryButton.gameObject.SetActive(true);
+            footer.SecondaryLabel.text = label;
+            footer.SecondaryButton.interactable = enabled;
+            SetButtonAction(footer.SecondaryButton, action);
+        }
+
+        private void SetButtonAction(Button button, UnityAction action, MultiRoomUiCommand? explicitCommand = null)
+        {
+            if (button == null) return;
+            actions[button.GetInstanceID()] = action;
+            string method = action?.Method.Name ?? "";
+            MultiRoomUiCommand command = explicitCommand ?? (method == nameof(RunConnectionTest) ? MultiRoomUiCommand.RunConnectionTest :
+                method == nameof(RegisterCurrentArea) ? MultiRoomUiCommand.BeginNfcRegistration :
+                method == nameof(GoBack) ? MultiRoomUiCommand.GoBack :
+                method == nameof(SaveAreaAndContinue) ? MultiRoomUiCommand.SaveRegisteredSpace :
+                method == nameof(ReportMistake) ? MultiRoomUiCommand.ReportMistake :
+                method.StartsWith("Cancel", StringComparison.Ordinal) ? MultiRoomUiCommand.Cancel :
+                method == "RetryNfcTag" ? MultiRoomUiCommand.RetryNfcTag :
+                method.StartsWith("Stop", StringComparison.Ordinal) ? MultiRoomUiCommand.Stop : MultiRoomUiCommand.Continue);
+            presenter.PresentCommand(button, new MultiRoomUiIntent(command, button.GetInstanceID()));
+        }
+
+        private void SelectMethod(PrototypeActionMethod method)
+        {
+            coordinator.SelectMethod(method);
+            actionMethodService = coordinator.ActionMethodService;
+            BindCurrentScreen();
+        }
+
+        private void ContinueFromMethod()
+        {
+            Navigate(PrototypeScreen.Connection);
+        }
+
+        private void RunConnectionTest()
+        {
+            coordinator.RunConnectionTest();
+        }
+
+        private void HandlePreflightChanged(MultiRoomPreflightResult result)
+        {
+            if (RuntimeMode == MultiRoomRuntimeMode.Mock &&
+                result != null && result.State == MultiRoomPreflightState.Ready)
+                notice = "Mock connection test completed.";
+            if (state != null && state.Screen == PrototypeScreen.Connection)
+                BindCurrentScreen();
+        }
+
+        private void ContinueFromConnection()
+        {
+            if (!state.ConnectionChecked)
+                return;
+
+            pendingSpaceCount = state.Areas.Count;
+            pendingSpaceCountValid = true;
+            Navigate(PrototypeScreen.SpaceCount);
+        }
+
+        private void OnSpaceCountInputChanged(string value)
+        {
+            if (suppressInputCallbacks)
+                return;
+
+            pendingSpaceCountValid = int.TryParse(value, out int parsed) && parsed >= 1 && parsed <= maxSpaceCount;
+            if (pendingSpaceCountValid)
+                pendingSpaceCount = parsed;
+            BindSpaceCount();
+            BindFooter();
+        }
+
+        private void IncrementSpaceCount()
+        {
+            SetPendingSpaceCount(Math.Min(maxSpaceCount, pendingSpaceCountValid ? pendingSpaceCount + 1 : 1));
+        }
+
+        private void DecrementSpaceCount()
+        {
+            SetPendingSpaceCount(Math.Max(1, pendingSpaceCountValid ? pendingSpaceCount - 1 : 1));
+        }
+
+        private void SetPendingSpaceCount(int value)
+        {
+            pendingSpaceCount = value;
+            pendingSpaceCountValid = value >= 1 && value <= maxSpaceCount;
+            BindCurrentScreen();
+        }
+
+        private void ContinueFromSpaceCount()
+        {
+            if (!pendingSpaceCountValid)
+                return;
+
+            if (pendingSpaceCount != state.Areas.Count && state.HasDependentSetupData)
+            {
+                countResetModalVisible = true;
+                BindCurrentScreen();
+                return;
+            }
+
+            ApplyPendingSpaceCount();
+        }
+
+        private void ApplyPendingSpaceCount()
+        {
+            if (pendingSpaceCount != state.Areas.Count)
+                state.ConfigureSpaces(pendingSpaceCount);
+            state.RegistrationIndex = 0;
+            countResetModalVisible = false;
+            Navigate(PrototypeScreen.Registration);
+        }
+
+        private void ConfirmSpaceCountReset()
+        {
+            state.ConfigureSpaces(pendingSpaceCount);
+            coordinator.SyncNfcRegistry(true);
+            countResetModalVisible = false;
+            Navigate(PrototypeScreen.Registration);
+        }
+
+        private void CancelSpaceCountReset()
+        {
+            countResetModalVisible = false;
+            BindCurrentScreen();
+        }
+
+        private static string MethodIcon(PrototypeActionMethod method)
+        {
+            switch (method)
+            {
+                case PrototypeActionMethod.ArButton: return "AR";
+                case PrototypeActionMethod.QrCode: return "QR";
+                default: return "NFC";
+            }
+        }
+
+        private static string RegistrationInstruction(PrototypeActionMethod method)
+        {
+            switch (method)
+            {
+                case PrototypeActionMethod.ArButton:
+                    return "Confirm this space from the mock AR map.";
+                case PrototypeActionMethod.QrCode:
+                    return "Scan the assigned space code to register it.";
+                default:
+                    return "Hold the phone near the tag assigned to this space.";
+            }
+        }
+
+        // This method is only a command descriptor; the presenter forwards directly to its sink.
+        private void RegisterCurrentArea() { coordinator.BeginNfcRegistration(); }
+
+        private void OnSpaceNameChanged(string value)
+        {
+            if (suppressInputCallbacks || state.CurrentArea == null || string.IsNullOrWhiteSpace(value))
+                return;
+            state.CurrentArea.Name = value.Trim();
+        }
+
+        private void SetCurrentSpaceRole(bool isTransit)
+        {
+            if (state.CurrentArea == null)
+                return;
+            state.CurrentArea.IsTransit = isTransit;
+            if (isTransit)
+            {
+                state.CurrentArea.IsRoi = false;
+                state.CurrentArea.Group = 0;
+            }
+            BindCurrentScreen();
+        }
+
+        private void SaveAreaAndContinue()
+        {
+            if (coordinator.IsNfcDeviceValidation)
+            {
+                if (!coordinator.CanSaveNfc) return;
+                coordinator.CancelNfcOperation();
+            }
+            if (!state.CurrentArea.IsRegistered)
+                return;
+
+            if (state.RegistrationIndex + 1 < state.Areas.Count)
+            {
+                state.RegistrationIndex++;
+                BindCurrentScreen();
+            }
+            else
+            {
+                Navigate(PrototypeScreen.AreaReview);
+            }
+        }
+
+        private void AddAnotherArea()
+        {
+            if (state.Areas.Count >= maxSpaceCount)
+                return;
+            PrototypeArea area = state.AddArea();
+            // AddArea intentionally creates an unregistered area. The footer remains
+            // disabled until RegisterCurrentArea succeeds for this exact area.
+            notice = $"{area.Name} added. Register its action source before saving.";
+            Navigate(PrototypeScreen.Registration);
+        }
+
+        private enum RelationshipKind { Boundary, PassThrough, Visible }
+
+        private void ToggleRelationship(RelationshipKind kind)
+        {
+            PrototypeConnection connection = state.CurrentConnection;
+            switch (kind)
+            {
+                case RelationshipKind.Boundary:
+                    connection.DoorOrOpenBoundary = !connection.DoorOrOpenBoundary;
+                    break;
+                case RelationshipKind.PassThrough:
+                    connection.RequiredPassThrough = !connection.RequiredPassThrough;
+                    break;
+                case RelationshipKind.Visible:
+                    connection.VisibleFromEachOther = !connection.VisibleFromEachOther;
+                    break;
+            }
+            BindCurrentScreen();
+        }
+
+        private void NextConnectionPair()
+        {
+            if (state.Connections.Count == 0)
+                return;
+            state.ConnectionIndex = (state.ConnectionIndex + 1) % state.Connections.Count;
+            BindCurrentScreen();
+        }
+
+        private void ToggleWholeHome()
+        {
+            state.WholeHome = !state.WholeHome;
+            BindCurrentScreen();
+        }
+
+        private void ToggleRoi(string id)
+        {
+            if (state.WholeHome)
+                return;
+            PrototypeArea area = state.FindArea(id);
+            if (area == null || area.IsTransit)
+                return;
+            area.IsRoi = !area.IsRoi;
+            BindCurrentScreen();
+        }
+
+        private void BuildDetectionGroups()
+        {
+            if (!state.TryBuildGroups(out string error))
+            {
+                notice = error;
+                BindCurrentScreen();
+                return;
+            }
+            Navigate(PrototypeScreen.Groups);
+        }
+
+        private void StartPreviewSession()
+        {
+            if (!coordinator.TryStartPreviewSession(out string error))
+            {
+                notice = error;
+                BindCurrentScreen();
+                return;
+            }
+            sessionStoppedEarly = false;
+            BindCurrentScreen();
+        }
+
+        private void StartPreviewAction()
+        {
+            if (!coordinator.TryStartPreviewAction(out string error))
+            {
+                notice = error;
+                BindCurrentScreen();
+                return;
+            }
+            BindCurrentScreen();
+        }
+
+        private void FinishPreviewAction()
+        {
+            if (!coordinator.TryFinishPreviewAction(out string error))
+            {
+                notice = error;
+                BindCurrentScreen();
+                return;
+            }
+            BindCurrentScreen();
+        }
+
+        private void ShowWrongTag()
+        {
+            if (!state.CanSimulateWrongTag)
+                return;
+            state.RecoveryReturnScreen = PrototypeScreen.ActionReady;
+            Navigate(PrototypeScreen.WrongTag);
+        }
+
+        private void ReturnFromWrongTag()
+        {
+            Navigate(state.RecoveryReturnScreen);
+        }
+
+        private void ReportMistake()
+        {
+            coordinator.ReportPreviewMistake();
+            notice = RuntimeMode == MultiRoomRuntimeMode.Mock
+                ? "Mistake recorded in mock state. The current step was restarted."
+                : "Mistake reporting is not production-wired in this build.";
+            BindCurrentScreen();
+        }
+
+        private void AdvanceTransitCheck()
+        {
+            if (!state.TransitCheckStarted)
+            {
+                state.TransitCheckStarted = true;
+                BindCurrentScreen();
+                return;
+            }
+
+            state.CompleteCurrentAction();
+            BindCurrentScreen();
+        }
+
+        private void StopSessionNormally()
+        {
+            sessionStoppedEarly = false;
+            coordinator.StopPreviewSession();
+            BindCurrentScreen();
+        }
+
+        private void StopSessionEarly()
+        {
+            sessionStoppedEarly = true;
+            coordinator.StopPreviewSession();
+            BindCurrentScreen();
+        }
+
+        private void RestartPrototype()
+        {
+            coordinator.ResetStudyState();
+            pendingSpaceCount = state.Areas.Count;
+            pendingSpaceCountValid = true;
+            countResetModalVisible = false;
+            actionMethodService = coordinator.ActionMethodService;
+            sessionStoppedEarly = false;
+            notice = string.Empty;
+            BindCurrentScreen();
+        }
+
+        private void Navigate(PrototypeScreen screen)
+        {
+            if (!hasBoundScreen || state.Screen != screen)
+                resetScrollToTopRequested = true;
+            coordinator.NavigateTo(screen);
+            BindCurrentScreen();
+        }
+
+        private void GoBack()
+        {
+            if (coordinator.IsNfcDeviceValidation && state.Screen == PrototypeScreen.Registration)
+                coordinator.CancelNfcOperation();
+            PrototypeScreen destination = state.Screen switch
+            {
+                PrototypeScreen.Method => PrototypeScreen.Welcome,
+                PrototypeScreen.Connection => PrototypeScreen.Method,
+                PrototypeScreen.SpaceCount => PrototypeScreen.Connection,
+                PrototypeScreen.Registration => state.RegistrationIndex > 0
+                    ? PrototypeScreen.Registration
+                    : PrototypeScreen.SpaceCount,
+                PrototypeScreen.AreaReview => PrototypeScreen.Registration,
+                PrototypeScreen.Connections => PrototypeScreen.AreaReview,
+                PrototypeScreen.RoiSelection => PrototypeScreen.Connections,
+                PrototypeScreen.Groups => PrototypeScreen.RoiSelection,
+                PrototypeScreen.Readiness => PrototypeScreen.Groups,
+                PrototypeScreen.ComponentReference => PrototypeScreen.Complete,
+                _ => state.Screen
+            };
+
+            if (state.Screen == PrototypeScreen.Registration && state.RegistrationIndex > 0)
+                state.RegistrationIndex--;
+            else if (state.Screen == PrototypeScreen.AreaReview)
+                state.RegistrationIndex = Math.Max(0, state.Areas.Count - 1);
+            if (destination == PrototypeScreen.SpaceCount)
+            {
+                pendingSpaceCount = state.Areas.Count;
+                pendingSpaceCountValid = true;
+            }
+            Navigate(destination);
+        }
+
+        private string StartActionLabel()
+        {
+            if (RuntimeMode == MultiRoomRuntimeMode.Production)
+                return "Action method not wired";
+            return state.Method switch
+            {
+                PrototypeActionMethod.ArButton => "Start Action",
+                PrototypeActionMethod.QrCode => "Scan mock start code",
+                _ => "Tap mock start tag"
+            };
+        }
+
+        private string FinishActionLabel()
+        {
+            if (RuntimeMode == MultiRoomRuntimeMode.Production)
+                return "Action method not wired";
+            return state.Method switch
+            {
+                PrototypeActionMethod.ArButton => "Action Finished",
+                PrototypeActionMethod.QrCode => "Scan same code to finish",
+                _ => "Tap same tag to finish"
+            };
+        }
+
+        private void SetText(PrototypeScreen screen, string id, string value)
+        {
+            if (TryElement(screen, id, out MultiRoomPrototypeElementReference element) && element.Text != null)
+                element.Text.text = value;
+        }
+
+        private void SetElementHeight(PrototypeScreen screen, string id, float height)
+        {
+            if (!TryElement(screen, id, out MultiRoomPrototypeElementReference element) || element.Target == null)
+                return;
+            LayoutElement layout = element.Target.GetComponent<LayoutElement>();
+            if (layout == null && element.Target.transform.parent != null)
+                layout = element.Target.transform.parent.GetComponent<LayoutElement>();
+            if (layout == null)
+                return;
+            layout.minHeight = height;
+            layout.preferredHeight = height;
+            layout.flexibleHeight = 0f;
+            if (element.Text != null && element.Text.gameObject != element.Target)
+            {
+                LayoutElement textLayout = element.Text.GetComponent<LayoutElement>();
+                if (textLayout != null)
+                {
+                    float textHeight = Mathf.Max(0f, height - 44f);
+                    textLayout.minHeight = textHeight;
+                    textLayout.preferredHeight = textHeight;
+                    textLayout.flexibleHeight = 0f;
+                }
+            }
+        }
+
+        private void SetTarget(PrototypeScreen screen, string id, bool active)
+        {
+            if (TryElement(screen, id, out MultiRoomPrototypeElementReference element) && element.Target != null)
+                element.Target.SetActive(active);
+        }
+
+        private void SetSelected(PrototypeScreen screen, string id, bool selected)
+        {
+            if (!TryElement(screen, id, out MultiRoomPrototypeElementReference element))
+                return;
+            if (element.Image != null)
+                element.Image.color = element.FillImage != null
+                    ? selected ? Hex("7061F2") : Hex("DDE1EC")
+                    : selected ? Hex("F0EDFF") : Color.white;
+            if (element.FillImage != null)
+                element.FillImage.color = selected ? Hex("F5F3FF") : Color.white;
+            if (element.Text != null)
+                element.Text.color = Hex("17192B");
+            if (element.SelectedIndicator != null)
+                element.SelectedIndicator.SetActive(selected);
+            if (element.SelectedCaption != null)
+                element.SelectedCaption.gameObject.SetActive(selected);
+        }
+
+        private bool TryElement(PrototypeScreen screen, string id, out MultiRoomPrototypeElementReference element)
+        {
+            element = null;
+            return screenLookup.TryGetValue(screen, out MultiRoomPrototypeScreenView view) &&
+                   view.TryElement(id, out element);
+        }
+
+        private static int SetupStep(PrototypeScreen screen)
+        {
+            return screen switch
+            {
+                PrototypeScreen.Method => 1,
+                PrototypeScreen.Connection => 2,
+                PrototypeScreen.SpaceCount => 3,
+                PrototypeScreen.Registration => 3,
+                PrototypeScreen.AreaReview => 3,
+                PrototypeScreen.Connections => 4,
+                PrototypeScreen.RoiSelection => 5,
+                PrototypeScreen.Groups => 6,
+                PrototypeScreen.Readiness => 7,
+                _ => 7
+            };
+        }
+
+        private static bool IsLiveScreen(PrototypeScreen screen)
+        {
+            return screen == PrototypeScreen.Baseline ||
+                   screen == PrototypeScreen.ActionReady ||
+                   screen == PrototypeScreen.ActionActive ||
+                   screen == PrototypeScreen.WrongTag ||
+                   screen == PrototypeScreen.Ambiguity ||
+                   screen == PrototypeScreen.Complete;
+        }
+
+        private static Color Hex(string value)
+        {
+            return ColorUtility.TryParseHtmlString("#" + value, out Color color) ? color : Color.white;
+        }
+    }
+}

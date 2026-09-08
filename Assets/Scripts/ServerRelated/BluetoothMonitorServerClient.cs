@@ -280,9 +280,16 @@ public class BluetoothMonitorServerClient : MonoBehaviour
         yield return SendRequest(RfcommDebugProtocol.Health(ReadToken()), (ok, msg, _) => cb?.Invoke(ok, msg), 30f);
     }
 
-    public IEnumerator ServerInfo(Action<bool, string> cb)
+    public IEnumerator ServerInfo(Action<bool, string> cb, Action<string> requestCreated = null,
+        Action<string, string> responseReceived = null)
     {
-        yield return SendRequest(RfcommDebugProtocol.ServerInfo(ReadToken()), (ok, msg, _) => cb?.Invoke(ok, msg), 30f);
+        var request = RfcommDebugProtocol.ServerInfo(ReadToken());
+        requestCreated?.Invoke(request.Id);
+        yield return SendRequest(request, (ok, msg, response) =>
+        {
+            responseReceived?.Invoke(response?.Id ?? "", response?.Operation ?? "");
+            cb?.Invoke(ok, msg);
+        }, 30f);
     }
 
     public IEnumerator Ping(Action<bool, string> cb)
@@ -325,12 +332,16 @@ public class BluetoothMonitorServerClient : MonoBehaviour
         yield return StartSniffing(cb, interfaceName);
     }
 
-    public IEnumerator SnifferStatus(Action<bool, string> cb)
+    public IEnumerator SnifferStatus(Action<bool, string> cb, Action<string> requestCreated = null,
+        Action<string, string> responseReceived = null)
     {
+        var request = RfcommDebugProtocol.SnifferStatus(ReadToken());
+        requestCreated?.Invoke(request.Id);
         yield return SendRequest(
-            RfcommDebugProtocol.SnifferStatus(ReadToken()),
+            request,
             (ok, msg, response) =>
             {
+                responseReceived?.Invoke(response?.Id ?? "", response?.Operation ?? "");
                 if (ok && response != null
                     && RfcommResponse.TryGetLongField(response.RawJson, "sniffer_t0_unix_ms", out long t0))
                 {

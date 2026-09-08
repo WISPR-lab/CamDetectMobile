@@ -1,0 +1,18 @@
+{
+  "id": "fixture_upload_action",
+  "op": "multiroom.session.upload_action",
+  "ok": true,
+  "status": 200,
+  "error": null,
+  "body": {
+    "schema_version": 2,
+    "session_id": "mr2_fixture",
+    "upload_id": "upload_01",
+    "sample_start_index": 0,
+    "sample_count": 6,
+    "channel_count": 2,
+    "binary_sha256": "d0287fde92ed5a0fd9b93e3a3dd245193db1d3f5b49c97972d85ee5384984815",
+    "stored": true,
+    "idempotent_replay": false
+  }
+}
