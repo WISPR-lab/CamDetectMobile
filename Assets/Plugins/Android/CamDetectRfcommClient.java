@@ -46,14 +46,14 @@ public final class CamDetectRfcommClient {
 
     public static boolean hasBluetoothSupport() {
         boolean supported = BluetoothAdapter.getDefaultAdapter() != null;
-        Log.i(TAG, "hasBluetoothSupport=" + supported);
+        logInfo("hasBluetoothSupport=" + supported);
         return supported;
     }
 
     public static boolean hasRequiredPermissions() {
         Activity activity = UnityPlayer.currentActivity;
         if (activity == null) {
-            Log.i(TAG, "hasRequiredPermissions=false activity=null");
+            logInfo("hasRequiredPermissions=false activity=null");
             return false;
         }
 
@@ -63,7 +63,7 @@ public final class CamDetectRfcommClient {
                     == PackageManager.PERMISSION_GRANTED;
         }
 
-        Log.i(TAG, "hasRequiredPermissions=" + granted + " sdk=" + Build.VERSION.SDK_INT);
+        logInfo("hasRequiredPermissions=" + granted + " sdk=" + Build.VERSION.SDK_INT);
         return granted;
     }
 
@@ -136,7 +136,7 @@ public final class CamDetectRfcommClient {
         try {
             socketConnected = localSocket != null && localSocket.isConnected();
         } catch (Throwable ex) {
-            Log.i(TAG, "getDebugState socket.isConnected diagnostic failed: " + ex.getMessage());
+            logInfo("getDebugState socket.isConnected diagnostic failed: " + ex.getMessage());
         }
 
         return "connected=" + (running && localSocket != null && outputStream != null)
@@ -332,7 +332,7 @@ public final class CamDetectRfcommClient {
     private static boolean hasBluetoothScanPermission() {
         Activity activity = UnityPlayer.currentActivity;
         if (activity == null) {
-            Log.i(TAG, "hasBluetoothScanPermission=false activity=null");
+            logInfo("hasBluetoothScanPermission=false activity=null");
             return false;
         }
 
@@ -342,7 +342,7 @@ public final class CamDetectRfcommClient {
 
         boolean granted = activity.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
                 == PackageManager.PERMISSION_GRANTED;
-        Log.i(TAG, "hasBluetoothScanPermission=" + granted + " sdk=" + Build.VERSION.SDK_INT);
+        logInfo("hasBluetoothScanPermission=" + granted + " sdk=" + Build.VERSION.SDK_INT);
         return granted;
     }
 
@@ -388,14 +388,14 @@ public final class CamDetectRfcommClient {
                 if (running) {
                     logError("readLoop EOF: RFCOMM connection closed by remote peer.", ex);
                 } else {
-                    Log.i(TAG, "readLoop EOF after local close: " + ex.getMessage());
+                    logInfo("readLoop EOF after local close: " + ex.getMessage());
                 }
                 break;
             } catch (Throwable ex) {
                 if (running) {
                     logError("RFCOMM read error.", ex);
                 } else {
-                    Log.i(TAG, "readLoop stopped after local close: " + ex.getMessage());
+                    logInfo("readLoop stopped after local close: " + ex.getMessage());
                 }
                 break;
             }
@@ -414,7 +414,7 @@ public final class CamDetectRfcommClient {
         try {
             socketConnected = localSocket != null && localSocket.isConnected();
         } catch (Throwable ex) {
-            Log.i(TAG, "socket.isConnected diagnostic failed: " + ex.getMessage());
+            logInfo("socket.isConnected diagnostic failed: " + ex.getMessage());
         }
 
         logStatus("sendFrameBlocking start id=" + safeString(requestId)
@@ -581,12 +581,25 @@ public final class CamDetectRfcommClient {
                 ((BluetoothSocket) closeable).close();
             }
         } catch (Throwable ex) {
-            Log.i(TAG, "closeQuietly ignored exception: " + ex.getMessage());
+            logInfo("closeQuietly ignored exception: " + ex.getMessage());
         }
     }
 
+    private static void logInfo(String message) {
+        Log.i(TAG, sanitizeDiagnostic(message));
+    }
+
+    private static String sanitizeDiagnostic(String message) {
+        if (message == null) {
+            return "";
+        }
+        return message
+                .replaceAll("(?i)(?:[0-9a-f]{2}:){4}([0-9a-f]{2}:[0-9a-f]{2})(?![0-9a-f])", "**:**:**:**:$1")
+                .replaceAll("(?i)(?:[0-9a-f]{2}_){4}([0-9a-f]{2}_[0-9a-f]{2})(?![0-9a-f])", "**_**_**_**_$1");
+    }
+
     private static void logStatus(String message) {
-        Log.i(TAG, message == null ? "" : message);
+        logInfo(message);
         sendStatus(message);
     }
 
@@ -594,25 +607,15 @@ public final class CamDetectRfcommClient {
         String detail = message == null ? "Unknown RFCOMM error." : message;
         if (throwable != null) {
             detail += " " + throwable.getClass().getSimpleName() + ": " + throwable.getMessage();
-            Log.e(TAG, message, throwable);
-        } else {
-            Log.e(TAG, detail);
         }
+        // Do not pass Throwable to Android logging: nested messages/causes may contain device paths.
+        Log.e(TAG, sanitizeDiagnostic(detail));
         sendError(detail);
     }
 
     private static String shortJsonPreview(String json) {
-        if (json == null) {
-            return "null";
-        }
-
-        String compact = json.replace('\n', ' ').replace('\r', ' ');
-        compact = compact.replaceAll("\"token\"\\s*:\\s*\"[^\"]*\"", "\"token\":\"<redacted>\"");
-        if (compact.length() > 200) {
-            return compact.substring(0, 200) + "...";
-        }
-
-        return compact;
+        // Correlation and frame sizes are logged separately; payload previews can expose tokens or UIDs.
+        return json == null ? "null" : "<payload omitted>";
     }
 
     private static int safeLength(String value) {
@@ -679,13 +682,16 @@ public final class CamDetectRfcommClient {
     private static void sendUnity(String methodName, String message) {
         String target = unityGameObjectName;
         if (target == null || target.isEmpty()) {
-            Log.i(TAG, "UnitySendMessage skipped. target empty method=" + methodName + " message=" + message);
+            logInfo("UnitySendMessage skipped. target empty method=" + methodName + " messageChars=" + safeLength(message));
             return;
         }
 
-        Log.i(TAG, "UnitySendMessage target=" + target
+        logInfo("UnitySendMessage target=" + target
                 + " method=" + methodName
                 + " messageChars=" + safeLength(message));
-        UnityPlayer.UnitySendMessage(target, methodName, message == null ? "" : message);
+        // Protocol responses must remain byte-for-byte intact for existing correlation/parsing.
+        String deliveredMessage = "OnBtMessage".equals(methodName)
+                ? safeString(message) : sanitizeDiagnostic(message);
+        UnityPlayer.UnitySendMessage(target, methodName, deliveredMessage);
     }
 }

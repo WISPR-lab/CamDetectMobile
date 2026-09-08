@@ -42,6 +42,7 @@ namespace CamDetect.MultiRoomPrototype
         public string SnifferStatusResponseId { get; set; } = "";
         public bool ProtocolV2Supported { get; set; }
         public bool CaptureWithoutAnalysisSupported { get; set; }
+        public bool CaptureOnly { get; set; }
         public string Service { get; set; } = "";
         public string Uuid { get; set; } = "";
         public string Protocol { get; set; } = "";

@@ -197,7 +197,7 @@ namespace CamDetect.MultiRoomPrototype
             if (!paused || !initialized || !UsesProductionNfc) return;
             AbortNfc("app_paused_during_action");
             InvalidateActivePreflight(false);
-            ApplyPreflight(MultiRoomPreflightResult.ConnectionLost("Application paused; repeat preflight."));
+            ApplyPreflight(MultiRoomPreflightResult.ConnectionLost("Application paused; repeat preflight."), false);
             state.Screen = IsNfcCaptureValidation && CaptureSession?.HasRecovery == true ? PrototypeScreen.Readiness : PrototypeScreen.Connection; DeviceChanged?.Invoke();
         }
         private void TickNfc()

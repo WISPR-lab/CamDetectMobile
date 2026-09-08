@@ -26,7 +26,10 @@ namespace CamDetect.MultiRoomPrototype.Tests
     {
         public readonly List<CaptureWireRequest> Requests = new();
         public readonly Dictionary<string, CaptureWireRequest> Uploads = new(), Batches = new();
-        public bool V2 = true, WithoutAnalysis = true, Running, FailStart, FailCreate;
+        public bool V2 = true, WithoutAnalysis = true, CaptureOnly = true, OwnershipVerified = true, Running, FailStart, FailCreate, BackendFailed, DeferCleanup;
+        public string StatusOverride;
+        public int CancelCount;
+        public readonly Queue<Action> Cleanup = new();
         public string HoldOperation, DropOperation, TerminalState = "created";
         public Action Release;
         public JObject Manifest, Terminal;
@@ -37,10 +40,13 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             var b = (JObject)Fixture("server_info")["body"];
             if (!V2) b.Remove("multiroom_protocol_versions");
-            b["sniffer_start_without_analysis"] = WithoutAnalysis;
+            b["sniffer_start_without_analysis"] = WithoutAnalysis; b["capture_only"] = CaptureOnly;
             return b;
         }
-        public void Cancel() { }
+        public void Cancel() { CancelCount++; }
+        public void SendCleanup(CaptureWireRequest request, Action<string> response)
+        { if (DeferCleanup) Cleanup.Enqueue(() => Send(request, response)); else Send(request, response); }
+        public void FlushCleanup() { while (Cleanup.Count > 0) Cleanup.Dequeue()(); }
         public void Send(CaptureWireRequest request, Action<string> response)
         {
             Requests.Add(request);
@@ -58,9 +64,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
             if (!failed) switch (r.Operation)
             {
                 case "server_info": result = Info(); break;
-                case "sniffer.status": result["status"] = Running ? "running" : "stopped"; break;
-                case "sniffer.start": Running = true; result["status"] = "running"; result["sniffer_t0_unix_ms"] = 1000000L; break;
-                case "sniffer.stop": Running = false; result["status"] = "stopped"; break;
+                case "sniffer.status": result["status"] = StatusOverride ?? (Running && !BackendFailed ? "running" : "stopped"); result["capture_ready"] = Running && !BackendFailed; result["ownership_verified"] = OwnershipVerified; result["capture_ended_unexpectedly"] = BackendFailed; break;
+                case "sniffer.start": Running = true; result["status"] = "running"; result["sniffer_t0_unix_ms"] = 1000000L; result["capture_ready"] = true; result["ownership_verified"] = true; break;
+                case "sniffer.stop": Running = false; StatusOverride = null; result["status"] = "stopped"; result["capture_ended_unexpectedly"] = BackendFailed; break;
                 case "multiroom.session.create":
                     if (Manifest != null) Assert.IsTrue(JToken.DeepEquals(Manifest, b), "Create retry mutated its manifest.");
                     Manifest = (JObject)b.DeepClone(); MapHash = MultiRoomProtocolV2Validation.ChannelMapHash((JArray)b["channel_map"]);

@@ -42,6 +42,7 @@ public sealed class MultiRoomProductionSessionService : MonoBehaviour, IMultiRoo
         public Transport(MultiRoomProductionSessionService owner, BluetoothMonitorServerClient server) { this.owner = owner; this.server = server; }
         public void Send(CaptureWireRequest request, Action<string> response)
         { current = owner.StartCoroutine(server.SendCaptureValidationRequest(request, response)); }
+        public void SendCleanup(CaptureWireRequest request, Action<string> response) => server.SendCaptureCleanupRequest(request, response);
         public void Cancel() { if (current != null) owner.StopCoroutine(current); current = null; }
     }
 }

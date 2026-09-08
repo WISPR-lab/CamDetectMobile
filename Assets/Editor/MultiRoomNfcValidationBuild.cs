@@ -140,7 +140,7 @@ public sealed class MultiRoomNfcValidationBuild : IProcessSceneWithReport
             if (serialized.FindProperty("serverClient").objectReferenceValue == null || serialized.FindProperty("rfcommClient").objectReferenceValue == null) errors.Add("Production RFCOMM client references are required.");
         }
         if (captureBuild)
-            foreach (string file in new[] { "Assets/Scripts/MultiRoomPrototype/MultiRoomCaptureSession.cs", "Assets/Scripts/MultiRoomPrototype/MultiRoomCaptureOutbox.cs", "Assets/Scripts/MultiRoomStudy/MultiRoomProductionSessionService.cs" })
+            foreach (string file in new[] { "Assets/Scripts/MultiRoomPrototype/MultiRoomCaptureSession.cs", "Assets/Scripts/MultiRoomPrototype/MultiRoomCaptureSafety.cs", "Assets/Scripts/MultiRoomPrototype/MultiRoomCaptureOutbox.cs", "Assets/Scripts/MultiRoomStudy/MultiRoomProductionSessionService.cs" })
                 foreach (string forbidden in new[] { "\"session.create\"", "\"session.upload_action\"", "\"session.analyze\"", "\"session.results\"", "\"multiroom.session.analyze\"", "\"multiroom.session.results\"", "\"analysis.warmup\"" })
                     if (File.ReadAllText(file).Contains(forbidden)) errors.Add("Forbidden capture runtime operation in " + file);
         if (errors.Count == 0) ValidateParticipantText(coordinators[0], errors);

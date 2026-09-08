@@ -16,7 +16,8 @@ namespace CamDetect.MultiRoomPrototype
         public int CaptureRepetitions => Mathf.Clamp(captureValidationRepetitions, 1, 4);
         public bool CaptureV2Supported => (productionConnectionService as IMultiRoomPreflightDiagnostics)?.Evidence.ProtocolV2Supported == true;
         public bool CaptureWithoutAnalysisSupported => (productionConnectionService as IMultiRoomPreflightDiagnostics)?.Evidence.CaptureWithoutAnalysisSupported == true;
-        public bool CanStartCapture => IsNfcCaptureValidation && CanStartNfcTest && CaptureV2Supported && CaptureWithoutAnalysisSupported && !state.ActionActive && CaptureSession != null && !CaptureSession.HasRecovery;
+        public bool CaptureOnly => (productionConnectionService as IMultiRoomPreflightDiagnostics)?.Evidence.CaptureOnly == true;
+        public bool CanStartCapture => IsNfcCaptureValidation && CanStartNfcTest && CaptureV2Supported && CaptureWithoutAnalysisSupported && CaptureOnly && !state.ActionActive && CaptureSession != null && !CaptureSession.HasRecovery;
         public string DetectedNfcSpaceId => IsNfcCaptureValidation && state.Screen == PrototypeScreen.WrongTag ? captureDetectedSpace : nfc?.Machine.DetectedId;
 
         public void ConfigureCaptureValidation(MonoBehaviour service, int repetitions = 1)
@@ -118,6 +119,7 @@ namespace CamDetect.MultiRoomPrototype
             { CaptureContext(); CancelNfcOperation(); deviceRunning = false; state.ActionActive = false; captureSession.Finish(true); }
             else if (captureSession.Phase == CapturePhase.Recovery) captureSession.Recover(true);
         }
+        public void StopCaptureSafely() { captureSession?.StopCaptureSafely(); RefreshPresentation(); }
         public void ResumeCaptureSynchronization() { captureSession?.Recover(false); RefreshPresentation(); }
         public void AbortCaptureRecovery() { captureSession?.Recover(true); RefreshPresentation(); }
         private bool AllowCaptureNavigation(PrototypeScreen destination)

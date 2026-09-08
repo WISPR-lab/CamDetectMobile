@@ -1,5 +1,13 @@
 # Production command ownership, NFC acknowledgement, and attested installation
 
+> Historical snapshot: this report records the earlier `NfcDeviceValidation`
+> repair and builds through `20260908T005844Z-eb41d500`. Its source-preservation,
+> test-count, local-only and artifact claims describe that increment, not the
+> current capture implementation. The sole recommended procedure for current
+> device testing and recovery is the
+> [NFC session and capture validation guide](nfc-session-capture-validation.md).
+> Do not use the older APK, menu or installation command below for capture testing.
+
 ## Physical failure and demonstrated root cause
 
 The physical test reported by the user **failed**. The phone displayed Bluetooth Connected, Detection server Ready, Wi-Fi sniffer Attached, and Network capture Starts with Detection. Run connection test appeared to succeed without a demonstrated Raspberry Pi response. Registration displayed **WAITING FOR MOCK TAG**. Scanning a real tag opened Android's **New tag collected / Empty tag** page and did not register it in CamDetect. These observations remain failures; earlier source checks, isolated tests, and APK inspection did not establish the installed button path.
@@ -124,9 +132,9 @@ The b746791a physical failure showed Android redispatching a held tag immediatel
 
 Android's ignore API suppresses the same tag while it remains in range; 1000 ms is the minimum removal interval before redispatch, not a delayed registration or a fixed period of continued reading. A false return means the tag is no longer available to ignore. Different tags or random UIDs have documented limits, so physical evidence is still required. The existing one-room reader/NDEF methods remain unchanged. [Android NfcAdapter.ignore reference](https://developer.android.com/reference/android/nfc/NfcAdapter#ignore(android.nfc.Tag,%20int,%20android.nfc.NfcAdapter.OnTagRemovedListener,%20android.os.Handler)).
 
-## Dedicated build and installation attestation
+## Historical build and installation attestation
 
-Use Unity **2022.3.37f1**, **CamDetect > Multi-Room > Build NFC Validation Development APK**. Ordinary Unity **Build And Run must not be used for validation**: its ordinary Build Settings can launch the accepted mock prototype.
+This earlier stage used Unity **2022.3.37f1** and **CamDetect > Multi-Room > Build NFC Validation Development APK**. The archived command and paths below identify that artifact only. Current capture testing uses the dedicated **Build NFC Capture Validation APK** command and capture installer in the [current guide](nfc-session-capture-validation.md). Ordinary Unity Build And Run can launch the mock prototype and is unsuitable for either validation stage.
 
 `Assets/Editor/MultiRoomNfcValidationBuild.cs` validates source mode/stage/ownership and supplies only MultiRoomStudy to a Development Android APK build. It generates a timestamp plus random build ID, requires the current Git short commit, temporarily sets label **CamDetect NFC Validation**, version `nfc-validation-<build-id>`, and a verifiable versionCode. Product/version/code and APK/AAB setting are restored in finally, including failure. Ordinary Build Settings are untouched. Serialized inactive ProductionServices are activated by the owner before the validator checks their runtime hierarchy readiness.
 
@@ -208,7 +216,7 @@ The final artifact's installed identity, real Pi response, acknowledged native a
 
 ## Final preservation checks and changed-file inventory
 
-No runtime calls were introduced for session creation, protocol-v2 operations, capture start/stop, action/event upload, finalize/abort, analysis or results. Existing local NFC action validation stays local. Connection work uses existing read-only preflight; registration stays local. Session/capture/upload/analysis runtime wiring is future work.
+At the historical increment documented here, no session creation, protocol-v2, capture start/stop, upload or terminal runtime calls were introduced; its NFC action validation and registration stayed local. The later `NfcSessionCaptureValidation` stage now wires create/capture/matrix/event/terminal operations and durable recovery. Analysis and results remain unwired. Follow the [current guide](nfc-session-capture-validation.md), including capture-only gateway startup and independently verified capture shutdown.
 
 Production participant commands resolve to the sole production owner with no mock fallback; Prototype keeps its separate mock owner. Final protected-source comparison: All 82 nonignored detection-server files and file inventory match task-start bytes. Protected one-room files, RpiIntegration scene, RFCOMM Java client and protocol source match task-start SHA-256. Study scene itself is byte-identical. Ordinary PlayerSettings, Build Settings, OpenXR settings and fallback font restored to their task-start copies.
 

@@ -8,7 +8,7 @@ using Newtonsoft.Json.Linq;
 namespace CamDetect.MultiRoomPrototype
 {
     /// <summary>One serialized production transaction queue, independent of Unity and NFC hardware.</summary>
-    public sealed class MultiRoomCaptureSession
+    public sealed partial class MultiRoomCaptureSession
     {
         private readonly IMultiRoomCaptureTransport transport;
         private readonly ICaptureOutbox outbox;
@@ -28,7 +28,7 @@ namespace CamDetect.MultiRoomPrototype
         public string ErrorCode { get; private set; } = "";
         public bool HasRecovery => loadFailed || record != null;
         public bool IsActive => Phase == CapturePhase.Active;
-        public bool CaptureMayBeRunning => record?.capture_may_be_running == true;
+        public bool CaptureMayBeRunning => (loadFailed && !SafetyCaptureStopped) || record?.capture_may_be_running == true;
         public bool Syncing => inFlight != null || record?.pending.Count > 0;
         public int PendingCount => record?.pending.Count ?? 0;
         public int AcknowledgedChunks => record?.receipts.Count ?? acknowledgedChunks;
@@ -42,7 +42,7 @@ namespace CamDetect.MultiRoomPrototype
             try { record = outbox.Load(); Phase = record == null ? CapturePhase.Idle : CapturePhase.RecoveringServer;
                 recovering = inspectionOnly = record != null;
                 if (record != null) { round = record.round_index; repetition = record.repetition_index; action = record.action_index; retry = record.retry_index; } }
-            catch (Exception) { loadFailed = true; Phase = CapturePhase.Recovery; ErrorCode = "OUTBOX_UNREADABLE"; }
+            catch (Exception) { loadFailed = metadataUnreadable = true; Phase = CapturePhase.Recovery; ErrorCode = "OUTBOX_UNREADABLE"; }
         }
         public bool TryStart(MultiRoomPrototypeState state, int repetitions, string buildId, string commit = "editor")
         {
@@ -90,6 +90,7 @@ namespace CamDetect.MultiRoomPrototype
         private void SetActiveCore(string spaceId)
         {
             if (!IsActive && spaceId != null) return;
+            if (IsActive && !EnsureSamplingContinuity()) return;
             Vectors.SetActive(spaceId, clock());
             CollectSamples();
         }
@@ -115,24 +116,27 @@ namespace CamDetect.MultiRoomPrototype
         private void ActionCompletedCore()
         {
             if (!IsActive) return;
+            if (!EnsureSamplingContinuity()) return;
             record.completed_actions++;
             CollectSamples(); QueueAll(); Save(); Changed?.Invoke();
         }
         private void FinishCore(bool stopped)
         {
             if (!IsActive) return;
+            if (!EnsureSamplingContinuity()) return;
             Vectors.RecordFinalZero(clock()); CollectSamples();
             record.terminal_intent = stopped ? "stopped" : "completed";
             record.terminal_unix_ms = utc();
             ObserveCore(stopped ? "device_test_stopped" : "session_completed");
             QueueAll(); Save();
             // An already-sent request finishes or times out before this queue sends stop.
-            SetPhase(CapturePhase.StoppingCapture);
+            BeginSafeStop(false, true);
         }
         private void InterruptCore(string reason)
         {
             if (record == null || loadFailed) return;
-            if (IsActive) { Vectors.RecordFinalZero(clock()); CollectSamples(); }
+            if (safetyBusy) { Vectors.StopWithoutSampling(); return; }
+            if (IsActive) { if (!EnsureSamplingContinuity()) return; Vectors.RecordFinalZero(clock()); CollectSamples(); }
             else Vectors.Stop(clock());
             if (string.IsNullOrEmpty(record.terminal_intent))
             { record.terminal_intent = "aborted"; record.abort_reason = reason == "connection_lost" ? "connection_lost" : "app_error"; record.terminal_unix_ms = utc(); }
@@ -141,7 +145,8 @@ namespace CamDetect.MultiRoomPrototype
             QueueAll(); Save();
             generation++; inFlight = null; transport.Cancel();
             ErrorCode = reason == "connection_lost" ? "CONNECTION_LOST_CAPTURE_UNCONFIRMED" : "CAPTURE_RECOVERY_REQUIRED";
-            SetPhase(reason != "connection_lost" && !record.terminal_sent && !string.IsNullOrEmpty(record.server_session_id) ? CapturePhase.StoppingCapture : CapturePhase.Recovery);
+            if (reason != "connection_lost" && !record.terminal_sent && !string.IsNullOrEmpty(record.server_session_id)) BeginSafeStop(false);
+            else SetPhase(CapturePhase.Recovery);
         }
         public bool Recover(bool abort)
         {
@@ -156,9 +161,10 @@ namespace CamDetect.MultiRoomPrototype
         }
         public void Tick()
         {
+            if (safetyBusy) { if (clock() >= safetyDeadline) SafetyFailed(); return; }
             if (IsActive)
             {
-                try { if (clock() >= recordingStart + Vectors.Samples.Count + 1) { InterruptCore("sampling_gap"); return; } Vectors.Tick(clock()); CollectSamples(); } catch (Exception) { PreserveFailure("OUTBOX_WRITE_FAILED"); return; }
+                try { if (!EnsureSamplingContinuity()) return; Vectors.Tick(clock()); CollectSamples(); } catch (Exception) { PreserveFailure("OUTBOX_WRITE_FAILED"); return; }
                 if (Vectors.Samples.Count >= MaximumSamples || clock() - recordingStart >= 3600 || record.pending.Count >= 120)
                 { Interrupt("memory_bound"); return; }
             }
@@ -178,7 +184,7 @@ namespace CamDetect.MultiRoomPrototype
                 case CapturePhase.RecoveringServer:
                     Send(CaptureWireRequest.Control("server_info", utc()), body =>
                     {
-                        if (!MultiRoomCaptureProtocol.SupportsV2(body.ToString()) || (!recovering && !MultiRoomCaptureProtocol.SupportsCaptureWithoutAnalysis(body.ToString())) || (int?)body["multiroom_max_spaces"] < record.manifest.spaces.Length || (string)body["service"] != "CamDetectRfcommDebug" ||
+                        if (!MultiRoomCaptureProtocol.SupportsV2(body.ToString()) || (!recovering && (!MultiRoomCaptureProtocol.SupportsCaptureWithoutAnalysis(body.ToString()) || !MultiRoomCaptureProtocol.IsCaptureOnly(body.ToString()))) || (int?)body["multiroom_max_spaces"] < record.manifest.spaces.Length || (string)body["service"] != "CamDetectRfcommDebug" ||
                             (string)body["uuid"] != "8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21" ||
                             (string)body["protocol"] != "uint32_be_json_len + uint32_be_binary_len + json + binary")
                         { if (recovering) PreserveFailure("V2_UNSUPPORTED"); else FailBeforeCreate("V2_UNSUPPORTED"); return; }
@@ -187,7 +193,7 @@ namespace CamDetect.MultiRoomPrototype
                 case CapturePhase.CheckingCapture:
                     Send(CaptureWireRequest.Control("sniffer.status", utc()), body =>
                     {
-                        if ((string)body["status"] != "stopped") { FailBeforeCreate("CAPTURE_NOT_STOPPED"); return; }
+                        if (!IsCaptureStopped(body)) { FailBeforeCreate("CAPTURE_NOT_STOPPED"); return; }
                         Save(); SetPhase(CapturePhase.CreatingSession);
                     }); break;
                 case CapturePhase.CreatingSession:
@@ -202,26 +208,26 @@ namespace CamDetect.MultiRoomPrototype
                     record.capture_may_be_running = true; Save();
                     Send(CaptureWireRequest.Control("sniffer.start", utc()), body =>
                     {
-                        if ((string)body["status"] != "running" || body["sniffer_t0_unix_ms"]?.Type != JTokenType.Integer || (long)body["sniffer_t0_unix_ms"] <= 0)
+                        if (!IsCaptureHealthy(body) || body["sniffer_t0_unix_ms"]?.Type != JTokenType.Integer || (long)body["sniffer_t0_unix_ms"] <= 0)
                         { StartupCaptureFailure(); return; }
                         record.capture_started = true; record.sniffer_t0_unix_ms = (long)body["sniffer_t0_unix_ms"];
-                        record.client_t0_unix_ms = utc(); recordingStart = clock(); consumedSamples = 0;
+                        record.client_t0_unix_ms = utc(); recordingStart = clock(); nextHealthCheck = clock() + HealthIntervalSeconds; consumedSamples = 0;
                         Vectors.Freeze(record.manifest.channel_map.Select(c => new PrototypeArea(c.space_id, c.space_id)), clock());
                         CollectSamples(); ObserveCore("connection_ready"); ObserveCore("registration_completed"); ObserveCore("session_started"); ObserveCore("capture_started");
                         Save(); SetPhase(CapturePhase.Active);
                     }); break;
                 case CapturePhase.Active:
                 case CapturePhase.Synchronizing:
-                    if (record.pending.Count > 0) SendPending();
+                    if (IsActive && clock() >= nextHealthCheck)
+                    {
+                        nextHealthCheck = clock() + HealthIntervalSeconds;
+                        Send(CaptureWireRequest.Control("sniffer.status", utc()), body => { if (!IsCaptureHealthy(body)) Interrupt("capture_backend_failed"); });
+                    }
+                    else if (record.pending.Count > 0) SendPending();
                     else if (Phase == CapturePhase.Synchronizing) SetPhase(CapturePhase.Verifying);
                     break;
                 case CapturePhase.StoppingCapture:
-                    Send(CaptureWireRequest.Control("sniffer.stop", utc()), body =>
-                    {
-                        if ((string)body["status"] != "stopped") throw new InvalidOperationException();
-                        record.capture_may_be_running = false; stopConfirmed = true;
-                        ObserveCore("capture_stopped"); QueueAll(); Save(); SetPhase(CapturePhase.Synchronizing);
-                    }); break;
+                    BeginSafeStop(false); break;
                 case CapturePhase.RecoveringSession:
                 case CapturePhase.Verifying:
                     bool recoveryQuery = Phase == CapturePhase.RecoveringSession;
@@ -238,9 +244,10 @@ namespace CamDetect.MultiRoomPrototype
                     Send(CaptureWireRequest.Control("sniffer.status", utc()), body =>
                     {
                         string status = (string)body["status"];
-                        if (status != "running" && status != "stopped") throw new InvalidOperationException();
-                        if (inspectionOnly) { record.capture_may_be_running = status == "running"; Save(); inspectionOnly = false; SetPhase(CapturePhase.Recovery); return; }
-                        if (status == "running") { record.capture_may_be_running = true; Save(); SetPhase(CapturePhase.StoppingCapture); }
+                        if (status != "running" && status != "stopped" && status != "launching" && status != "starting" && status != "stopping" && status != "failed" && status != "unknown") throw new InvalidOperationException();
+                        if ((bool?)body["capture_ended_unexpectedly"] == true) CaptureEndedUnexpectedly();
+                        if (inspectionOnly) { record.capture_may_be_running = !IsCaptureStopped(body); Save(); inspectionOnly = false; SetPhase(CapturePhase.Recovery); return; }
+                        if (!IsCaptureStopped(body)) { record.capture_may_be_running = true; Save(); BeginSafeStop(false); }
                         else { record.capture_may_be_running = false; stopConfirmed = true; QueueAll(); Save(); SetPhase(CapturePhase.Synchronizing); }
                     }); break;
                 case CapturePhase.Finalizing:
@@ -388,14 +395,14 @@ namespace CamDetect.MultiRoomPrototype
         private void StartupCaptureFailure()
         {
             record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc();
-            Save(); SetPhase(CapturePhase.StoppingCapture);
+            Save(); BeginSafeStop(false);
         }
         private void FailBeforeCreate(string error)
         { ErrorCode = error; record = null; SetPhase(CapturePhase.Failed); }
         private void PreserveFailure(string error)
         {
             ErrorCode = error;
-            if (loadFailed) { generation++; inFlight = null; transport.Cancel(); SetPhase(CapturePhase.Recovery); return; }
+            if (loadFailed) { generation++; inFlight = null; transport.Cancel(); if (!safetyBusy) SetPhase(CapturePhase.Recovery); return; }
             if (record == null) { SetPhase(CapturePhase.Failed); return; }
             bool wasActive = IsActive;
             InterruptCore("app_error"); ErrorCode = error;
@@ -407,17 +414,13 @@ namespace CamDetect.MultiRoomPrototype
             try { outbox.Save(record); }
             catch (Exception)
             {
-                loadFailed = true; Vectors.Stop(clock()); generation++; inFlight = null; transport.Cancel();
-                // Disk failure cannot justify leaving a known possible capture running.
-                // Retain the last atomic record; this best-effort stop never deletes it.
-                if (record.capture_may_be_running)
-                {
-                    try { transport.Send(CaptureWireRequest.Control("sniffer.stop", utc()), _ => { }); }
-                    catch (Exception) { }
-                }
-                SetPhase(CapturePhase.Recovery); ErrorCode = "OUTBOX_WRITE_FAILED"; throw;
+                loadFailed = true; Vectors.StopWithoutSampling(); generation++; inFlight = null; transport.Cancel();
+                ErrorCode = "OUTBOX_WRITE_FAILED";
+                BeginSafeStop(false);
+                throw;
             }
         }
+
         private void SetPhase(CapturePhase phase) { Phase = phase; Diagnostic?.Invoke("phase=" + phase + " pending=" + PendingCount + " capture_unconfirmed=" + CaptureMayBeRunning); Changed?.Invoke(); }
         private static string NewId() => Guid.NewGuid().ToString("N");
     }

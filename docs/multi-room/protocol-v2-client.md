@@ -10,8 +10,11 @@ There is no hardware dependency and no physical-device success is claimed.
 `CamDetect.MultiRoom.ProtocolV2` assembly. `noEngineReferences:true` disallows
 Unity references and `autoReferenced:false` prevents automatic access from runtime
 assemblies. It uses the existing Newtonsoft.Json package; no package was installed
-or changed. Existing one-room builders, interfaces, scenes, NFC logic and framing
-are untouched. No production session implementation was added.
+or changed. The protocol assembly remains engine-independent. The production capture stage now
+references it explicitly through the coordinator/session service and durable queue;
+existing one-room builders and RFCOMM framing remain unchanged. Use the current
+[NFC session and capture validation guide](nfc-session-capture-validation.md) for
+building, installation, testing and recovery.
 
 | C# model | Wire representation |
 |---|---|
@@ -94,21 +97,24 @@ local fixtures independently. Regenerate server fixtures only deliberately with
 `python scripts/generate_multiroom_v2_fixtures.py`, then copy identical bytes to
 the client fixture directory; never independently hand-edit one copy.
 
-Unity tests are in `Assets/Tests/ProtocolV2/`. Runtime guards assert that no script
-outside this protocol assembly invokes its builders or operation names. Existing
-tests continue to verify Mock-only prototype behavior and the frozen one-room scene.
+Unity tests are in `Assets/Tests/ProtocolV2/`. Runtime guards permit the explicit
+production capture integration and reject v2 builder/operation usage elsewhere.
+Existing tests continue to verify Mock-only prototype behavior and the frozen
+one-room scene.
 
-## Future integration boundary
+## Current runtime boundary
 
-MultiRoomStudyCoordinator and NfcDeviceValidation remain local-only. They do not
-invoke these builders, append live events or create a real server session. No Build
-Settings changes are required. There are no new Java/Android, Bluetooth framing,
-TimerManager, AR, QR, upload-source or result-screen changes.
+`NfcDeviceValidation` remains local-only. The separate production stage
+`NfcSessionCaptureValidation` uses `MultiRoomProductionSessionService` through
+`MultiRoomStudyCoordinator`, with the existing RFCOMM transport. It negotiates v2,
+requires `server_info.capture_only == true` and
+`sniffer_start_without_analysis == true`, freezes the channel map, persists session
+and retry identity, then creates the session before starting capture.
 
-A later production session service must explicitly reference this assembly and
-own capability negotiation, session IDs, retry queues, matrix sampling continuity,
-event sequencing, capture start/stop and finalization/abort. It must resolve clock
-alignment, bounded queues/chunks, durable retry policy, connection recovery and
-physical-device validation before claiming integration success. The current local
-event logger is not automatically converted or uploaded. Analysis/results are
-**NOT IMPLEMENTED IN THIS INCREMENT** and have no client builder or server route.
+The runtime owns bounded matrix/event queues, sampling continuity, capture health,
+stop verification and explicit recovery. Terminal protocol calls do not stop the
+sniffer: runtime cleanup must independently establish stopped capture before
+terminal acknowledgment can allow outbox deletion. An unreadable outbox is retained
+and permits independent **Stop capture safely**, without inventing a session ID.
+Analysis/results remain unwired, and there is no scalar fallback. Offline codec
+and model tests do not constitute physical hardware validation.

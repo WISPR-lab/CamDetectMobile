@@ -53,6 +53,7 @@ public class BluetoothMonitorServerClient : MonoBehaviour
     private bool waitingForConnect;
     private string lastConnectMessage;
     private string lastConnectError;
+    private readonly CamDetect.MultiRoomPrototype.MultiRoomCaptureStartBarrier captureStartBarrier = new();
 
     public string RpiBluetoothMac
     {
@@ -109,6 +110,7 @@ public class BluetoothMonitorServerClient : MonoBehaviour
         client.OnDisconnected -= HandleClientDisconnected;
         client.OnFrameSent -= HandleFrameSent;
         client.OnFrameSendError -= HandleFrameSendError;
+        client.OnMessage -= HandleCaptureWireMessage;
     }
 
     public void RequestRequiredPermissions()
@@ -751,13 +753,41 @@ public class BluetoothMonitorServerClient : MonoBehaviour
             Id = packet.Id, Operation = packet.Operation,
             Json = packet.WithToken(ReadToken(), SnifferInterface), Binary = packet.Binary
         };
-        yield return SendRequest(frame, (ok, message, response) => completed?.Invoke(response?.RawJson), 10f);
+        bool startsCapture = packet.Operation == "sniffer.start";
+        yield return SendRequest(frame, (ok, message, response) => completed?.Invoke(response?.RawJson), 10f,
+            startsCapture ? () => captureStartBarrier.BeforeNativeStart(frame.Id) : (Action)null,
+            startsCapture ? response => captureStartBarrier.WireResponse(response?.Id, response?.Operation, !string.IsNullOrEmpty(response?.RawJson)) : (Action<RfcommResponse>)null,
+            startsCapture ? () => captureStartBarrier.NativeRequestNotQueued(frame.Id) : (Action)null);
+    }
+
+    public void SendCaptureCleanupRequest(CamDetect.MultiRoomPrototype.CaptureWireRequest packet, Action<string> completed)
+    {
+        EnsureClient();
+        if (captureStartBarrier.WaitingForNativeStart)
+            ReportStatus("[MultiRoomCapture] cleanup_waiting_for_start_flush op=" + packet.Operation + " request_id=" + packet.Id);
+        captureStartBarrier.AfterStartTransmission(() => DispatchCaptureCleanupRequest(packet, completed));
+    }
+
+    private void DispatchCaptureCleanupRequest(CamDetect.MultiRoomPrototype.CaptureWireRequest packet, Action<string> completed)
+    {
+        var frame = new RfcommDebugProtocol.RequestFrame
+        { Id = packet.Id, Operation = packet.Operation, Json = packet.WithToken(ReadToken(), SnifferInterface), Binary = packet.Binary };
+        if (client.IsConnected())
+        {
+            // Queue the native write immediately, including inside OnApplicationPause.
+            // Its correlation callback is independent of the ordinary coroutine owner.
+            client.SendRequest(frame, response => completed?.Invoke(response?.RawJson), 40f);
+        }
+        else StartCoroutine(SendRequest(frame, (ok, message, response) => completed?.Invoke(response?.RawJson), 40f));
     }
 
     private IEnumerator SendRequest(
         RfcommDebugProtocol.RequestFrame request,
         Action<bool, string, RfcommResponse> cb,
-        float timeoutSeconds)
+        float timeoutSeconds,
+        Action beforeNativeSend = null,
+        Action<RfcommResponse> responseObserved = null,
+        Action nativeRequestNotQueued = null)
     {
         EnsureClient();
 
@@ -784,14 +814,17 @@ public class BluetoothMonitorServerClient : MonoBehaviour
 
         bool completed = false;
         RfcommResponse captured = null;
+        beforeNativeSend?.Invoke();
         string requestId = client.SendRequest(request, response =>
         {
+            responseObserved?.Invoke(response);
             captured = response;
             completed = true;
         }, Mathf.Max(1f, timeoutSeconds));
 
         if (string.IsNullOrEmpty(requestId))
         {
+            nativeRequestNotQueued?.Invoke();
             string error = captured != null ? DescribeResponse(captured) : "RFCOMM request was not queued.";
             cb?.Invoke(false, error, captured);
             yield break;
@@ -845,6 +878,7 @@ public class BluetoothMonitorServerClient : MonoBehaviour
         client.OnDisconnected += HandleClientDisconnected;
         client.OnFrameSent += HandleFrameSent;
         client.OnFrameSendError += HandleFrameSendError;
+        client.OnMessage += HandleCaptureWireMessage;
         client.Initialize(gameObject);
         initialized = true;
     }
@@ -879,17 +913,26 @@ public class BluetoothMonitorServerClient : MonoBehaviour
 
     private void HandleFrameSent(string message)
     {
+        captureStartBarrier.NativeFrameCompleted(message);
         ReportStatus("FRAME SENT: " + message);
     }
 
     private void HandleFrameSendError(string message)
     {
+        captureStartBarrier.NativeFrameCompleted(message);
         ReportError("FRAME SEND ERROR: " + message);
+    }
+
+    private void HandleCaptureWireMessage(string message)
+    {
+        if (!captureStartBarrier.WaitingForNativeStart || string.IsNullOrEmpty(message)) return;
+        var response = RfcommResponse.ParseTopLevel(message);
+        captureStartBarrier.WireResponse(response.Id, response.Operation, true);
     }
 
     private void ReportStatus(string message)
     {
-        string safe = message ?? string.Empty;
+        string safe = MaskBluetoothDiagnostic(message);
         OnStatus.Invoke(safe);
         if (verboseLogging)
         {
@@ -899,11 +942,15 @@ public class BluetoothMonitorServerClient : MonoBehaviour
 
     private void ReportError(string message)
     {
-        string safe = message ?? string.Empty;
+        string safe = MaskBluetoothDiagnostic(message);
         LastError = safe;
         OnError.Invoke(safe);
         Debug.LogError("[BluetoothMonitorServerClient] " + safe);
     }
+
+    private static string MaskBluetoothDiagnostic(string message) => Regex.Replace(
+        Regex.Replace(message ?? "", @"(?i)(?:[0-9a-f]{2}:){4}([0-9a-f]{2}:[0-9a-f]{2})", "**:**:**:**:$1"),
+        @"(?i)(?:[0-9a-f]{2}_){4}([0-9a-f]{2}_[0-9a-f]{2})", "**_**_**_**_$1");
 
     private string ReadToken()
     {

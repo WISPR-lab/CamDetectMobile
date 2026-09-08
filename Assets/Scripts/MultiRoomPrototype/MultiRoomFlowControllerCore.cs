@@ -114,7 +114,7 @@ namespace CamDetect.MultiRoomPrototype
             {
                 preflightGeneration++;
                 ApplyPreflight(MultiRoomPreflightResult.ConnectionLost(
-                    "Coordinator was disabled after readiness passed; production status must be rechecked."));
+                    "Coordinator was disabled after readiness passed; production status must be rechecked."), false);
                 Log("connection_readiness_invalidated_on_disable");
             }
         }
@@ -497,15 +497,17 @@ namespace CamDetect.MultiRoomPrototype
             });
         }
 
-        private void ApplyPreflight(MultiRoomPreflightResult result)
+        private void ApplyPreflight(MultiRoomPreflightResult result, bool interruptCapture = true)
         {
             latestPreflight = result ?? MultiRoomPreflightResult.NotChecked();
+            if (IsNfcCaptureValidation && latestPreflight.CanContinue && !CaptureOnly)
+                latestPreflight = FailedResult("Capture-only detector mode is required. Check the Raspberry Pi gateway.", "CAPTURE_ONLY_REQUIRED");
             if (latestPreflight.State != MultiRoomPreflightState.Checking)
                 PreflightLog(preflightGeneration, latestPreflight.State == MultiRoomPreflightState.TimedOut ? "timed_out" : latestPreflight.State.ToString().ToLowerInvariant());
             state.ConnectionChecked = latestPreflight.CanContinue;
             if (UsesProductionNfc && !latestPreflight.CanContinue && latestPreflight.State != MultiRoomPreflightState.Checking)
             {
-                AbortNfc("connection_lost");
+                if (interruptCapture) AbortNfc("connection_lost");
                 if (state.Screen != PrototypeScreen.Welcome && state.Screen != PrototypeScreen.Method)
                     state.Screen = IsNfcCaptureValidation && CaptureSession?.HasRecovery == true ? PrototypeScreen.Readiness : PrototypeScreen.Connection;
             }

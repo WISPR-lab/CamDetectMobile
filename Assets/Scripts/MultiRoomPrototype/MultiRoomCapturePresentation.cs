@@ -32,6 +32,7 @@ namespace CamDetect.MultiRoomPrototype
             if (state.Screen == PrototypeScreen.Readiness)
             {
                 bool recovering = phase == CapturePhase.Recovery;
+                bool emergency = capture?.CanStopSafely == true;
                 bool idle = phase == CapturePhase.Idle || phase == CapturePhase.Failed;
                 string status = phase == CapturePhase.CreatingSession ? "Creating session" : phase == CapturePhase.StartingCapture ? "Starting capture" :
                     phase == CapturePhase.StoppingCapture ? "Stopping capture" : phase == CapturePhase.Synchronizing ? "Syncing action data" :
@@ -39,11 +40,11 @@ namespace CamDetect.MultiRoomPrototype
                     phase == CapturePhase.RecoveringServer || phase == CapturePhase.RecoveringSession || phase == CapturePhase.RecoveringCapture ? "Checking recovery state" : "Checking session readiness";
                 SetText(state.Screen, "title", recovering ? "Capture session recovery" : idle ? "Ready for NFC capture validation" : status);
                 SetText(state.Screen, "body", recovering ? "An unfinished session is saved on this device. Synchronize it or stop capture and abort before starting another session." : "Capture and NFC action data will be stored. Analysis will not run in this validation stage.");
-                SetText(state.Screen, "detail", recovering ? $"Capture stopped is unconfirmed: {capture.CaptureMayBeRunning}\nPending uploads: {capture.PendingCount}\nRecovery code: {capture.ErrorCode}" :
-                    $"Real preflight ready: {coordinator.CanContinueFromConnection}\nProtocol v2 supported: {coordinator.CaptureV2Supported}\nCapture without analysis supported: {coordinator.CaptureWithoutAnalysisSupported}\nNFC available/enabled: {coordinator.Nfc?.Available}/{coordinator.Nfc?.Enabled}\nSelected target tags: {state.TargetAreas.Count(a => coordinator.Nfc?.Registry.Has(a.Id) == true)}/{state.TargetCount}\n{(idle ? "Capture must be stopped before startup" : status)}\nPending uploads: {capture?.PendingCount ?? 0}");
-                Primary(recovering ? "Resume synchronization" : idle ? "Start capture session" : status,
-                    recovering ? coordinator.ResumeCaptureSynchronization : StartPreviewSession, (recovering && capture.CanRecover) || (idle && coordinator.CanStartCapture));
-                if (recovering) Secondary("Stop capture and abort", coordinator.AbortCaptureRecovery, capture.CanAbortRecovery);
+                SetText(state.Screen, "detail", recovering ? $"Capture stopped is unconfirmed: {capture.CaptureMayBeRunning}\nPending uploads: {capture.PendingCount}\nRecovery code: {capture.ErrorCode}\n{capture.SafetyRecoveryMessage}" :
+                    $"Real preflight ready: {coordinator.CanContinueFromConnection}\nProtocol v2 supported: {coordinator.CaptureV2Supported}\nCapture without analysis supported: {coordinator.CaptureWithoutAnalysisSupported}\nCapture-only gateway: {coordinator.CaptureOnly}\nNFC available/enabled: {coordinator.Nfc?.Available}/{coordinator.Nfc?.Enabled}\nSelected target tags: {state.TargetAreas.Count(a => coordinator.Nfc?.Registry.Has(a.Id) == true)}/{state.TargetCount}\n{(idle ? "Capture must be stopped before startup" : status)}\nPending uploads: {capture?.PendingCount ?? 0}");
+                Primary(emergency ? "Stop capture safely" : recovering ? "Resume synchronization" : idle ? "Start capture session" : status,
+                    emergency ? coordinator.StopCaptureSafely : recovering ? coordinator.ResumeCaptureSynchronization : StartPreviewSession, emergency || (recovering && capture.CanRecover) || (idle && coordinator.CanStartCapture));
+                if (recovering && !emergency) Secondary("Stop capture and abort", coordinator.AbortCaptureRecovery, capture.CanAbortRecovery);
                 else footer.SecondaryButton.gameObject.SetActive(false);
             }
             if (state.Screen == PrototypeScreen.Complete)

@@ -91,6 +91,39 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 Assert.IsTrue(events.Any(e => (string)e["event_type"] == type), type);
             StringAssert.Contains("Analysis has not been run", VisibleText()); Assert.IsNull(captureDisk.Json);
         }
+        [UnityTest] public IEnumerator CapturePauseInvalidatesReadinessWithoutCancellingDeferredStop()
+        {
+            yield return PrepareCapture(); Click(presenter.Footer.PrimaryButton); yield return AwaitCapture(CapturePhase.Active);
+            yield return OpenCaptureAction(); CaptureScan("040001"); captureWire.DeferCleanup = true;
+            typeof(MultiRoomFlowControllerCore).GetMethod("OnApplicationPause", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(coordinator, new object[] { true });
+            Assert.IsFalse(coordinator.CanContinueFromConnection); Assert.IsTrue(coordinator.CaptureSession.SafetyCleanupPending);
+            CollectionAssert.AreEqual(new[] { 0, 0 }, coordinator.Vectors.Vector); Assert.AreEqual(0, coordinator.DeviceCompletedActions);
+            captureWire.FlushCleanup(); yield return AwaitCapture(CapturePhase.Aborted);
+            Assert.AreEqual(1, captureWire.Requests.Count(r => r.Operation == "sniffer.stop"));
+            Assert.IsFalse(captureWire.Running); Assert.AreEqual(0, coordinator.DeviceCompletedActions);
+        }
+        [UnityTest] public IEnumerator CapturePreflightRejectsLegacyGatewayBeforeRegistrationOrCreate()
+        {
+            yield return PrepareCapture(); transport.AdvertiseCapture = false;
+            coordinator.NavigateTo(PrototypeScreen.Connection); coordinator.RefreshPresentation(); yield return null;
+            Click(ConnectionButton()); yield return AwaitPreflight();
+            Assert.IsFalse(coordinator.CanContinueFromConnection); Assert.IsFalse(coordinator.CanStartCapture);
+            StringAssert.Contains("CAPTURE_ONLY_REQUIRED", coordinator.LatestPreflight.DiagnosticMessage);
+            Assert.IsFalse(captureWire.Requests.Any(r => r.Operation.EndsWith("create")));
+        }
+        [UnityTest] public IEnumerator CorruptCaptureOutboxExposesWorkingEmergencyStopButton()
+        {
+            yield return PrepareCapture(); captureDisk.Json = "{corrupt recovery"; captureWire.Running = true;
+            var provider = coordinator.ProductionSessionService;
+            Invoke(provider, "ConfigureHardwareForTests", captureWire, captureDisk,
+                (Func<double>)(() => Time.realtimeSinceStartupAsDouble), (Func<long>)(() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+            coordinator.ConfigureCaptureValidation(provider); coordinator.RefreshPresentation(); yield return null;
+            Assert.AreEqual("Stop capture safely", presenter.Footer.PrimaryLabel.text); Click(presenter.Footer.PrimaryButton); yield return null;
+            Assert.IsTrue(coordinator.CaptureSession.SafetyCaptureStopped); Assert.IsFalse(captureWire.Running);
+            Assert.AreEqual("{corrupt recovery", captureDisk.Json);
+            StringAssert.Contains("Capture stopped; session recovery metadata is unreadable.", VisibleText());
+            Assert.IsFalse(captureWire.Requests.Any(r => r.Operation.StartsWith("multiroom.session.")));
+        }
         [UnityTest] public IEnumerator CaptureDisconnectZerosAndShowsRecoveryWithoutAdvancing()
         {
             yield return PrepareCapture(); Click(presenter.Footer.PrimaryButton); yield return AwaitCapture(CapturePhase.Active);

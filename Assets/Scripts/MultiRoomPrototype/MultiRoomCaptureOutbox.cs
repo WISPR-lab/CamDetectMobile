@@ -48,6 +48,8 @@ namespace CamDetect.MultiRoomPrototype
         // Null means no trustworthy response; even a timeout may have committed remotely.
         void Send(CaptureWireRequest request, Action<string> response);
         void Cancel();
+        // Independent cleanup is never cancelled by Cancel().
+        void SendCleanup(CaptureWireRequest request, Action<string> response);
     }
     public interface IMultiRoomCaptureSessionService : IMultiRoomSessionService
     {
@@ -141,6 +143,8 @@ namespace CamDetect.MultiRoomPrototype
             try { var flag = JObject.Parse(body)["sniffer_start_without_analysis"]; return flag?.Type == JTokenType.Boolean && (bool)flag; }
             catch (Exception) { return false; }
         }
+        public static bool IsCaptureOnly(string body)
+        { try { var flag = JObject.Parse(body)["capture_only"]; return flag?.Type == JTokenType.Boolean && (bool)flag; } catch (Exception) { return false; } }
         public static string Hash(string text) => Hash(Encoding.UTF8.GetBytes(text));
         public static string Hash(byte[] bytes)
         { using var sha = SHA256.Create(); return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant(); }

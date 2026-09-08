@@ -197,6 +197,7 @@ namespace CamDetect.MultiRoomPrototype
             samples.Add(new MultiRoomVectorSample(samples.Count, now, vector));
             nextSample += Math.Floor(now - nextSample) + 1;
         }
+        public void StopWithoutSampling() { Array.Clear(vector, 0, vector.Length); recording = false; }
         public void Stop(double now) { SetActive(null, now); recording = false; }
         public void RecordFinalZero(double now)
         {
