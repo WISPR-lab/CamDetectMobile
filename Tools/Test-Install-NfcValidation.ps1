@@ -1,4 +1,4 @@
-# Offline behavior tests. All adb calls are replaced; this script never contacts a phone.
+﻿# Offline behavior tests. All adb calls are replaced; this script never contacts a phone.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Install-NfcValidation.ps1')
@@ -144,5 +144,17 @@ Reset-Scenario; $script:bootLine += ' bridge_count=1'
 Expect-Failure { Run-Install } 'Duplicate bridge_count'
 Reset-Scenario; $script:bootLine = ''
 Expect-Failure { Run-Install } 'Timed out'
+
+$script:metadata.stage = 'NfcSessionCaptureValidation'
+$script:metadata.version_name = 'nfc-capture-validation-' + $script:metadata.build_id
+Reset-Scenario
+$script:bootLine = $script:bootLine.Replace('stage=NfcDeviceValidation', 'stage=NfcSessionCaptureValidation') + ' session_service=MultiRoomProductionSessionService'
+$result = Run-Install
+Assert-Test ($result.boot_identity -eq 'verified') 'Capture stage must preserve the full installed identity verification.'
+$script:passed++
+$script:bootLine = $script:bootLine.Replace('session_service=MultiRoomProductionSessionService', 'session_service=MockSessionService')
+Expect-Failure { Run-Install } 'expected session_service'
+$script:bootLine = $script:bootLine.Replace('stage=NfcSessionCaptureValidation', 'stage=NfcDeviceValidation')
+Expect-Failure { Run-Install } 'expected stage'
 
 Write-Host "PASS: $script:passed offline install-and-attestation behavior tests. No real adb calls were made."

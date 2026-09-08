@@ -97,8 +97,8 @@ namespace CamDetect.MultiRoomPrototype
                     nfcRecoveryStop.gameObject.SetActive(true);
                     foreach (TMP_Text label in modalSecondaryButton.transform.parent.GetComponentsInChildren<TMP_Text>())
                         if (label.name == "Eyebrow") label.text = "TAG CHECK";
-                    bool unknown = coordinator.Nfc?.Machine.DetectedId == null;
-                    string detected = state.FindArea(coordinator.Nfc?.Machine.DetectedId)?.Name;
+                    bool unknown = coordinator.DetectedNfcSpaceId == null;
+                    string detected = state.FindArea(coordinator.DetectedNfcSpaceId)?.Name;
                     modalTitle.text = unknown ? "Unknown tag" : detected + " tag detected";
                     modalBody.text = unknown ? "This tag is not registered to any configured space."
                         : "Expected " + state.ActiveArea.Name + ", detected " + detected + ". The current action is unchanged.";

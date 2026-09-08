@@ -1,0 +1,424 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using CamDetect.MultiRoom.ProtocolV2;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace CamDetect.MultiRoomPrototype
+{
+    /// <summary>One serialized production transaction queue, independent of Unity and NFC hardware.</summary>
+    public sealed class MultiRoomCaptureSession
+    {
+        private readonly IMultiRoomCaptureTransport transport;
+        private readonly ICaptureOutbox outbox;
+        private readonly Func<double> clock;
+        private readonly Func<long> utc;
+        private CaptureRecoveryRecord record;
+        private CaptureWireRequest inFlight;
+        private double deadline, recordingStart;
+        private int generation, consumedSamples;
+        private int round = 1, repetition = 1, action = 1, retry;
+        private string expected, detected, remoteState;
+        private bool stopConfirmed, recovering, loadFailed, inspectionOnly;
+        public const double RequestTimeoutSeconds = 15;
+        public const int MaximumSamples = 3600;
+        public MultiRoomActionVectorRecorder Vectors { get; } = new();
+        public CapturePhase Phase { get; private set; }
+        public string ErrorCode { get; private set; } = "";
+        public bool HasRecovery => loadFailed || record != null;
+        public bool IsActive => Phase == CapturePhase.Active;
+        public bool CaptureMayBeRunning => record?.capture_may_be_running == true;
+        public bool Syncing => inFlight != null || record?.pending.Count > 0;
+        public int PendingCount => record?.pending.Count ?? 0;
+        public int AcknowledgedChunks => record?.receipts.Count ?? acknowledgedChunks;
+        private int acknowledgedChunks;
+        public event Action Changed;
+        public event Action<string> Diagnostic;
+
+        public MultiRoomCaptureSession(IMultiRoomCaptureTransport transport, ICaptureOutbox outbox, Func<double> clock, Func<long> utc)
+        {
+            this.transport = transport; this.outbox = outbox; this.clock = clock; this.utc = utc;
+            try { record = outbox.Load(); Phase = record == null ? CapturePhase.Idle : CapturePhase.RecoveringServer;
+                recovering = inspectionOnly = record != null;
+                if (record != null) { round = record.round_index; repetition = record.repetition_index; action = record.action_index; retry = record.retry_index; } }
+            catch (Exception) { loadFailed = true; Phase = CapturePhase.Recovery; ErrorCode = "OUTBOX_UNREADABLE"; }
+        }
+        public bool TryStart(MultiRoomPrototypeState state, int repetitions, string buildId, string commit = "editor")
+        {
+            if (HasRecovery || (Phase != CapturePhase.Idle && Phase != CapturePhase.Failed)) return false;
+            var targets = state.TargetAreas.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
+            if (targets.Length == 0 || state.ActionActive || targets.Any(a => !a.IsRegistered) || state.Method != PrototypeActionMethod.NfcTag) return false;
+            string clientId = Guid.NewGuid().ToString("N");
+            var manifest = new CreateManifest
+            {
+                client_session_id = clientId, app_version = buildId, notes = "build=" + buildId + "; commit=" + commit, method = "nfc_tag", client_created_unix_ms = utc(),
+                spaces = state.Areas.Select(a => new Space { space_id = a.Id, display_name = a.Name, role = a.IsTransit ? "transit" : targets.Any(t => t.Id == a.Id) ? "target" : "safe" }).ToArray(),
+                channel_map = targets.Select((a, i) => new Channel { channel_index = i, space_id = a.Id }).ToArray(),
+                schedule = new Schedule { round_count = Math.Max(1, state.RoundCount), repetitions_per_target = repetitions }
+            };
+            try
+            {
+                // Normalize and detach every participant-editable value before any request.
+                var request = MultiRoomProtocolV2Requests.Create(manifest, null, Guid.NewGuid().ToString("N"), utc());
+                manifest = JObject.Parse(request.Json)["body"].ToObject<CreateManifest>();
+                record = new CaptureRecoveryRecord { build_id = buildId, client_session_id = clientId, manifest = manifest,
+                    channel_map_hash = MultiRoomProtocolV2Validation.ChannelMapHash(JArray.FromObject(manifest.channel_map)) };
+                ErrorCode = ""; stopConfirmed = false; recovering = false; consumedSamples = 0;
+                round = repetition = action = 1; retry = 0; expected = detected = null;
+                SetPhase(CapturePhase.CheckingServer);
+                return true;
+            }
+            catch (Exception) { record = null; FailBeforeCreate("MANIFEST_INVALID"); return false; }
+        }
+        public void SetContext(int roundIndex, int repetitionIndex, int actionIndex, int retryIndex, string expectedId, string detectedId = null)
+        { round = Math.Max(1, roundIndex); repetition = Math.Max(1, repetitionIndex); action = Math.Max(1, actionIndex); retry = retryIndex; expected = expectedId; detected = detectedId;
+            if (record != null) { record.round_index = round; record.repetition_index = repetition; record.action_index = action; record.retry_index = retry; } }
+        public bool CanAbortRecovery => CanRecover && record?.terminal_sent != true;
+        public bool CanRecover => Phase == CapturePhase.Recovery && !loadFailed && record != null;
+        public void SetActive(string spaceId) => Guard(() => SetActiveCore(spaceId));
+        public void Observe(string type, string reason = null) => Guard(() => ObserveCore(type, reason));
+        public void ActionCompleted() => Guard(ActionCompletedCore);
+        public void Finish(bool stopped) => Guard(() => FinishCore(stopped));
+        public void Interrupt(string reason) => Guard(() => InterruptCore(reason));
+        private void Guard(Action operation)
+        {
+            if (loadFailed) return;
+            try { operation(); }
+            catch (Exception) { PreserveFailure("OUTBOX_OR_CAPTURE_INVALID"); }
+        }
+        private void SetActiveCore(string spaceId)
+        {
+            if (!IsActive && spaceId != null) return;
+            Vectors.SetActive(spaceId, clock());
+            CollectSamples();
+        }
+        private void ObserveCore(string type, string reason = null)
+        {
+            if (record == null || record.terminal_sent || string.IsNullOrEmpty(record.server_session_id)) return;
+            // Lifecycle observations use the existing action_reset event plus a bounded reason.
+            string[] types = { "connection_ready", "connection_lost", "registration_completed", "action_window_opened", "action_started", "action_finished", "wrong_registered_tag", "unknown_tag", "duplicate_scan_ignored", "mistake_reported", "action_reset", "transit_started", "transit_finished", "device_test_stopped", "session_started", "capture_started", "capture_stopped", "session_completed" };
+            if (!types.Contains(type)) { reason = type; type = "action_reset"; }
+            long sequence = record.next_event_sequence++;
+            record.events.Add(new ProtocolEvent { event_id = MultiRoomCaptureProtocol.StableId("e_", record.client_session_id + ":" + sequence), sequence = sequence,
+                event_type = type, client_unix_ms = utc(), client_monotonic_ms = Math.Max(0, (long)(clock() * 1000)), method = "nfc_tag",
+                expected_space_id = KnownSpace(expected), detected_space_id = KnownSpace(detected), round_index = round, repetition_index = repetition,
+                action_index = action, retry_count = retry, result = type,
+                details = reason == null ? new JObject() : new JObject { ["reason"] = reason.Length > 64 ? reason.Substring(0, 64) : reason } });
+            if (type == "wrong_registered_tag") record.wrong_tags++;
+            if (type == "unknown_tag") record.unknown_tags++;
+            if (type == "mistake_reported") record.retries++;
+            if (record.events.Count >= 32) QueueEvents();
+            Save();
+        }
+        private string KnownSpace(string id) => id != null && record.manifest.spaces.Any(s => s.space_id == id) ? id : null;
+        private void ActionCompletedCore()
+        {
+            if (!IsActive) return;
+            record.completed_actions++;
+            CollectSamples(); QueueAll(); Save(); Changed?.Invoke();
+        }
+        private void FinishCore(bool stopped)
+        {
+            if (!IsActive) return;
+            Vectors.RecordFinalZero(clock()); CollectSamples();
+            record.terminal_intent = stopped ? "stopped" : "completed";
+            record.terminal_unix_ms = utc();
+            ObserveCore(stopped ? "device_test_stopped" : "session_completed");
+            QueueAll(); Save();
+            // An already-sent request finishes or times out before this queue sends stop.
+            SetPhase(CapturePhase.StoppingCapture);
+        }
+        private void InterruptCore(string reason)
+        {
+            if (record == null || loadFailed) return;
+            if (IsActive) { Vectors.RecordFinalZero(clock()); CollectSamples(); }
+            else Vectors.Stop(clock());
+            if (string.IsNullOrEmpty(record.terminal_intent))
+            { record.terminal_intent = "aborted"; record.abort_reason = reason == "connection_lost" ? "connection_lost" : "app_error"; record.terminal_unix_ms = utc(); }
+            if (!record.terminal_sent)
+                ObserveCore(reason == "connection_lost" ? reason : "action_reset", reason);
+            QueueAll(); Save();
+            generation++; inFlight = null; transport.Cancel();
+            ErrorCode = reason == "connection_lost" ? "CONNECTION_LOST_CAPTURE_UNCONFIRMED" : "CAPTURE_RECOVERY_REQUIRED";
+            SetPhase(reason != "connection_lost" && !record.terminal_sent && !string.IsNullOrEmpty(record.server_session_id) ? CapturePhase.StoppingCapture : CapturePhase.Recovery);
+        }
+        public bool Recover(bool abort)
+        {
+            if (Phase != CapturePhase.Recovery || loadFailed || record == null) return false;
+            if (abort && record.terminal_sent) { ErrorCode = "RESUME_TERMINAL_RECONCILIATION"; Changed?.Invoke(); return false; }
+            if (abort || string.IsNullOrEmpty(record.terminal_intent))
+            { record.terminal_intent = "aborted"; record.abort_reason = "operator_aborted"; record.terminal_unix_ms = utc(); }
+            inspectionOnly = false; recovering = true; stopConfirmed = false; remoteState = null; ErrorCode = "";
+            generation++; inFlight = null; transport.Cancel();
+            try { Save(); SetPhase(CapturePhase.RecoveringServer); return true; }
+            catch (Exception) { SetPhase(CapturePhase.Recovery); return false; }
+        }
+        public void Tick()
+        {
+            if (IsActive)
+            {
+                try { if (clock() >= recordingStart + Vectors.Samples.Count + 1) { InterruptCore("sampling_gap"); return; } Vectors.Tick(clock()); CollectSamples(); } catch (Exception) { PreserveFailure("OUTBOX_WRITE_FAILED"); return; }
+                if (Vectors.Samples.Count >= MaximumSamples || clock() - recordingStart >= 3600 || record.pending.Count >= 120)
+                { Interrupt("memory_bound"); return; }
+            }
+            if (inFlight != null)
+            {
+                if (clock() >= deadline) Interrupt("connection_lost");
+                return;
+            }
+            try { Pump(); }
+            catch (Exception) { PreserveFailure("CAPTURE_VALIDATION_FAILED"); }
+        }
+        private void Pump()
+        {
+            switch (Phase)
+            {
+                case CapturePhase.CheckingServer:
+                case CapturePhase.RecoveringServer:
+                    Send(CaptureWireRequest.Control("server_info", utc()), body =>
+                    {
+                        if (!MultiRoomCaptureProtocol.SupportsV2(body.ToString()) || (!recovering && !MultiRoomCaptureProtocol.SupportsCaptureWithoutAnalysis(body.ToString())) || (int?)body["multiroom_max_spaces"] < record.manifest.spaces.Length || (string)body["service"] != "CamDetectRfcommDebug" ||
+                            (string)body["uuid"] != "8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21" ||
+                            (string)body["protocol"] != "uint32_be_json_len + uint32_be_binary_len + json + binary")
+                        { if (recovering) PreserveFailure("V2_UNSUPPORTED"); else FailBeforeCreate("V2_UNSUPPORTED"); return; }
+                        SetPhase(recovering ? string.IsNullOrEmpty(record.server_session_id) ? inspectionOnly ? CapturePhase.RecoveringCapture : CapturePhase.CreatingSession : CapturePhase.RecoveringSession : CapturePhase.CheckingCapture);
+                    }); break;
+                case CapturePhase.CheckingCapture:
+                    Send(CaptureWireRequest.Control("sniffer.status", utc()), body =>
+                    {
+                        if ((string)body["status"] != "stopped") { FailBeforeCreate("CAPTURE_NOT_STOPPED"); return; }
+                        Save(); SetPhase(CapturePhase.CreatingSession);
+                    }); break;
+                case CapturePhase.CreatingSession:
+                    Save();
+                    Send(CaptureWireRequest.From(MultiRoomProtocolV2Requests.Create(record.manifest, null, NewId(), utc())), body =>
+                    {
+                        if ((string)body["channel_map_hash"] != record.channel_map_hash || (int)body["channel_count"] != record.manifest.channel_map.Length) throw new InvalidOperationException();
+                        record.server_session_id = (string)body["session_id"]; Save();
+                        SetPhase(recovering ? CapturePhase.RecoveringSession : CapturePhase.StartingCapture);
+                    }); break;
+                case CapturePhase.StartingCapture:
+                    record.capture_may_be_running = true; Save();
+                    Send(CaptureWireRequest.Control("sniffer.start", utc()), body =>
+                    {
+                        if ((string)body["status"] != "running" || body["sniffer_t0_unix_ms"]?.Type != JTokenType.Integer || (long)body["sniffer_t0_unix_ms"] <= 0)
+                        { StartupCaptureFailure(); return; }
+                        record.capture_started = true; record.sniffer_t0_unix_ms = (long)body["sniffer_t0_unix_ms"];
+                        record.client_t0_unix_ms = utc(); recordingStart = clock(); consumedSamples = 0;
+                        Vectors.Freeze(record.manifest.channel_map.Select(c => new PrototypeArea(c.space_id, c.space_id)), clock());
+                        CollectSamples(); ObserveCore("connection_ready"); ObserveCore("registration_completed"); ObserveCore("session_started"); ObserveCore("capture_started");
+                        Save(); SetPhase(CapturePhase.Active);
+                    }); break;
+                case CapturePhase.Active:
+                case CapturePhase.Synchronizing:
+                    if (record.pending.Count > 0) SendPending();
+                    else if (Phase == CapturePhase.Synchronizing) SetPhase(CapturePhase.Verifying);
+                    break;
+                case CapturePhase.StoppingCapture:
+                    Send(CaptureWireRequest.Control("sniffer.stop", utc()), body =>
+                    {
+                        if ((string)body["status"] != "stopped") throw new InvalidOperationException();
+                        record.capture_may_be_running = false; stopConfirmed = true;
+                        ObserveCore("capture_stopped"); QueueAll(); Save(); SetPhase(CapturePhase.Synchronizing);
+                    }); break;
+                case CapturePhase.RecoveringSession:
+                case CapturePhase.Verifying:
+                    bool recoveryQuery = Phase == CapturePhase.RecoveringSession;
+                    Send(CaptureWireRequest.From(MultiRoomProtocolV2Requests.Status(record.server_session_id, null, NewId(), utc())), body =>
+                    {
+                        ValidateSession(body); remoteState = (string)body["state"];
+                        if (recoveryQuery) { SetPhase(CapturePhase.RecoveringCapture); return; }
+                        VerifyStoredData(body);
+                        if (!stopConfirmed) throw new InvalidOperationException();
+                        if (remoteState != "created") { VerifyTerminalAndClose(body); return; }
+                        SetPhase(record.terminal_intent == "aborted" ? CapturePhase.Aborting : CapturePhase.Finalizing);
+                    }); break;
+                case CapturePhase.RecoveringCapture:
+                    Send(CaptureWireRequest.Control("sniffer.status", utc()), body =>
+                    {
+                        string status = (string)body["status"];
+                        if (status != "running" && status != "stopped") throw new InvalidOperationException();
+                        if (inspectionOnly) { record.capture_may_be_running = status == "running"; Save(); inspectionOnly = false; SetPhase(CapturePhase.Recovery); return; }
+                        if (status == "running") { record.capture_may_be_running = true; Save(); SetPhase(CapturePhase.StoppingCapture); }
+                        else { record.capture_may_be_running = false; stopConfirmed = true; QueueAll(); Save(); SetPhase(CapturePhase.Synchronizing); }
+                    }); break;
+                case CapturePhase.Finalizing:
+                case CapturePhase.Aborting:
+                    var terminal = TerminalRequest();
+                    record.terminal_sent = true; Save();
+                    Send(terminal, body => { string key = terminal.Operation.EndsWith("abort") ? "abort_id" : "finalization_id";
+                        if (record.pending.Count != 0 || !JToken.DeepEquals(body[key], JObject.Parse(terminal.Json)["body"][key])) throw new InvalidOperationException(); Close(); }); break;
+            }
+        }
+        private void Send(CaptureWireRequest request, Action<JObject> completed)
+        {
+            Diagnostic?.Invoke("send op=" + request.Operation + " request_id=" + request.Id + " phase=" + Phase);
+            int currentGeneration = generation; inFlight = request; deadline = clock() + RequestTimeoutSeconds;
+            transport.Send(request, json =>
+            {
+                if (currentGeneration != generation || inFlight != request) return;
+                inFlight = null;
+                if (json == null) { Interrupt("connection_lost"); return; }
+                try
+                {
+                    JObject envelope = JObject.Parse(json), body;
+                    if ((string)envelope["id"] != request.Id || (string)envelope["op"] != request.Operation) throw new InvalidOperationException();
+                    bool ok = envelope["ok"]?.Type == JTokenType.Boolean && (bool)envelope["ok"];
+                    if (!ok)
+                    {
+                        if (request.Operation == "sniffer.start") StartupCaptureFailure();
+                        else if (request.Operation == "multiroom.session.create" && !recovering) { ErrorCode = "SESSION_CREATE_FAILED"; SetPhase(CapturePhase.Recovery); }
+                        else PreserveFailure("SERVER_REQUEST_FAILED");
+                        return;
+                    }
+                    if (request.Operation.StartsWith("multiroom.session.", StringComparison.Ordinal))
+                    {
+                        body = MultiRoomProtocolV2Responses.Parse(json, request.Operation, request.Id).Body;
+                        if (request.Operation != "multiroom.session.create" && (string)body["session_id"] != record.server_session_id) throw new InvalidOperationException();
+                    }
+                    else
+                    {
+                        if ((int?)envelope["status"] != 200 || envelope["error"]?.Type != JTokenType.Null || !(envelope["body"] is JObject)) throw new InvalidOperationException();
+                        body = (JObject)envelope["body"];
+                    }
+                    Diagnostic?.Invoke("ack op=" + request.Operation + " request_id=" + request.Id);
+                    completed(body);
+                }
+                catch (Exception) { PreserveFailure("RESPONSE_OR_OUTBOX_INVALID"); }
+                Changed?.Invoke();
+            });
+        }
+        private void SendPending()
+        {
+            CapturePending pending = record.pending[0];
+            CaptureWireRequest request = pending.Request();
+            Send(request, body =>
+            {
+                var sent = (JObject)JObject.Parse(request.Json)["body"];
+                if (request.Operation == "multiroom.session.upload_action")
+                {
+                    foreach (string key in new[] { "upload_id", "sample_start_index", "sample_count", "channel_count" })
+                        if (!JToken.DeepEquals(sent[key], body[key])) throw new InvalidOperationException();
+                    string hash = MultiRoomCaptureProtocol.Hash(request.Binary);
+                    if ((string)body["binary_sha256"] != hash) throw new InvalidOperationException();
+                    record.receipts.Add(new CaptureReceipt { upload_id = (string)body["upload_id"], sample_start_index = (int)body["sample_start_index"], sample_count = (int)body["sample_count"], binary_sha256 = hash });
+                }
+                else
+                {
+                    var events = (JArray)sent["events"];
+                    if ((string)body["batch_id"] != (string)sent["batch_id"] || (int)body["accepted_count"] + (int)body["duplicate_count"] != events.Count || (long)body["last_sequence"] != (long)events.Last["sequence"]) throw new InvalidOperationException();
+                    record.last_acknowledged_sequence = (long)body["last_sequence"];
+                }
+                record.pending.RemoveAt(0); Save();
+            });
+        }
+        private void CollectSamples()
+        {
+            if (record == null || !record.capture_started) return;
+            bool changed = consumedSamples < Vectors.Samples.Count;
+            while (consumedSamples < Vectors.Samples.Count)
+            {
+                var sample = Vectors.Samples[consumedSamples++];
+                record.samples.Add(new CaptureSample { index = record.next_sample_index++, values = sample.Vector.Select(v => (float)v).ToArray() });
+            }
+            if (record.samples.Count >= 256) QueueSamples();
+            if (changed) Save();
+        }
+        private void QueueAll() { QueueSamples(); QueueEvents(); }
+        private void QueueSamples()
+        {
+            if (record == null || string.IsNullOrEmpty(record.server_session_id) || record.samples.Count == 0) return;
+            while (record.samples.Count > 0)
+            {
+                var samples = record.samples.Take(256).ToArray();
+                var description = new UploadDescription { session_id = record.server_session_id, sample_start_index = samples[0].index,
+                    upload_id = MultiRoomCaptureProtocol.StableId("u_", record.client_session_id + ":" + samples[0].index + ":" + samples.Length + ":" + record.channel_map_hash),
+                    client_t0_unix_ms = record.client_t0_unix_ms, sniffer_t0_unix_ms = record.sniffer_t0_unix_ms,
+                    metadata = new UploadMetadata { round_index = Math.Max(1, round), repetition_index = Math.Max(1, repetition), first_action_index = Math.Max(1, action), last_action_index = Math.Max(1, action), method = "nfc_tag" } };
+                var packet = MultiRoomProtocolV2Requests.UploadAction(description, samples.Select(s => s.values).ToArray(), record.manifest, null, NewId(), utc());
+                record.pending.Add(CapturePending.From(CaptureWireRequest.From(packet))); record.samples.RemoveRange(0, samples.Length);
+            }
+        }
+        private void QueueEvents()
+        {
+            if (record == null || string.IsNullOrEmpty(record.server_session_id) || record.events.Count == 0) return;
+            while (record.events.Count > 0)
+            {
+                var events = record.events.Take(32).ToArray();
+                string batch = MultiRoomCaptureProtocol.StableId("b_", record.client_session_id + ":" + events[0].sequence + ":" + events.Length);
+                var packet = MultiRoomProtocolV2Requests.AppendEvents(record.server_session_id, batch, events, record.manifest, null, NewId(), utc());
+                record.pending.Add(CapturePending.From(CaptureWireRequest.From(packet))); record.events.RemoveRange(0, events.Length);
+            }
+        }
+        private void ValidateSession(JObject body)
+        {
+            if ((string)body["channel_map_hash"] != record.channel_map_hash || (int)body["channel_count"] != record.manifest.channel_map.Length) throw new InvalidOperationException();
+        }
+        private void VerifyStoredData(JObject body)
+        {
+            if (record.pending.Count != 0 || record.events.Count != 0 || record.samples.Count != 0 || (long)body["last_event_sequence"] != record.next_event_sequence - 1 || (long)body["event_count"] != record.next_event_sequence - 1) throw new InvalidOperationException();
+            var ranges = (JArray)body["sample_ranges"];
+            if (ranges.Count != record.receipts.Count || ((JArray)body["missing_sample_ranges"]).Count != 0) throw new InvalidOperationException();
+            foreach (var r in record.receipts)
+                if (!ranges.Any(s => (string)s["upload_id"] == r.upload_id && (int)s["sample_start_index"] == r.sample_start_index && (int)s["sample_count"] == r.sample_count && (string)s["binary_sha256"] == r.binary_sha256)) throw new InvalidOperationException();
+            if (record.receipts.Sum(r => r.sample_count) != record.next_sample_index) throw new InvalidOperationException();
+        }
+        private CaptureWireRequest TerminalRequest()
+        {
+            if (record.terminal_intent == "aborted")
+                return CaptureWireRequest.From(MultiRoomProtocolV2Requests.Abort(record.server_session_id, MultiRoomCaptureProtocol.StableId("a_", record.client_session_id), record.terminal_unix_ms,
+                    record.abort_reason ?? "app_error", new JObject(), null, NewId(), utc()));
+            return CaptureWireRequest.From(MultiRoomProtocolV2Requests.Finalize(record.server_session_id, MultiRoomCaptureProtocol.StableId("f_", record.client_session_id), record.terminal_unix_ms,
+                record.terminal_intent, new FinalizationSummary { completed_action_count = record.completed_actions, retry_count = record.retries, wrong_tag_count = record.wrong_tags, unknown_tag_count = record.unknown_tags }, null, NewId(), utc()));
+        }
+        private void VerifyTerminalAndClose(JObject status)
+        {
+            var intended = JObject.Parse(TerminalRequest().Json)["body"];
+            if (!JToken.DeepEquals(intended, status[record.terminal_intent == "aborted" ? "abort" : "finalization"])) throw new InvalidOperationException();
+            Close();
+        }
+        private void Close()
+        {
+            bool aborted = record.terminal_intent == "aborted";
+            acknowledgedChunks = record.receipts.Count;
+            outbox.Delete(); record = null; inFlight = null;
+            SetPhase(aborted ? CapturePhase.Aborted : CapturePhase.Completed);
+        }
+        private void StartupCaptureFailure()
+        {
+            record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc();
+            Save(); SetPhase(CapturePhase.StoppingCapture);
+        }
+        private void FailBeforeCreate(string error)
+        { ErrorCode = error; record = null; SetPhase(CapturePhase.Failed); }
+        private void PreserveFailure(string error)
+        {
+            ErrorCode = error;
+            if (loadFailed) { generation++; inFlight = null; transport.Cancel(); SetPhase(CapturePhase.Recovery); return; }
+            if (record == null) { SetPhase(CapturePhase.Failed); return; }
+            bool wasActive = IsActive;
+            InterruptCore("app_error"); ErrorCode = error;
+            if (!wasActive) SetPhase(CapturePhase.Recovery);
+        }
+        private void Save()
+        {
+            if (record == null) return;
+            try { outbox.Save(record); }
+            catch (Exception)
+            {
+                loadFailed = true; Vectors.Stop(clock()); generation++; inFlight = null; transport.Cancel();
+                // Disk failure cannot justify leaving a known possible capture running.
+                // Retain the last atomic record; this best-effort stop never deletes it.
+                if (record.capture_may_be_running)
+                {
+                    try { transport.Send(CaptureWireRequest.Control("sniffer.stop", utc()), _ => { }); }
+                    catch (Exception) { }
+                }
+                SetPhase(CapturePhase.Recovery); ErrorCode = "OUTBOX_WRITE_FAILED"; throw;
+            }
+        }
+        private void SetPhase(CapturePhase phase) { Phase = phase; Diagnostic?.Invoke("phase=" + phase + " pending=" + PendingCount + " capture_unconfirmed=" + CaptureMayBeRunning); Changed?.Invoke(); }
+        private static string NewId() => Guid.NewGuid().ToString("N");
+    }
+}

@@ -193,7 +193,8 @@ namespace CamDetect.MultiRoomPrototype
             else if (state.Screen == PrototypeScreen.WrongTag)
                 BindWrongTagModal();
 
-            if (coordinator.IsNfcDeviceValidation) BindNfcDeviceView();
+            if (coordinator.UsesProductionNfc) BindNfcDeviceView();
+            if (coordinator.IsNfcCaptureValidation) BindCaptureView();
 
             Canvas.ForceUpdateCanvases();
             foreach (MultiRoomPrototypeScreenView view in screens)
@@ -394,7 +395,7 @@ namespace CamDetect.MultiRoomPrototype
                 string message = ProductionStatus(component);
                 lines.Add($"{label,-18}{message}");
             }
-            if (coordinator.IsNfcDeviceValidation) lines.Add("Network capture: Not started");
+            if (coordinator.UsesProductionNfc) lines.Add("Network capture: Not started");
             SetText(PrototypeScreen.Connection, "detail", string.Join("\n", lines));
 
             if (TryElement(PrototypeScreen.Connection, "runTest", out MultiRoomPrototypeElementReference runTest))
@@ -1004,7 +1005,7 @@ namespace CamDetect.MultiRoomPrototype
 
         private void SaveAreaAndContinue()
         {
-            if (coordinator.IsNfcDeviceValidation)
+            if (coordinator.UsesProductionNfc)
             {
                 if (!coordinator.CanSaveNfc) return;
                 coordinator.CancelNfcOperation();
@@ -1142,7 +1143,7 @@ namespace CamDetect.MultiRoomPrototype
             coordinator.ReportPreviewMistake();
             notice = RuntimeMode == MultiRoomRuntimeMode.Mock
                 ? "Mistake recorded in mock state. The current step was restarted."
-                : "Mistake reporting is not production-wired in this build.";
+                : coordinator.IsNfcCaptureValidation ? "Mistake recorded. Scan the target tag to restart this action." : "Mistake reporting is not production-wired in this build.";
             BindCurrentScreen();
         }
 
@@ -1195,7 +1196,7 @@ namespace CamDetect.MultiRoomPrototype
 
         private void GoBack()
         {
-            if (coordinator.IsNfcDeviceValidation && state.Screen == PrototypeScreen.Registration)
+            if (coordinator.UsesProductionNfc && state.Screen == PrototypeScreen.Registration)
                 coordinator.CancelNfcOperation();
             PrototypeScreen destination = state.Screen switch
             {

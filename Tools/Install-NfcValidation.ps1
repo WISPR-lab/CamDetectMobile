@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$ApkPath,
     [string]$SidecarPath,
@@ -41,8 +41,9 @@ function Read-NfcArtifact {
     if ($data.build_id -cnotmatch '^\d{8}T\d{6}Z-[0-9a-f]{8}$') { throw 'Build sidecar has an invalid build ID.' }
     if ($data.git_commit -cnotmatch '^[0-9a-f]{7,40}$') { throw 'Build sidecar has an invalid Git commit.' }
     if ($data.application_id -cnotmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$') { throw 'Build sidecar has an invalid application ID.' }
-    if ($data.scene -cne 'Assets/Scenes/MultiRoomStudy.unity' -or $data.mode -cne 'Production' -or $data.stage -cne 'NfcDeviceValidation') { throw 'Sidecar does not describe a Production/NfcDeviceValidation study build.' }
-    if ($data.version_name -cne ('nfc-validation-' + $data.build_id)) { throw 'Version name must contain the exact validation build ID.' }
+    if ($data.scene -cne 'Assets/Scenes/MultiRoomStudy.unity' -or $data.mode -cne 'Production' -or $data.stage -cnotin @('NfcDeviceValidation', 'NfcSessionCaptureValidation')) { throw 'Sidecar does not describe a supported Production NFC validation study build.' }
+    $versionPrefix = if ($data.stage -ceq 'NfcSessionCaptureValidation') { 'nfc-capture-validation-' } else { 'nfc-validation-' }
+    if ($data.version_name -cne ($versionPrefix + $data.build_id)) { throw 'Version name must contain the exact validation build ID.' }
     [int]$versionCode = 0
     if (![int]::TryParse([string]$data.version_code, [ref]$versionCode) -or $versionCode -lt 1 -or $versionCode -gt 2100000000) { throw 'Build sidecar has an invalid Android versionCode.' }
     if ($data.apk_sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Build sidecar has an invalid APK SHA-256.' }
@@ -67,7 +68,7 @@ function Assert-NfcBootIdentity {
         commit = $Expected.git_commit
         scene = 'MultiRoomStudy'
         mode = 'Production'
-        stage = 'NfcDeviceValidation'
+        stage = $Expected.stage
         command_sink = 'MultiRoomStudyCoordinator'
         connection_service = 'MultiRoomProductionConnectionService'
         nfc_service = 'MultiRoomNfcServiceProvider'
@@ -75,6 +76,7 @@ function Assert-NfcBootIdentity {
         bridge_count = '1'
         runtime_integrity = 'passed'
     }
+    if ($Expected.stage -ceq 'NfcSessionCaptureValidation') { $required['session_service'] = 'MultiRoomProductionSessionService' }
     foreach ($key in $required.Keys) {
         if (!$values.ContainsKey($key) -or $values[$key] -cne $required[$key]) { throw "Installed runtime boot evidence does not match expected $key. Phone retest is blocked." }
     }

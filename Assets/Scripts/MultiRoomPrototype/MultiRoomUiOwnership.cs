@@ -60,7 +60,7 @@ namespace CamDetect.MultiRoomPrototype
         }
         public virtual void BeginNfcRegistration()
         {
-            if (!CanAcceptCommands || !IsNfcDeviceValidation) return;
+            if (!CanAcceptCommands || !UsesProductionNfc) return;
             ArmCurrentNfcRegistration();
             LogCommand(MultiRoomUiCommand.BeginNfcRegistration);
             RefreshPresentation();
@@ -87,7 +87,7 @@ namespace CamDetect.MultiRoomPrototype
 #endif
                 if (!expectedScene || SceneManager.GetActiveScene() != gameObject.scene ||
                     !(this is MultiRoomStudyCoordinator) || behaviours.OfType<MultiRoomStudyCoordinator>().Count() != 1 ||
-                    SelectedRuntimeMode != MultiRoomRuntimeMode.Production || IsModeLockedToMock || !IsNfcDeviceValidation)
+                    SelectedRuntimeMode != MultiRoomRuntimeMode.Production || IsModeLockedToMock || !UsesProductionNfc)
                 { BlockIntegrity("PROD_SCENE_MODE"); return; }
                 if (behaviours.OfType<MultiRoomMockFlowController>().Any()) { BlockIntegrity("PROD_MOCK_OWNER"); return; }
                 if (behaviours.Count(b => b.GetType().Name == "MultiRoomProductionConnectionService") != 1 ||
@@ -103,6 +103,10 @@ namespace CamDetect.MultiRoomPrototype
                 { BlockIntegrity("PROD_NFC"); return; }
                 if (provider.InputCount != 1 || !provider.InputIsProduction || provider.InputTypeName != "AndroidNfcTagInput")
                 { BlockIntegrity("PROD_NFC_INPUT"); return; }
+                if (IsNfcCaptureValidation && (behaviours.OfType<IMultiRoomCaptureSessionService>().Count() != 1 ||
+                    !(productionSessionService is IMultiRoomCaptureSessionService) || productionSessionService.GetType().Name != "MultiRoomProductionSessionService" ||
+                    !productionSessionService.isActiveAndEnabled || !ReferenceEquals(sessionService, productionSessionService) || CaptureSession == null))
+                { BlockIntegrity("PROD_CAPTURE_SESSION"); return; }
                 if (!string.IsNullOrEmpty(configurationError)) { BlockIntegrity("PROD_CONFIGURATION"); return; }
             }
             else if (!(this is MultiRoomMockFlowController) || behaviours.OfType<MultiRoomStudyCoordinator>().Any())
@@ -140,7 +144,8 @@ namespace CamDetect.MultiRoomPrototype
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             var identity = MultiRoomBuildIdentity.Current;
             var provider = productionNfcService as IMultiRoomProductionNfcProvider;
-            Debug.Log($"[MultiRoomBoot] build_id={identity.build_id} commit={identity.git_commit} scene={gameObject.scene.name} mode={RuntimeMode} stage={productionStage} command_sink={presenter?.CommandSink?.GetType().Name ?? "missing"} connection_service={ConnectionServiceType} nfc_service={productionNfcService?.GetType().Name ?? "missing"} input={provider?.InputTypeName ?? "none"} bridge_count={NfcBridgeCount} runtime_integrity={(CanAcceptCommands ? "passed" : "blocked")}", this);
+            string captureEvidence = IsNfcCaptureValidation ? " session_service=" + (sessionService?.GetType().Name ?? "missing") : "";
+            Debug.Log($"[MultiRoomBoot] build_id={identity.build_id} commit={identity.git_commit} scene={gameObject.scene.name} mode={RuntimeMode} stage={productionStage} command_sink={presenter?.CommandSink?.GetType().Name ?? "missing"} connection_service={ConnectionServiceType} nfc_service={productionNfcService?.GetType().Name ?? "missing"} input={provider?.InputTypeName ?? "none"} bridge_count={NfcBridgeCount}{captureEvidence} runtime_integrity={(CanAcceptCommands ? "passed" : "blocked")}", this);
 #endif
         }
     }

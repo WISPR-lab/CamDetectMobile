@@ -742,6 +742,18 @@ public class BluetoothMonitorServerClient : MonoBehaviour
             && status.Trim().Equals("TBD", StringComparison.OrdinalIgnoreCase);
     }
 
+    public IEnumerator SendCaptureValidationRequest(CamDetect.MultiRoomPrototype.CaptureWireRequest packet, Action<string> completed)
+    {
+        // CaptureWireRequest enforces the exact runtime allowlist. Reuse the same
+        // correlation, native frame writer and diagnostics as the existing client.
+        var frame = new RfcommDebugProtocol.RequestFrame
+        {
+            Id = packet.Id, Operation = packet.Operation,
+            Json = packet.WithToken(ReadToken(), SnifferInterface), Binary = packet.Binary
+        };
+        yield return SendRequest(frame, (ok, message, response) => completed?.Invoke(response?.RawJson), 10f);
+    }
+
     private IEnumerator SendRequest(
         RfcommDebugProtocol.RequestFrame request,
         Action<bool, string, RfcommResponse> cb,

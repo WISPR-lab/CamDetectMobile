@@ -1,0 +1,149 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using CamDetect.MultiRoom.ProtocolV2;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace CamDetect.MultiRoomPrototype
+{
+    public enum CapturePhase { Idle, CheckingServer, CheckingCapture, CreatingSession, StartingCapture, Active, StoppingCapture, Synchronizing, Verifying, Finalizing, Aborting, Completed, Aborted, Recovery, RecoveringServer, RecoveringSession, RecoveringCapture, Failed }
+
+    // Only these commands can cross the new runtime boundary. Authentication is
+    // added by the transport at send time and is never part of the outbox.
+    public sealed class CaptureWireRequest
+    {
+        private static readonly string[] AllowedOperations = { "server_info", "sniffer.status", "multiroom.session.create", "sniffer.start", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.status", "sniffer.stop", "multiroom.session.finalize", "multiroom.session.abort" };
+        public string Id { get; }
+        public string Operation { get; }
+        public string Json { get; }
+        private readonly byte[] binary;
+        public byte[] Binary => (byte[])binary.Clone();
+        public CaptureWireRequest(string id, string operation, string json, byte[] bytes = null)
+        {
+            if (!AllowedOperations.Contains(operation)) throw new InvalidOperationException("CAPTURE_OPERATION_FORBIDDEN");
+            Id = id; Operation = operation; Json = json; binary = (byte[])(bytes ?? Array.Empty<byte>()).Clone();
+            if (Encoding.UTF8.GetByteCount(json) > 48 * 1024 || binary.Length > 256 * 1024) throw new InvalidOperationException("CAPTURE_FRAME_BOUND");
+        }
+        public static CaptureWireRequest From(ProtocolRequest request) => new(request.Id, request.Operation, request.Json, request.Binary);
+        public static CaptureWireRequest Control(string operation, long utc)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            return new CaptureWireRequest(id, operation, new JObject { ["id"] = id, ["op"] = operation, ["sent_unix_ms"] = utc, ["body"] = new JObject() }.ToString(Formatting.None));
+        }
+        public string WithToken(string token, string snifferInterface)
+        {
+            var envelope = JObject.Parse(Json);
+            envelope["token"] = token ?? "";
+            if (Operation == "sniffer.start")
+            { envelope["body"]["interface"] = string.IsNullOrWhiteSpace(snifferInterface) ? null : snifferInterface; envelope["body"]["warmup_analysis"] = false; }
+            return envelope.ToString(Formatting.None);
+        }
+    }
+    public interface IMultiRoomCaptureTransport
+    {
+        // Null means no trustworthy response; even a timeout may have committed remotely.
+        void Send(CaptureWireRequest request, Action<string> response);
+        void Cancel();
+    }
+    public interface IMultiRoomCaptureSessionService : IMultiRoomSessionService
+    {
+        MultiRoomCaptureSession Session { get; }
+    }
+    public interface ICaptureOutbox
+    {
+        CaptureRecoveryRecord Load();
+        void Save(CaptureRecoveryRecord record);
+        void Delete();
+    }
+    [Serializable] public sealed class CapturePending
+    {
+        public string id, operation, json, binary_base64;
+        public CaptureWireRequest Request() => new(id, operation, json, Convert.FromBase64String(binary_base64 ?? ""));
+        public static CapturePending From(CaptureWireRequest r) => new() { id = r.Id, operation = r.Operation, json = r.Json, binary_base64 = Convert.ToBase64String(r.Binary) };
+    }
+    [Serializable] public sealed class CaptureSample { public int index; public float[] values; }
+    [Serializable] public sealed class CaptureReceipt { public string upload_id, binary_sha256; public int sample_start_index, sample_count; }
+    [Serializable] public sealed class CaptureRecoveryRecord
+    {
+        public int outbox_version = 1, schema_version = 2;
+        public string build_id, client_session_id, server_session_id, channel_map_hash;
+        public CreateManifest manifest;
+        public bool capture_started, capture_may_be_running, terminal_sent;
+        public long client_t0_unix_ms, sniffer_t0_unix_ms, next_event_sequence = 1, last_acknowledged_sequence;
+        public int next_sample_index, completed_actions, retries, wrong_tags, unknown_tags;
+        public int round_index = 1, repetition_index = 1, action_index = 1, retry_index;
+        public string terminal_intent, abort_reason;
+        public long terminal_unix_ms;
+        public List<CapturePending> pending = new();
+        public List<CaptureSample> samples = new();
+        public List<ProtocolEvent> events = new();
+        public List<CaptureReceipt> receipts = new();
+    }
+    public sealed class AtomicCaptureOutbox : ICaptureOutbox
+    {
+        public const int MaximumBytes = 8 * 1024 * 1024;
+        private readonly string path;
+        public AtomicCaptureOutbox(string path) { this.path = Path.GetFullPath(path); }
+        public CaptureRecoveryRecord Load()
+        {
+            if (!File.Exists(path)) return null;
+            if (new FileInfo(path).Length > MaximumBytes) throw new InvalidDataException("CAPTURE_OUTBOX_BOUND");
+            string json = File.ReadAllText(path, Encoding.UTF8);
+            var r = JsonConvert.DeserializeObject<CaptureRecoveryRecord>(json);
+            Validate(r);
+            return r;
+        }
+        public void Save(CaptureRecoveryRecord record)
+        {
+            Validate(record);
+            byte[] data = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(record));
+            if (data.Length > MaximumBytes) throw new InvalidDataException("CAPTURE_OUTBOX_BOUND");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temporary = path + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            { stream.Write(data, 0, data.Length); stream.Flush(true); }
+            if (File.Exists(path)) File.Replace(temporary, path, null);
+            else File.Move(temporary, path);
+        }
+        public void Delete() { if (File.Exists(path)) File.Delete(path); }
+        private static void Validate(CaptureRecoveryRecord r)
+        {
+            if (r == null || r.outbox_version != 1 || r.schema_version != 2 || r.manifest == null || r.pending == null || r.samples == null || r.events == null || r.receipts == null)
+                throw new InvalidDataException("CAPTURE_OUTBOX_SCHEMA");
+            var manifest = MultiRoomProtocolV2Validation.ValidateBody("multiroom.session.create", JObject.FromObject(r.manifest));
+            if (r.client_session_id != r.manifest.client_session_id || r.channel_map_hash != MultiRoomProtocolV2Validation.ChannelMapHash((JArray)manifest["channel_map"]))
+                throw new InvalidDataException("CAPTURE_OUTBOX_MAP");
+            if (r.pending.Count > 128 || r.samples.Count > 4096 || r.events.Count > 256 || r.receipts.Count > 4096)
+                throw new InvalidDataException("CAPTURE_OUTBOX_BOUND");
+            foreach (var pending in r.pending)
+            {
+                var packet = pending.Request();
+                var envelope = JObject.Parse(packet.Json);
+                if (packet.Operation != "multiroom.session.upload_action" && packet.Operation != "multiroom.session.append_events") throw new InvalidDataException("CAPTURE_OUTBOX_OPERATION");
+                if (envelope["token"] != null || (string)envelope["id"] != packet.Id || (string)envelope["op"] != packet.Operation) throw new InvalidDataException("CAPTURE_OUTBOX_ENVELOPE");
+                MultiRoomProtocolV2Requests.FromBody(packet.Operation, (JObject)envelope["body"], null, packet.Id, (long)envelope["sent_unix_ms"], packet.Binary, manifest);
+            }
+        }
+    }
+    public static class MultiRoomCaptureProtocol
+    {
+        public static bool SupportsV2(string body)
+        {
+            try { return MultiRoomProtocolV2Capabilities.ParseServerInfo(new JObject { ["id"] = "capability", ["op"] = "server_info", ["ok"] = true, ["status"] = 200, ["error"] = null, ["body"] = JObject.Parse(body) }.ToString()).Supported; }
+            catch (Exception) { return false; }
+        }
+        public static bool SupportsCaptureWithoutAnalysis(string body)
+        {
+            try { var flag = JObject.Parse(body)["sniffer_start_without_analysis"]; return flag?.Type == JTokenType.Boolean && (bool)flag; }
+            catch (Exception) { return false; }
+        }
+        public static string Hash(string text) => Hash(Encoding.UTF8.GetBytes(text));
+        public static string Hash(byte[] bytes)
+        { using var sha = SHA256.Create(); return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant(); }
+        public static string StableId(string prefix, string text) => prefix + Hash(text).Substring(0, 48);
+    }
+}

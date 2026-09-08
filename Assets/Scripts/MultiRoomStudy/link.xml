@@ -1,0 +1,10 @@
+<linker>
+  <!-- The v2 manifest and recovery DTOs are also populated through Newtonsoft reflection on IL2CPP. -->
+  <assembly fullname="CamDetect.MultiRoom.ProtocolV2" preserve="all" />
+  <assembly fullname="CamDetect.MultiRoomPrototype">
+    <type fullname="CamDetect.MultiRoomPrototype.CaptureRecoveryRecord" preserve="all" />
+    <type fullname="CamDetect.MultiRoomPrototype.CapturePending" preserve="all" />
+    <type fullname="CamDetect.MultiRoomPrototype.CaptureSample" preserve="all" />
+    <type fullname="CamDetect.MultiRoomPrototype.CaptureReceipt" preserve="all" />
+  </assembly>
+</linker>

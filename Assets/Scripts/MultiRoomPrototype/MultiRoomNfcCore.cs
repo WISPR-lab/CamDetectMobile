@@ -6,7 +6,7 @@ using System.Text;
 
 namespace CamDetect.MultiRoomPrototype
 {
-    public enum MultiRoomProductionStage { ConnectionPreflightOnly, NfcDeviceValidation }
+    public enum MultiRoomProductionStage { ConnectionPreflightOnly, NfcDeviceValidation, NfcSessionCaptureValidation }
     public enum MultiRoomNfcState
     {
         Unavailable, Disabled, Idle, RegistrationArmed, Registered, WaitingForEntryTag,
@@ -198,6 +198,13 @@ namespace CamDetect.MultiRoomPrototype
             nextSample += Math.Floor(now - nextSample) + 1;
         }
         public void Stop(double now) { SetActive(null, now); recording = false; }
+        public void RecordFinalZero(double now)
+        {
+            if (!recording) return;
+            SetActive(null, now);
+            samples.Add(new MultiRoomVectorSample(samples.Count, now, vector));
+            recording = false;
+        }
     }
 
     /// <summary>Fail-closed presenter contract before the real NFC service is bound.</summary>

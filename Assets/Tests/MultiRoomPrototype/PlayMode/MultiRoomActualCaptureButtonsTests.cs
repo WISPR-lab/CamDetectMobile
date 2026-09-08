@@ -1,0 +1,106 @@
+using System;
+using System.Collections;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace CamDetect.MultiRoomPrototype.Tests
+{
+    public sealed partial class MultiRoomActualProductionButtonsTests
+    {
+        private CaptureFakeTransport captureWire;
+        private CaptureMemoryOutbox captureDisk;
+        private IEnumerator PrepareCapture()
+        {
+            transport.AdvertiseCapture = true;
+            captureWire = new(); captureDisk = new();
+            var captureProvider = service.gameObject.AddComponent(service.GetType().Assembly.GetType("MultiRoomProductionSessionService")) as MonoBehaviour;
+            Invoke(captureProvider, "ConfigureHardwareForTests", captureWire, captureDisk,
+                (Func<double>)(() => Time.realtimeSinceStartupAsDouble), (Func<long>)(() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+            coordinator.ConfigureCaptureValidation(captureProvider);
+            coordinator.AuditRuntimeDependencies();
+            yield return ReachConnection(); yield return PassPreflight();
+            presenter.State.Areas.Clear();
+            presenter.State.Areas.Add(new PrototypeArea("space1", "First", false, true));
+            presenter.State.Areas.Add(new PrototypeArea("space2", "Second", false, true));
+            presenter.State.Areas.Add(new PrototypeArea("hall", "Hall", true));
+            coordinator.Nfc.Registry.Synchronize(presenter.State.Areas.Select(a => a.Id));
+            coordinator.Nfc.Registry.Assign("space1", "040001"); coordinator.Nfc.Registry.Assign("space2", "040002"); coordinator.Nfc.Registry.Assign("hall", "040003");
+            presenter.State.TryBuildGroups(out _);
+            coordinator.NavigateTo(PrototypeScreen.Readiness); coordinator.RefreshPresentation();
+            yield return null; yield return null;
+            Assert.AreEqual("Start capture session", presenter.Footer.PrimaryLabel.text);
+            Assert.IsTrue(coordinator.CanStartCapture);
+        }
+        private IEnumerator AwaitCapture(CapturePhase phase)
+        {
+            double until = Time.realtimeSinceStartupAsDouble + 3;
+            while (coordinator.CaptureSession.Phase != phase && Time.realtimeSinceStartupAsDouble < until) yield return null;
+            Assert.AreEqual(phase, coordinator.CaptureSession.Phase, coordinator.CaptureSession.ErrorCode);
+            yield return null;
+        }
+        private void CaptureScan(string uid) => Invoke(bridge, "OnNativeTagScanned",
+            "{\"uidHex\":\"" + uid + "\",\"readerOperationId\":\"" + native.Operation + "\",\"callbackSource\":\"android_reader_mode\",\"hasNdef\":false}");
+        private IEnumerator OpenCaptureAction()
+        {
+            coordinator.NavigateTo(PrototypeScreen.ActionReady); yield return null; AcknowledgeNative(); yield return null;
+            Assert.IsTrue(coordinator.Nfc.ReaderEnabled);
+            Assert.IsFalse(presenter.Footer.PrimaryButton.gameObject.activeInHierarchy, "NFC scans own action start/end.");
+        }
+        [UnityTest] public IEnumerator CaptureReadinessButtonCallsProductionOnceAndWaitsForBothAcks()
+        {
+            yield return PrepareCapture();
+            captureWire.HoldOperation = "multiroom.session.create"; Click(presenter.Footer.PrimaryButton);
+            yield return AwaitCapture(CapturePhase.CreatingSession);
+            for (int i = 0; i < 3; i++) yield return null;
+            Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
+            Assert.IsFalse(presenter.Footer.PrimaryButton.interactable);
+            Assert.AreEqual(1, captureWire.Requests.Count(r => r.Operation == "multiroom.session.create"));
+            captureWire.HoldOperation = "sniffer.start"; captureWire.Release(); yield return AwaitCapture(CapturePhase.StartingCapture);
+            for (int i = 0; i < 3; i++) yield return null;
+            Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
+            captureWire.Release(); yield return AwaitCapture(CapturePhase.Active);
+            Assert.AreEqual(PrototypeScreen.Baseline, presenter.State.Screen);
+            Assert.AreEqual(1, captureWire.Requests.Count(r => r.Operation == "sniffer.start"));
+            coordinator.StopPreviewSession(); yield return AwaitCapture(CapturePhase.Completed);
+            Assert.AreEqual("stopped", (string)captureWire.Terminal["outcome"]);
+        }
+        [UnityTest] public IEnumerator CaptureRealNfcBridgeEntryExitWrongUnknownTransitAndMistakePreserveSchedule()
+        {
+            yield return PrepareCapture(); Click(presenter.Footer.PrimaryButton); yield return AwaitCapture(CapturePhase.Active);
+            yield return OpenCaptureAction(); CaptureScan("040001"); yield return null;
+            Assert.AreEqual(PrototypeScreen.ActionActive, presenter.State.Screen); CollectionAssert.AreEqual(new[] { 1, 0 }, coordinator.Vectors.Vector);
+            CaptureScan("040002"); yield return null; Assert.AreEqual(PrototypeScreen.WrongTag, presenter.State.Screen);
+            CollectionAssert.AreEqual(new[] { 0, 0 }, coordinator.Vectors.Vector); Assert.AreEqual(0, coordinator.DeviceCompletedActions);
+            coordinator.RetryNfcTag(); yield return null; AcknowledgeNative(); CaptureScan("04FFFF"); yield return null;
+            CollectionAssert.AreEqual(new[] { 0, 0 }, coordinator.Vectors.Vector); Assert.AreEqual(0, coordinator.DeviceCompletedActions);
+            coordinator.RetryNfcTag(); yield return null; AcknowledgeNative(); CaptureScan("040003"); yield return null;
+            CollectionAssert.AreEqual(new[] { 0, 0 }, coordinator.Vectors.Vector);
+            coordinator.RetryNfcTag(); yield return null; AcknowledgeNative(); CaptureScan("040001"); yield return null;
+            coordinator.ReportPreviewMistake(); yield return null; AcknowledgeNative();
+            CollectionAssert.AreEqual(new[] { 0, 0 }, coordinator.Vectors.Vector); Assert.AreEqual(3, coordinator.Nfc.Registry.Count); Assert.AreEqual(0, coordinator.DeviceCompletedActions);
+            yield return new WaitForSeconds(1.1f); CaptureScan("040001"); yield return new WaitForSeconds(1.1f); CaptureScan("040001"); yield return null;
+            Assert.AreEqual(1, coordinator.DeviceCompletedActions); Assert.AreEqual(PrototypeScreen.Baseline, presenter.State.Screen);
+            yield return OpenCaptureAction(); CaptureScan("040002"); yield return new WaitForSeconds(1.1f); CaptureScan("040002");
+            yield return AwaitCapture(CapturePhase.Completed);
+            Assert.AreEqual(2, coordinator.DeviceCompletedActions); Assert.AreEqual("completed", (string)captureWire.Terminal["outcome"]);
+            var events = captureWire.Batches.Values.SelectMany(r => (JArray)JObject.Parse(r.Json)["body"]["events"]).ToArray();
+            foreach (string type in new[] { "wrong_registered_tag", "unknown_tag", "transit_started", "mistake_reported", "action_started", "action_finished", "capture_stopped", "session_completed" })
+                Assert.IsTrue(events.Any(e => (string)e["event_type"] == type), type);
+            StringAssert.Contains("Analysis has not been run", VisibleText()); Assert.IsNull(captureDisk.Json);
+        }
+        [UnityTest] public IEnumerator CaptureDisconnectZerosAndShowsRecoveryWithoutAdvancing()
+        {
+            yield return PrepareCapture(); Click(presenter.Footer.PrimaryButton); yield return AwaitCapture(CapturePhase.Active);
+            yield return OpenCaptureAction(); CaptureScan("040001"); transport.Disconnect(); yield return null;
+            Assert.AreEqual(CapturePhase.Recovery, coordinator.CaptureSession.Phase);
+            Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
+            CollectionAssert.AreEqual(new[] { 0, 0 }, coordinator.Vectors.Vector); Assert.AreEqual(0, coordinator.DeviceCompletedActions);
+            Assert.IsNotNull(captureDisk.Json); Assert.IsTrue(coordinator.CaptureSession.CaptureMayBeRunning);
+            coordinator.ResumeCaptureSynchronization(); yield return AwaitCapture(CapturePhase.Aborted);
+            Assert.IsFalse(captureWire.Running); Assert.IsNull(captureDisk.Json);
+        }
+    }
+}

@@ -21,7 +21,35 @@ public sealed class MultiRoomNfcValidationBuild : IProcessSceneWithReport
     public const string ScenePath = "Assets/Scenes/MultiRoomStudy.unity";
     public const string OutputPath = "Builds/NfcValidation/CamDetect-NfcValidation-Development.apk";
     private const string ValidationCopyPath = "Assets/MultiRoomStudy.ValidationCopy.unity";
+    public const string CaptureOutputPath = "Builds/NfcCaptureValidation/CamDetect-NfcCaptureValidation-Development.apk";
+    public const string CaptureSidecarPath = "Builds/NfcCaptureValidation/CamDetect-NfcCaptureValidation-Development.build.json";
+    private static bool captureBuild;
+    private static MultiRoomProductionStage ExpectedStage => captureBuild ? MultiRoomProductionStage.NfcSessionCaptureValidation : MultiRoomProductionStage.NfcDeviceValidation;
     private static bool buildingValidation;
+
+    [MenuItem("CamDetect/Multi-Room/Build NFC Capture Validation APK")]
+    public static void BuildCapture()
+    { captureBuild = true; try { Build(); } finally { captureBuild = false; } }
+
+    [MenuItem("CamDetect/Multi-Room/Validate NFC Capture Validation Build")]
+    public static void ValidateCapture()
+    { captureBuild = true; try { Validate(); } finally { captureBuild = false; } }
+
+    private static void ConfigureCaptureScene(Scene scene)
+    {
+        if (!captureBuild) return;
+        var roots = scene.GetRootGameObjects();
+        var coordinator = roots.SelectMany(r => r.GetComponentsInChildren<MultiRoomStudyCoordinator>(true)).Single();
+        var client = roots.SelectMany(r => r.GetComponentsInChildren<BluetoothMonitorServerClient>(true)).Single();
+        if (roots.SelectMany(r => r.GetComponentsInChildren<MultiRoomProductionSessionService>(true)).Any())
+            throw new BuildFailedException("Unexpected pre-existing capture service in authored scene.");
+        var service = client.gameObject.AddComponent<MultiRoomProductionSessionService>();
+        var serialized = new SerializedObject(service);
+        serialized.FindProperty("serverClient").objectReferenceValue = client;
+        serialized.ApplyModifiedPropertiesWithoutUndo();
+        coordinator.ConfigureCaptureValidation(service, coordinator.CaptureRepetitions);
+    }
+
     private static MultiRoomBuildIdentityData buildIdentity;
     public const string SidecarPath = "Builds/NfcValidation/CamDetect-NfcValidation-Development.build.json";
     public const string ProductLabel = "CamDetect NFC Validation";
@@ -38,7 +66,7 @@ public sealed class MultiRoomNfcValidationBuild : IProcessSceneWithReport
     {
         List<string> errors = ValidatePath(ScenePath);
         if (errors.Count != 0) throw new BuildFailedException("Production device validation failed:\n" + string.Join("\n", errors));
-        Debug.Log("[MultiRoomBuild] validator=passed scene=" + ScenePath + " mode=Production stage=NfcDeviceValidation");
+        Debug.Log("[MultiRoomBuild] validator=passed scene=" + ScenePath + " mode=Production stage=" + ExpectedStage);
     }
 
     public static List<string> ValidatePath(string path)
@@ -54,6 +82,7 @@ public sealed class MultiRoomNfcValidationBuild : IProcessSceneWithReport
             scene = EditorSceneManager.OpenScene(ValidationCopyPath, OpenSceneMode.Additive);
             if (!SceneManager.SetActiveScene(scene))
                 return new List<string> { "The production validation copy could not become the active scene." };
+            ConfigureCaptureScene(scene);
             return ValidateScene(scene);
         }
         finally
@@ -94,7 +123,8 @@ public sealed class MultiRoomNfcValidationBuild : IProcessSceneWithReport
         {
             var c = coordinators[0];
             if (c.SelectedRuntimeMode != MultiRoomRuntimeMode.Production || c.IsModeLockedToMock) errors.Add("Runtime Mode must be Production, without a Mock lock.");
-            if (c.ProductionStage != MultiRoomProductionStage.NfcDeviceValidation) errors.Add("Production Stage must be NfcDeviceValidation.");
+            if (c.ProductionStage != ExpectedStage) errors.Add("Unexpected Production Stage: " + c.ProductionStage);
+            if (captureBuild && (!(c.ProductionSessionService is MultiRoomProductionSessionService) || roots.SelectMany(r => r.GetComponentsInChildren<MultiRoomProductionSessionService>(true)).Count() != 1)) errors.Add("Exactly one concrete production capture session service is required.");
             if (!c.enabled || !c.gameObject.activeInHierarchy) errors.Add("Coordinator must be active and enabled.");
             if (!(c.ProductionConnectionService is MultiRoomProductionConnectionService) || !connections.Contains(c.ProductionConnectionService)) errors.Add("Connection reference must select this scene's concrete production service; mocks are rejected.");
             if (!(c.ProductionNfcService is MultiRoomNfcServiceProvider) || !providers.Contains(c.ProductionNfcService)) errors.Add("NFC reference must select this scene's concrete production service; mocks are rejected.");
@@ -109,6 +139,10 @@ public sealed class MultiRoomNfcValidationBuild : IProcessSceneWithReport
             var serialized = new SerializedObject(c);
             if (serialized.FindProperty("serverClient").objectReferenceValue == null || serialized.FindProperty("rfcommClient").objectReferenceValue == null) errors.Add("Production RFCOMM client references are required.");
         }
+        if (captureBuild)
+            foreach (string file in new[] { "Assets/Scripts/MultiRoomPrototype/MultiRoomCaptureSession.cs", "Assets/Scripts/MultiRoomPrototype/MultiRoomCaptureOutbox.cs", "Assets/Scripts/MultiRoomStudy/MultiRoomProductionSessionService.cs" })
+                foreach (string forbidden in new[] { "\"session.create\"", "\"session.upload_action\"", "\"session.analyze\"", "\"session.results\"", "\"multiroom.session.analyze\"", "\"multiroom.session.results\"", "\"analysis.warmup\"" })
+                    if (File.ReadAllText(file).Contains(forbidden)) errors.Add("Forbidden capture runtime operation in " + file);
         if (errors.Count == 0) ValidateParticipantText(coordinators[0], errors);
         return errors.Distinct().ToList();
     }
@@ -157,7 +191,9 @@ public sealed class MultiRoomNfcValidationBuild : IProcessSceneWithReport
     public static void Build()
     {
         Validate();
-        Directory.CreateDirectory(Path.GetDirectoryName(OutputPath));
+        string output = captureBuild ? CaptureOutputPath : OutputPath;
+        string sidecar = captureBuild ? CaptureSidecarPath : SidecarPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(output));
         string ordinaryProductName = PlayerSettings.productName;
         string ordinaryVersion = PlayerSettings.bundleVersion;
         int ordinaryVersionCode = PlayerSettings.Android.bundleVersionCode;
@@ -173,34 +209,34 @@ public sealed class MultiRoomNfcValidationBuild : IProcessSceneWithReport
             buildIdentity = new MultiRoomBuildIdentityData
             {
                 build_id = buildId, git_commit = ReadGitCommit(), scene = ScenePath,
-                mode = "Production", stage = "NfcDeviceValidation",
+                mode = "Production", stage = ExpectedStage.ToString(),
                 application_id = PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android),
-                version_name = "nfc-validation-" + buildId, version_code = versionCode,
-                apk_path = Path.GetFullPath(OutputPath), built_utc = utc.ToString("O")
+                version_name = (captureBuild ? "nfc-capture-validation-" : "nfc-validation-") + buildId, version_code = versionCode,
+                apk_path = Path.GetFullPath(output), built_utc = utc.ToString("O")
             };
-            PlayerSettings.productName = ProductLabel;
+            PlayerSettings.productName = captureBuild ? "CamDetect NFC Capture Validation" : ProductLabel;
             PlayerSettings.bundleVersion = buildIdentity.version_name;
             PlayerSettings.Android.bundleVersionCode = buildIdentity.version_code;
             EditorUserBuildSettings.buildAppBundle = false;
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
-                locationPathName = OutputPath,
+                locationPathName = output,
                 target = BuildTarget.Android,
                 options = BuildOptions.Development
             });
             if (report.summary.result != BuildResult.Succeeded)
                 throw new BuildFailedException("NFC validation APK failed: " + report.summary.result);
             var artifact = JsonUtility.FromJson<BuildArtifact>(JsonUtility.ToJson(buildIdentity));
-            using (var stream = File.OpenRead(OutputPath))
+            using (var stream = File.OpenRead(output))
             using (var hash = SHA256.Create())
                 artifact.apk_sha256 = BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
-            string temporarySidecar = SidecarPath + ".tmp";
+            string temporarySidecar = sidecar + ".tmp";
             File.WriteAllText(temporarySidecar, JsonUtility.ToJson(artifact, true) + "\n", new UTF8Encoding(false));
-            if (File.Exists(SidecarPath)) File.Replace(temporarySidecar, SidecarPath, null);
-            else File.Move(temporarySidecar, SidecarPath);
-            string evidence = "startup_scene=" + ScenePath + "\nscene_count=1\nmode=Production\nstage=NfcDeviceValidation\ndevelopment=true\nbuild_commit=" + buildIdentity.git_commit + "\nbuild_id=" + buildIdentity.build_id + "\napk_sha256=" + artifact.apk_sha256 + "\noutput=" + Path.GetFullPath(OutputPath);
-            File.WriteAllText(Path.ChangeExtension(OutputPath, ".build.txt"), evidence);
+            if (File.Exists(sidecar)) File.Replace(temporarySidecar, sidecar, null);
+            else File.Move(temporarySidecar, sidecar);
+            string evidence = "startup_scene=" + ScenePath + "\nscene_count=1\nmode=Production\nstage=" + ExpectedStage + "\ndevelopment=true\nbuild_commit=" + buildIdentity.git_commit + "\nbuild_id=" + buildIdentity.build_id + "\napk_sha256=" + artifact.apk_sha256 + "\noutput=" + Path.GetFullPath(output);
+            File.WriteAllText(Path.ChangeExtension(output, ".build.txt"), evidence);
             Debug.Log("[MultiRoomBuild] result=succeeded " + evidence.Replace("\n", " "));
         }
         finally
@@ -236,8 +272,9 @@ public sealed class MultiRoomNfcValidationBuild : IProcessSceneWithReport
     {
         if (!buildingValidation || report == null) return;
         if (scene.path != ScenePath) throw new BuildFailedException("Unexpected scene in NFC validation build: " + scene.path);
+        ConfigureCaptureScene(scene);
         var coordinator = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<MultiRoomStudyCoordinator>(true)).Single();
-        if (coordinator.RuntimeMode != MultiRoomRuntimeMode.Production || coordinator.ProductionStage != MultiRoomProductionStage.NfcDeviceValidation)
+        if (coordinator.RuntimeMode != MultiRoomRuntimeMode.Production || coordinator.ProductionStage != ExpectedStage)
             throw new BuildFailedException("Production scene changed after validation.");
         if (scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<MultiRoomBuildIdentity>(true)).Any())
             throw new BuildFailedException("Source scene must not contain a stale generated build identity.");

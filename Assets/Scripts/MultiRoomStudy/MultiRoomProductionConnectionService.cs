@@ -560,6 +560,8 @@ public sealed class MultiRoomProductionConnectionService : MonoBehaviour, IMulti
             yield break;
         }
 
+        evidence.ProtocolV2Supported = MultiRoomCaptureProtocol.SupportsV2(serverInfoJson);
+        evidence.CaptureWithoutAnalysisSupported = MultiRoomCaptureProtocol.SupportsCaptureWithoutAnalysis(serverInfoJson);
         evidence.Service = actualService;
         evidence.Uuid = actualUuid;
         evidence.Protocol = actualProtocol;

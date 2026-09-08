@@ -122,6 +122,7 @@ namespace CamDetect.MultiRoomPrototype
         protected virtual void OnDestroy()
         {
             presentation?.Dispose();
+            if (CaptureSession != null) CaptureSession.Changed -= HandleCaptureState;
             if (nfc != null) { nfc.Changed -= HandleNfc; nfc.Dispose(); }
             if (!initialized)
                 return;
@@ -261,7 +262,8 @@ namespace CamDetect.MultiRoomPrototype
         public void NavigateTo(PrototypeScreen screen)
         {
             EnsureInitialized();
-            if (IsNfcDeviceValidation)
+            if (IsNfcCaptureValidation && !AllowCaptureNavigation(screen)) return;
+            if (UsesProductionNfc)
             {
                 if (state.Screen == PrototypeScreen.Registration && screen != state.Screen) CancelNfcOperation();
                 if (recoveryPending && state.Screen == PrototypeScreen.Connection && CanContinueFromConnection && screen != PrototypeScreen.Connection)
@@ -296,7 +298,8 @@ namespace CamDetect.MultiRoomPrototype
         public bool TryStartPreviewSession(out string error)
         {
             EnsureInitialized();
-            if (IsNfcDeviceValidation) return StartNfcTest(out error);
+            if (IsNfcCaptureValidation) return StartCaptureValidation(out error);
+            if (UsesProductionNfc) return StartNfcTest(out error);
             if (RuntimeMode != MultiRoomRuntimeMode.Mock)
             {
                 error = "Detection-session operations are not production-wired in this build.";
@@ -343,7 +346,8 @@ namespace CamDetect.MultiRoomPrototype
         public void ReportPreviewMistake()
         {
             EnsureInitialized();
-            if (IsNfcDeviceValidation)
+            if (IsNfcCaptureValidation) { ReportCaptureMistake(); return; }
+            if (UsesProductionNfc)
             {
                 if (!deviceRunning) return;
                 LogDevice("mistake_reported"); CancelNfcOperation(MultiRoomNfcState.MistakeRecovery); state.ReportMistake();
@@ -356,7 +360,8 @@ namespace CamDetect.MultiRoomPrototype
         public void StopPreviewSession()
         {
             EnsureInitialized();
-            if (IsNfcDeviceValidation)
+            if (IsNfcCaptureValidation) { StopCaptureValidation(); return; }
+            if (UsesProductionNfc)
             { CancelNfcOperation(); vectors.Stop(Time.realtimeSinceStartupAsDouble); deviceRunning = false; recoveryPending = false; LogDevice("device_test_stopped"); }
             if (RuntimeMode == MultiRoomRuntimeMode.Mock)
             {
@@ -369,10 +374,11 @@ namespace CamDetect.MultiRoomPrototype
         public void ResetStudyState()
         {
             EnsureInitialized();
+            if (IsNfcCaptureValidation && CaptureSession?.HasRecovery == true) return;
             if (preflightRunning)
                 InvalidateActivePreflight(false);
             state.Reset();
-            if (IsNfcDeviceValidation) { SyncNfcRegistry(true); actionMethodService = nfc; }
+            if (UsesProductionNfc) { SyncNfcRegistry(true); actionMethodService = nfc; }
             else actionMethodService = actionMethodFactory(state.Method);
             latestPreflight = MultiRoomPreflightResult.NotChecked();
             state.ConnectionChecked = false;
@@ -414,9 +420,10 @@ namespace CamDetect.MultiRoomPrototype
             }
 
             BindConnectionLoss();
+            BindCaptureService();
             latestPreflight = MultiRoomPreflightResult.NotChecked();
             state.ConnectionChecked = false;
-            if (IsNfcDeviceValidation && testConnectionService == null)
+            if (UsesProductionNfc && testConnectionService == null)
             {
                 try
                 {
@@ -458,7 +465,7 @@ namespace CamDetect.MultiRoomPrototype
 
         protected virtual IMultiRoomActionMethodService CreateDefaultActionService(PrototypeActionMethod method) => new MultiRoomUnavailableActionMethodService();
         protected virtual IMultiRoomConnectionService CreateMockConnectionService() => new MultiRoomUnavailableConnectionService();
-        protected virtual IMultiRoomSessionService CreateSessionService() => new MultiRoomUnavailableSessionService();
+        protected virtual IMultiRoomSessionService CreateSessionService() => IsNfcCaptureValidation && productionSessionService is IMultiRoomCaptureSessionService capture ? capture : new MultiRoomUnavailableSessionService();
 
         private void DeactivateProductionProviderIfNeeded()
         {
@@ -496,11 +503,11 @@ namespace CamDetect.MultiRoomPrototype
             if (latestPreflight.State != MultiRoomPreflightState.Checking)
                 PreflightLog(preflightGeneration, latestPreflight.State == MultiRoomPreflightState.TimedOut ? "timed_out" : latestPreflight.State.ToString().ToLowerInvariant());
             state.ConnectionChecked = latestPreflight.CanContinue;
-            if (IsNfcDeviceValidation && !latestPreflight.CanContinue && latestPreflight.State != MultiRoomPreflightState.Checking)
+            if (UsesProductionNfc && !latestPreflight.CanContinue && latestPreflight.State != MultiRoomPreflightState.Checking)
             {
                 AbortNfc("connection_lost");
                 if (state.Screen != PrototypeScreen.Welcome && state.Screen != PrototypeScreen.Method)
-                    state.Screen = PrototypeScreen.Connection;
+                    state.Screen = IsNfcCaptureValidation && CaptureSession?.HasRecovery == true ? PrototypeScreen.Readiness : PrototypeScreen.Connection;
             }
             PreflightChanged?.Invoke(latestPreflight);
         }
