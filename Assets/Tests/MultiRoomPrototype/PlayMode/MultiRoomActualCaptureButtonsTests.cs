@@ -15,7 +15,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         private IEnumerator PrepareCapture()
         {
             transport.AdvertiseCapture = true;
-            captureWire = new(); captureDisk = new();
+            captureWire = new() { Utc = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }; captureDisk = new();
             var captureProvider = service.gameObject.AddComponent(service.GetType().Assembly.GetType("MultiRoomProductionSessionService")) as MonoBehaviour;
             Invoke(captureProvider, "ConfigureHardwareForTests", captureWire, captureDisk,
                 (Func<double>)(() => Time.realtimeSinceStartupAsDouble), (Func<long>)(() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
@@ -36,7 +36,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
         private IEnumerator AwaitCapture(CapturePhase phase)
         {
-            double until = Time.realtimeSinceStartupAsDouble + 3;
+            double until = Time.realtimeSinceStartupAsDouble + (phase == CapturePhase.Completed ? 15 : 3);
             while (coordinator.CaptureSession.Phase != phase && Time.realtimeSinceStartupAsDouble < until) yield return null;
             Assert.AreEqual(phase, coordinator.CaptureSession.Phase, coordinator.CaptureSession.ErrorCode);
             yield return null;
@@ -86,6 +86,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
             yield return OpenCaptureAction(); CaptureScan("040002"); yield return new WaitForSeconds(1.1f); CaptureScan("040002");
             yield return AwaitCapture(CapturePhase.Completed);
             Assert.AreEqual(2, coordinator.DeviceCompletedActions); Assert.AreEqual("completed", (string)captureWire.Terminal["outcome"]);
+            Assert.AreEqual(1, captureWire.Checkpoints.Count, "First target group produces only its phase-end checkpoint.");
+            var checkpoint = JObject.Parse(captureWire.Checkpoints.Values.Single().Json)["body"];
+            Assert.AreEqual("phase_end", (string)checkpoint["checkpoint_type"]); Assert.AreEqual(2, (int)checkpoint["action_index"]);
             var events = captureWire.Batches.Values.SelectMany(r => (JArray)JObject.Parse(r.Json)["body"]["events"]).ToArray();
             foreach (string type in new[] { "wrong_registered_tag", "unknown_tag", "transit_started", "mistake_reported", "action_started", "action_finished", "capture_stopped", "session_completed" })
                 Assert.IsTrue(events.Any(e => (string)e["event_type"] == type), type);

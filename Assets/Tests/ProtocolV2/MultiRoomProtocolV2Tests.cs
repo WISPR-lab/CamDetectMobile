@@ -20,6 +20,26 @@ namespace CamDetect.MultiRoom.ProtocolV2Tests
 
         [Test] public void CapabilityAdvertisementAcceptsV2()
         { var caps = MultiRoomProtocolV2Capabilities.ParseServerInfo(Fixture("server_info.json").ToString()); Assert.IsTrue(caps.Supported); Assert.AreEqual(20, caps.MaxSpaces); }
+        [Test] public void CheckpointRequestIsAdditiveVersionedAndHasNoBinary()
+        {
+            var cp = new CheckpointDescription { session_id = "mr2_fixture", checkpoint_id = "cp_0001", checkpoint_type = "phase_end", sample_end_index = 119,
+                checkpoint_unix_ms = 120000, round_index = 1, repetition_index = 1, action_index = 4,
+                channel_map_hash = MultiRoomProtocolV2Validation.ChannelMapHash(JArray.FromObject(Manifest().channel_map)),
+                clock_sync = new CheckpointClockSync { client_send_unix_ms = 5000, client_receive_unix_ms = 5020, round_trip_ms = 20, server_unix_ms = 5010, client_sample_zero_elapsed_ms = 5020 } };
+            var packet = MultiRoomProtocolV2Requests.Checkpoint(cp, "test-token", "checkpoint-request", 120000);
+            Assert.AreEqual("multiroom.session.checkpoint", packet.Operation); Assert.AreEqual(0, packet.ByteCount);
+            var envelope = JObject.Parse(packet.Json); Assert.AreEqual(119, (int)envelope["body"]["sample_end_index"]);
+            Assert.AreEqual("test-token", (string)envelope["token"]); Assert.IsNull(envelope["body"]["token"]);
+        }
+        [Test] public void CheckpointStatusExtensionPreservesOldStatusAndEnforcesBound()
+        {
+            var envelope = Fixture("status_response.json"); var body = (JObject)envelope["body"];
+            body["checkpoints"] = new JArray(new JObject { ["checkpoint_id"] = "cp_0001", ["checkpoint_type"] = "phase_end", ["sample_end_index"] = 5, ["target_count"] = 2 });
+            body["checkpoint_count"] = 1; body["checkpoints_truncated"] = false;
+            var response = MultiRoomProtocolV2Responses.Parse(envelope.ToString(), "multiroom.session.status"); Assert.AreEqual(1, ((JArray)response.Body["checkpoints"]).Count);
+            for (int i = 0; i < 100; i++) ((JArray)body["checkpoints"]).Add(body["checkpoints"][0].DeepClone());
+            Assert.Throws<ArgumentException>(() => MultiRoomProtocolV2Responses.Parse(envelope.ToString(), "multiroom.session.status"));
+        }
         [Test] public void MissingOptionalCapabilitiesCannotFallBackToScalar()
         {
             var info = Fixture("server_info.json"); ((JObject)info["body"]).Remove("multiroom_protocol_versions");

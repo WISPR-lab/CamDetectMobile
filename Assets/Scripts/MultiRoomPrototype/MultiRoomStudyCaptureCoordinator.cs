@@ -8,6 +8,8 @@ namespace CamDetect.MultiRoomPrototype
     {
         [SerializeField] private MonoBehaviour productionSessionService;
         [SerializeField, Range(1, 4)] private int captureValidationRepetitions = 1;
+        [SerializeField, Min(0)] private float endPadding = StudyCheckpointTiming.PhaseEndDelaySeconds;
+        [SerializeField, Min(0)] private float postActionAlgoDelay = StudyCheckpointTiming.PostActionDelaySeconds;
         private MultiRoomCaptureSession captureSession;
         private string captureDetectedSpace, captureTransitSpace;
         public bool IsNfcCaptureValidation => RuntimeMode == MultiRoomRuntimeMode.Production && productionStage == MultiRoomProductionStage.NfcSessionCaptureValidation;
@@ -45,17 +47,18 @@ namespace CamDetect.MultiRoomPrototype
                 .SelectMany(a => Enumerable.Repeat(a.Id, CaptureRepetitions)).ToArray();
             deviceAction = 0; captureDetectedSpace = captureTransitSpace = null;
             CancelNfcOperation();
+            captureSession.ConfigureCheckpointTiming(endPadding, postActionAlgoDelay);
             if (!captureSession.TryStart(state, CaptureRepetitions, MultiRoomBuildIdentity.Current.build_id, MultiRoomBuildIdentity.Current.git_commit)) { error = "Session startup is unavailable."; return false; }
             error = ""; DeviceChanged?.Invoke(); return true;
         }
         private void HandleCaptureState()
         {
             if (!IsNfcCaptureValidation) return;
-            if (captureSession.Phase == CapturePhase.Active && !deviceRunning)
+            if (captureSession.Phase == CapturePhase.Active && !deviceRunning && !captureSession.IsCompleting)
             { deviceRunning = true; recoveryPending = false; ApplyCaptureProgress(PrototypeScreen.Baseline); }
             else if (captureSession.Phase == CapturePhase.Completed || captureSession.Phase == CapturePhase.Aborted)
             { deviceRunning = false; state.ActionActive = false; state.Screen = PrototypeScreen.Complete; }
-            else if (captureSession.Phase != CapturePhase.Active)
+            else if (captureSession.Phase != CapturePhase.Active || captureSession.IsCompleting)
             {
                 deviceRunning = false; state.ActionActive = false;
                 state.Screen = PrototypeScreen.Readiness;
@@ -83,7 +86,14 @@ namespace CamDetect.MultiRoomPrototype
             }
             else if (result == "action_finished")
             {
-                captureSession.SetActive(null); captureSession.Observe(result); captureSession.ActionCompleted();
+                // A legacy phase maps to a graph-assigned target group (round): all
+                // target spaces in that group, each with its configured repetitions.
+                // First block: only its final completion. Later blocks: every action.
+                bool phaseEnd = deviceAction + 1 == deviceSchedule.Length ||
+                    state.FindArea(deviceSchedule[deviceAction + 1]).Group != state.CurrentRound;
+                bool firstPhase = state.CurrentRound == state.FindArea(deviceSchedule[0]).Group;
+                string checkpointType = phaseEnd ? "phase_end" : firstPhase ? null : "post_action";
+                captureSession.SetActive(null); captureSession.Observe(result); captureSession.ActionCompleted(checkpointType);
                 if (!captureSession.IsActive) return true;
                 state.ActionActive = false; deviceAction++;
                 if (deviceAction == deviceSchedule.Length)
@@ -125,7 +135,7 @@ namespace CamDetect.MultiRoomPrototype
         private bool AllowCaptureNavigation(PrototypeScreen destination)
         {
             if (captureSession == null || !captureSession.HasRecovery) return true;
-            if (captureSession.IsActive && (destination == PrototypeScreen.Baseline || destination == PrototypeScreen.ActionReady || destination == PrototypeScreen.ActionActive || destination == PrototypeScreen.WrongTag)) return true;
+            if (captureSession.IsActive && !captureSession.IsCompleting && (destination == PrototypeScreen.Baseline || destination == PrototypeScreen.ActionReady || destination == PrototypeScreen.ActionActive || destination == PrototypeScreen.WrongTag)) return true;
             return false;
         }
     }

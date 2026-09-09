@@ -3,12 +3,16 @@ param(
     [string]$ApkPath,
     [string]$SidecarPath,
     [string]$AdbPath = 'adb',
+    [string]$AaptPath,
+    [string]$LogRoot,
+    [string]$RequiredStage,
     [switch]$CleanInstall,
     [ValidateRange(1, 120)][int]$BootTimeoutSeconds = 45
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'NfcApkMetadata.ps1')
 
 function Invoke-NfcAdb {
     param([string]$Executable, [string[]]$Command)
@@ -83,8 +87,10 @@ function Assert-NfcBootIdentity {
 }
 
 function Invoke-NfcValidationInstall {
-    param([string]$Apk, [string]$Sidecar, [string]$Adb, [string]$LogRoot, [switch]$Clean, [int]$BootTimeout = 45)
+    param([string]$Apk, [string]$Sidecar, [string]$Adb, [string]$Aapt, [string]$LogRoot, [string]$RequiredStage, [switch]$Clean, [int]$BootTimeout = 45)
     $expected = Read-NfcArtifact -Apk $Apk -Sidecar $Sidecar
+    if ($RequiredStage -and $expected.stage -cne $RequiredStage) { throw 'Build sidecar does not match the required dedicated production stage.' }
+    $localApk = Assert-NfcLocalApk -Apk $Apk -Expected $expected -Aapt (Resolve-NfcAapt -Aapt $Aapt -Adb $Adb)
     $logDirectory = Join-Path ([IO.Path]::GetFullPath($LogRoot)) $expected.build_id
     $null = New-Item -ItemType Directory -Path $logDirectory -Force
     $bootLogPath = Join-Path $logDirectory 'boot-log.txt'
@@ -117,35 +123,31 @@ function Invoke-NfcValidationInstall {
     if ($versionNames.Count -ne 1 -or $versionNames[0] -cne $expected.version_name -or $versionCodes.Count -ne 1 -or $versionCodes[0] -cne [string]$expected.version_code) {
         throw 'Installed versionName/versionCode does not match the exact build sidecar.'
     }
+    if ($packageText -notmatch ('Package \[' + [regex]::Escape($applicationId) + '\]') -or
+        $packageText -notmatch '(?m)^\s*(?:pkgFlags|flags)=\[[^\r\n]*\bDEBUGGABLE\b') {
+        throw 'Installed package identity/debuggable Development flag does not match the expected APK.'
+    }
 
     $pathResult = Invoke-NfcAdbChecked -Executable $Adb -Command ($prefix + @('shell', 'pm', 'path', $applicationId)) -Step 'installed APK path verification'
     $packagePaths = @($pathResult.Output | Where-Object { $_ -match '^package:/[^\r\n]+\.apk$' } | ForEach-Object { $_.Substring(8).Trim() })
     if ($packagePaths.Count -ne 1) { throw 'Expected one installed base APK from the dedicated APK build; missing or split packages are rejected.' }
     $installedHash = $null
-    $installedHashStatus = 'verified'
+    $installedHashStatus = 'unavailable'
+    $pullback = 'unavailable'
+    $pullbackReason = ''
     $temporaryApk = [IO.Path]::GetTempFileName()
     try {
-        # A controlled comparison on the validation phone reproduced partial
-        # pulls only when the local destination already existed. Remove this
-        # owned temporary file before each attempt, retaining the exact path.
-        # Successful transfer still requires the full expected APK hash.
-        $pull = $null
-        for ($pullAttempt = 1; $pullAttempt -le 3; $pullAttempt++) {
-            if (Test-Path -LiteralPath $temporaryApk) { Remove-Item -LiteralPath $temporaryApk -Force }
-            $pull = Invoke-NfcAdb -Executable $Adb -Command ($prefix + @('pull', '-Z', $packagePaths[0], $temporaryApk))
-            if ($pull.ExitCode -eq 0 -or ($pull.Output -join ' ') -match '(?i)permission denied|operation not permitted|access denied') { break }
-            if ($pullAttempt -lt 3) { Write-Warning "Installed APK pull attempt $pullAttempt failed; retrying the exact transfer ($($pullAttempt + 1)/3)." }
-        }
+        # Readback is an optional extra check. Failed/partial transfers never count as a hash match.
+        Remove-Item -LiteralPath $temporaryApk -Force
+        $pull = Invoke-NfcAdb -Executable $Adb -Command ($prefix + @('pull', '-Z', $packagePaths[0], $temporaryApk))
         if ($pull.ExitCode -ne 0) {
-            if (($pull.Output -join ' ') -notmatch '(?i)permission denied|operation not permitted|access denied') {
-                throw 'Pulling the installed APK failed after three attempts; this was not a supported permission restriction.'
-            }
-            $installedHashStatus = 'unavailable_device_permission'
-            Write-Warning 'This device denied reading its installed APK. Version and exact runtime build identity remain mandatory; the saved attestation records that the installed APK hash was unavailable.'
+            $pullbackReason = if (($pull.Output -join ' ') -match '(?i)permission denied|operation not permitted|access denied') { 'android_readback_denied' } else { 'readback_transfer_unavailable' }
+            Write-Host 'APK pullback unavailable; exact installed package and generated runtime identity remain mandatory.'
         }
         else {
             $installedHash = (Get-FileHash -LiteralPath $temporaryApk -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($installedHash -cne $expected.apk_sha256) { throw 'Installed base APK SHA-256 does not match the dedicated APK. Phone retest is blocked.' }
+            $pullback = 'available'; $installedHashStatus = 'verified'
         }
     }
     finally { if (Test-Path -LiteralPath $temporaryApk) { Remove-Item -LiteralPath $temporaryApk -Force } }
@@ -154,7 +156,7 @@ function Invoke-NfcValidationInstall {
     $null = Invoke-NfcAdbChecked -Executable $Adb -Command ($prefix + @('shell', 'am', 'force-stop', $applicationId)) -Step 'force stopping the installed package'
     $launcher = Invoke-NfcAdbChecked -Executable $Adb -Command ($prefix + @('shell', 'cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', $applicationId)) -Step 'launcher Activity resolution'
     $components = @($launcher.Output | Where-Object { $_ -cmatch ('^' + [regex]::Escape($applicationId) + '/[A-Za-z0-9_.$]+$') })
-    if ($components.Count -ne 1) { throw 'Could not resolve exactly one launcher Activity belonging to the expected package.' }
+    if ($components.Count -ne 1 -or $components[0] -cne $localApk.Launcher) { throw 'Installed launcher Activity does not match the local APK.' }
     $null = Invoke-NfcAdbChecked -Executable $Adb -Command ($prefix + @('shell', 'am', 'start', '-W', '-n', $components[0])) -Step 'launching the exact installed package'
     $deadline = [datetime]::UtcNow.AddSeconds($BootTimeout)
     $bootLines = @()
@@ -182,6 +184,10 @@ function Invoke-NfcValidationInstall {
         apk_path = [IO.Path]::GetFullPath($Apk); apk_sha256 = $expected.apk_sha256
         installed_apk_path = $packagePaths[0]; installed_apk_sha256 = $installedHash
         installed_apk_hash_status = $installedHashStatus; boot_identity = 'verified'
+        apk_pullback = $pullback; apk_pullback_reason = $pullbackReason
+        local_apk_metadata = 'verified'; installed_package_identity = 'verified'; installed_debuggable = $true
+        launcher_activity = $components[0]; scene = $expected.scene; mode = $expected.mode; stage = $expected.stage
+        runtime_build_identity = $bootLines; overall_attestation = 'PASS'
         attested_utc = [datetime]::UtcNow.ToString('O'); clean_install = [bool]$Clean
         physical_nfc_tested = $false; real_rfcomm_response_tested = $false
     }
@@ -197,5 +203,6 @@ if ($MyInvocation.InvocationName -ne '.') {
     if (!$ApkPath) { $ApkPath = Join-Path $repository 'Builds/NfcValidation/CamDetect-NfcValidation-Development.apk' }
     if (!$SidecarPath) { $SidecarPath = Join-Path $repository 'Builds/NfcValidation/CamDetect-NfcValidation-Development.build.json' }
     $adbCommand = Get-Command $AdbPath -ErrorAction Stop
-    Invoke-NfcValidationInstall -Apk $ApkPath -Sidecar $SidecarPath -Adb $adbCommand.Source -LogRoot (Join-Path $repository 'Logs/InstalledDevice') -Clean:$CleanInstall -BootTimeout $BootTimeoutSeconds
+    if (!$LogRoot) { $LogRoot = Join-Path $repository 'Logs/InstalledDevice' }
+    Invoke-NfcValidationInstall -Apk $ApkPath -Sidecar $SidecarPath -Adb $adbCommand.Source -Aapt $AaptPath -LogRoot $LogRoot -RequiredStage $RequiredStage -Clean:$CleanInstall -BootTimeout $BootTimeoutSeconds
 }

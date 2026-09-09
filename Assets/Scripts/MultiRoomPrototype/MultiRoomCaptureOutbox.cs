@@ -16,7 +16,7 @@ namespace CamDetect.MultiRoomPrototype
     // added by the transport at send time and is never part of the outbox.
     public sealed class CaptureWireRequest
     {
-        private static readonly string[] AllowedOperations = { "server_info", "sniffer.status", "multiroom.session.create", "sniffer.start", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.status", "sniffer.stop", "multiroom.session.finalize", "multiroom.session.abort" };
+        private static readonly string[] AllowedOperations = { "server_info", "sniffer.status", "multiroom.session.create", "sniffer.start", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.checkpoint", "multiroom.session.status", "sniffer.stop", "multiroom.session.finalize", "multiroom.session.abort" };
         public string Id { get; }
         public string Operation { get; }
         public string Json { get; }
@@ -74,9 +74,11 @@ namespace CamDetect.MultiRoomPrototype
         public int outbox_version = 1, schema_version = 2;
         public string build_id, client_session_id, server_session_id, channel_map_hash;
         public CreateManifest manifest;
-        public bool capture_started, capture_may_be_running, terminal_sent;
+        public bool capture_started, capture_may_be_running, terminal_sent, checkpoint_tail_pending;
         public long client_t0_unix_ms, sniffer_t0_unix_ms, next_event_sequence = 1, last_acknowledged_sequence;
         public int next_sample_index, completed_actions, retries, wrong_tags, unknown_tags;
+        public int next_checkpoint_index = 1;
+        public CheckpointClockSync clock_sync;
         public int round_index = 1, repetition_index = 1, action_index = 1, retry_index;
         public string terminal_intent, abort_reason;
         public long terminal_unix_ms;
@@ -125,7 +127,7 @@ namespace CamDetect.MultiRoomPrototype
             {
                 var packet = pending.Request();
                 var envelope = JObject.Parse(packet.Json);
-                if (packet.Operation != "multiroom.session.upload_action" && packet.Operation != "multiroom.session.append_events") throw new InvalidDataException("CAPTURE_OUTBOX_OPERATION");
+                if (packet.Operation != "multiroom.session.upload_action" && packet.Operation != "multiroom.session.append_events" && packet.Operation != "multiroom.session.checkpoint") throw new InvalidDataException("CAPTURE_OUTBOX_OPERATION");
                 if (envelope["token"] != null || (string)envelope["id"] != packet.Id || (string)envelope["op"] != packet.Operation) throw new InvalidDataException("CAPTURE_OUTBOX_ENVELOPE");
                 MultiRoomProtocolV2Requests.FromBody(packet.Operation, (JObject)envelope["body"], null, packet.Id, (long)envelope["sent_unix_ms"], packet.Binary, manifest);
             }
@@ -133,6 +135,8 @@ namespace CamDetect.MultiRoomPrototype
     }
     public static class MultiRoomCaptureProtocol
     {
+        public static bool SupportsCheckpoints(JObject body) => body["capabilities"] is JArray capabilities &&
+            capabilities.Any(c => (string)c == "multiroom.session.checkpoint");
         public static bool SupportsV2(string body)
         {
             try { return MultiRoomProtocolV2Capabilities.ParseServerInfo(new JObject { ["id"] = "capability", ["op"] = "server_info", ["ok"] = true, ["status"] = 200, ["error"] = null, ["body"] = JObject.Parse(body) }.ToString()).Supported; }

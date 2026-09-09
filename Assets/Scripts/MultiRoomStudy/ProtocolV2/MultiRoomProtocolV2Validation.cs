@@ -12,7 +12,7 @@ namespace CamDetect.MultiRoom.ProtocolV2
     public static class MultiRoomProtocolV2Validation
     {
         public const long MaxInt = 2147483647, MaxTime = 9007199254740991;
-        public static readonly string[] Operations = { "multiroom.session.create", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.status", "multiroom.session.finalize", "multiroom.session.abort" };
+        public static readonly string[] Operations = { "multiroom.session.create", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.status", "multiroom.session.finalize", "multiroom.session.abort", "multiroom.session.checkpoint" };
         private static readonly string[] Methods = { "nfc_tag", "qr_code", "ar_button" };
         private static readonly string[] EventTypes = "connection_ready connection_lost registration_completed action_window_opened action_started action_finished wrong_registered_tag unknown_tag duplicate_scan_ignored mistake_reported action_reset transit_started transit_finished device_test_stopped session_started capture_started capture_stopped session_completed".Split(' ');
         internal static void Require(bool valid, string message) { if (!valid) throw new ArgumentException(message); }
@@ -118,6 +118,20 @@ namespace CamDetect.MultiRoom.ProtocolV2
             }
             Id(b["session_id"]);
             if (name == "status") { Obj(b, "schema_version session_id"); return b; }
+            if (name == "checkpoint")
+            {
+                Obj(b, "schema_version session_id checkpoint_id checkpoint_type sample_end_index checkpoint_unix_ms round_index repetition_index action_index channel_map_hash", "clock_sync");
+                Id(b["checkpoint_id"]); Hash(b["channel_map_hash"]);
+                Require(new[] { "phase_end", "post_action" }.Contains(Str(b["checkpoint_type"])), "Invalid checkpoint type");
+                Int(b["sample_end_index"], 0, MaxInt - 1); Int(b["checkpoint_unix_ms"], 0, MaxTime);
+                Int(b["round_index"], 1, 20); Int(b["repetition_index"], 1, 4); Int(b["action_index"], 1);
+                if (!Null(b["clock_sync"]))
+                {
+                    var sync = b["clock_sync"]; Obj(sync, "client_send_unix_ms client_receive_unix_ms round_trip_ms server_unix_ms client_sample_zero_elapsed_ms");
+                    foreach (var p in ((JObject)sync).Properties()) Int(p.Value, 0, MaxTime);
+                }
+                return b;
+            }
             if (name == "upload_action" || name == "append_events") Require(manifest != null, "Frozen manifest required");
             if (name == "upload_action")
             {

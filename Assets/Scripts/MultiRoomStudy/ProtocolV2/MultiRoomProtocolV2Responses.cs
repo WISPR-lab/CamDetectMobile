@@ -40,6 +40,13 @@ namespace CamDetect.MultiRoom.ProtocolV2
                     Require(accepted + duplicate >= 1 && accepted + duplicate <= 256, "Invalid event counts");
                     Int(b["last_sequence"], 1); Replay(b); break;
                 case "multiroom.session.status": ValidateStatus(b); break;
+                case "multiroom.session.checkpoint":
+                    Obj(b, "schema_version session_id checkpoint_id checkpoint_type sample_end_index channel_map_hash target_count manifest_path manifest_sha256 network_artifact_path network_artifact_sha256 capture_artifact_path capture_artifact_sha256 created_unix_ms stored");
+                    Id(b["checkpoint_id"]); Int(b["sample_end_index"]); Hash(b["channel_map_hash"]); Int(b["target_count"], 1, 20);
+                    Require(new[] { "phase_end", "post_action" }.Contains(Str(b["checkpoint_type"])), "Invalid checkpoint type");
+                    foreach (string artifact in new[] { "manifest", "network_artifact", "capture_artifact" })
+                    { Str(b[artifact + "_path"], 1024); Hash(b[artifact + "_sha256"]); }
+                    Int(b["created_unix_ms"], 0, MaxTime); Require(b["stored"]?.Type == JTokenType.Boolean && (bool)b["stored"], "Checkpoint not stored"); break;
                 default:
                     string key = expectedOperation.EndsWith("finalize") ? "finalization_id" : "abort_id";
                     Obj(b, "schema_version session_id state server_end_unix_ms idempotent_replay " + key);
@@ -51,7 +58,19 @@ namespace CamDetect.MultiRoom.ProtocolV2
         private static void Replay(JObject b) { Require(b["idempotent_replay"]?.Type == JTokenType.Boolean, "Invalid replay flag"); }
         private static void ValidateStatus(JObject b)
         {
-            Obj(b, "schema_version session_id state space_count channel_count channel_map_hash upload_count event_count sample_ranges missing_sample_ranges last_event_sequence finalization abort");
+            Obj(b, "schema_version session_id state space_count channel_count channel_map_hash upload_count event_count sample_ranges missing_sample_ranges last_event_sequence finalization abort", "checkpoints checkpoint_count checkpoints_truncated");
+            if (b["checkpoints"] != null)
+            {
+                Require(b["checkpoints"] is JArray cps && cps.Count <= 100, "Checkpoint status bound");
+                foreach (var cp in (JArray)b["checkpoints"])
+                {
+                    Obj(cp, "checkpoint_id checkpoint_type sample_end_index target_count"); Id(cp["checkpoint_id"]);
+                    Require(new[] { "phase_end", "post_action" }.Contains(Str(cp["checkpoint_type"])), "Invalid checkpoint type");
+                    Int(cp["sample_end_index"]); Int(cp["target_count"], 1, 20);
+                }
+            }
+            if (b["checkpoint_count"] != null) Int(b["checkpoint_count"]);
+            if (b["checkpoints_truncated"] != null) Require(b["checkpoints_truncated"].Type == JTokenType.Boolean, "Invalid checkpoint truncation flag");
             string state = Str(b["state"]); Require(new[] { "created", "finalized", "aborted" }.Contains(state), "Invalid lifecycle state");
             long spaces = Int(b["space_count"], 1, 20); Int(b["channel_count"], 1, spaces); Hash(b["channel_map_hash"]);
             long uploads = Int(b["upload_count"], 0, 10000); long events = Int(b["event_count"], 0, 100000), last = Int(b["last_event_sequence"]);

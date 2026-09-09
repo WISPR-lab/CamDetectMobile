@@ -24,8 +24,34 @@ function Reset-Scenario {
     $script:installedCode = [string]$script:metadata.version_code
     $script:pullMode = 'match'
     $script:pullAttempts = 0
+    $script:deviceOffline = $false
+    $script:installedPackage = 'com.Rf.camdetectRpi'; $script:debugFlag = 'DEBUGGABLE'
+    $script:launcher = 'com.Rf.camdetectRpi/com.unity3d.player.UnityPlayerActivity'
+    $script:localPackage = $script:metadata.application_id; $script:localVersion = $script:metadata.version_name
+    $script:localCode = [string]$script:metadata.version_code; $script:localDebuggable = $true
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Remove-Item -LiteralPath $script:testApk -Force
+    $zip = [IO.Compression.ZipFile]::Open($script:testApk, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $entry = $zip.CreateEntry('assets/bin/Data/level0')
+        $writer = New-Object IO.BinaryWriter($entry.Open())
+        try {
+            foreach ($value in $script:metadata.Values) {
+                $bytes = [Text.Encoding]::UTF8.GetBytes([string]$value)
+                $writer.Write([int]$bytes.Length); $writer.Write($bytes)
+            }
+        } finally { $writer.Dispose() }
+    } finally { $zip.Dispose() }
+    $script:metadata.apk_sha256 = (Get-FileHash -LiteralPath $script:testApk -Algorithm SHA256).Hash.ToLowerInvariant()
     $script:bootLine = '[MultiRoomBoot] build_id=20260907T010203Z-abcdef01 commit=310e2fb scene=MultiRoomStudy mode=Production stage=NfcDeviceValidation command_sink=MultiRoomStudyCoordinator connection_service=MultiRoomProductionConnectionService nfc_service=MultiRoomNfcServiceProvider input=AndroidNfcTagInput bridge_count=1 runtime_integrity=passed'
     [IO.File]::WriteAllText($script:testSidecar, ($script:metadata | ConvertTo-Json))
+}
+
+function Resolve-NfcAapt { param([string]$Aapt, [string]$Adb); return 'OFFLINE_AAPT' }
+function Invoke-NfcAapt {
+    param([string]$Executable, [string]$Apk)
+    return "package: name='$script:localPackage' versionCode='$script:localCode' versionName='$script:localVersion'`nlaunchable-activity: name='com.unity3d.player.UnityPlayerActivity'`n" + $(if ($script:localDebuggable) { 'application-debuggable' } else { '' })
 }
 
 function Invoke-NfcAdb {
@@ -34,10 +60,11 @@ function Invoke-NfcAdb {
     $script:calls.Add($joined)
     $output = @()
     $code = 0
+    if ($script:deviceOffline) { return [pscustomobject]@{ ExitCode = 1; Output = @('device offline') } }
     if ($joined -eq 'devices') { $output = $script:deviceLines }
     elseif ($joined -match ' install ') { $output = @('Success') }
     elseif ($joined -match ' uninstall ') { $output = @('Success') }
-    elseif ($joined -match ' dumpsys package ') { $output = @("    versionName=$script:installedVersion", "    versionCode=$script:installedCode minSdk=26 targetSdk=34") }
+    elseif ($joined -match ' dumpsys package ') { $output = @("  Package [$script:installedPackage] (abc):", "    versionName=$script:installedVersion", "    versionCode=$script:installedCode minSdk=26 targetSdk=34", "    pkgFlags=[ $script:debugFlag HAS_CODE ]") }
     elseif ($joined -match ' pm path ') { $output = @('package:/data/app/test/base.apk') }
     elseif ($joined -match ' pull ') {
         if ($Command -notcontains '-Z') { throw 'Installed APK verification must use an explicit uncompressed adb pull.' }
@@ -45,11 +72,12 @@ function Invoke-NfcAdb {
         $script:pullAttempts++
         if ($script:pullMode -eq 'permission') { $code = 1; $output = @('adb: error: Permission denied') }
         elseif ($script:pullMode -eq 'transient' -and $script:pullAttempts -eq 1) { $code = 1; [IO.File]::WriteAllBytes($Command[$Command.Length - 1], [byte[]](1, 2)); $output = @('24% partial transfer') }
-        elseif ($script:pullMode -eq 'disconnect') { $code = 1; $output = @('adb: error: device offline') }
+        elseif ($script:pullMode -eq 'disconnect') { $code = 1; $script:deviceOffline = $true; $output = @('adb: error: device offline') }
+        elseif ($script:pullMode -eq 'android12') { $code = 1; $output = @('adb: error: failed to read copy response') }
         elseif ($script:pullMode -eq 'mismatch') { [IO.File]::WriteAllBytes($Command[$Command.Length - 1], [byte[]](9, 9)) }
         else { [IO.File]::WriteAllBytes($Command[$Command.Length - 1], [IO.File]::ReadAllBytes($script:testApk)) }
     }
-    elseif ($joined -match ' resolve-activity ') { $output = @('com.Rf.camdetectRpi/com.unity3d.player.UnityPlayerActivity') }
+    elseif ($joined -match ' resolve-activity ') { $output = @($script:launcher) }
     elseif ($joined -match ' pidof ') { $output = @('4242') }
     elseif ($joined -match ' logcat -d ') {
         if ($Command -notcontains '--pid=4242' -or $Command -notcontains 'Unity:I' -or $Command -notcontains '*:S') { throw 'Boot logs must be restricted to the package process and Unity tag using separate adb arguments.' }
@@ -61,8 +89,8 @@ function Invoke-NfcAdb {
 }
 
 function Run-Install {
-    param([switch]$Clean)
-    return Invoke-NfcValidationInstall -Apk $script:testApk -Sidecar $script:testSidecar -Adb 'OFFLINE_TEST_ONLY' -LogRoot (Join-Path $testRoot 'InstalledDevice') -BootTimeout 0 -Clean:$Clean
+    param([switch]$Clean, [string]$RequiredStage)
+    return Invoke-NfcValidationInstall -Apk $script:testApk -Sidecar $script:testSidecar -Adb 'OFFLINE_TEST_ONLY' -LogRoot (Join-Path $testRoot 'InstalledDevice') -RequiredStage $RequiredStage -BootTimeout 0 -Clean:$Clean
 }
 
 function Assert-Test {
@@ -111,17 +139,45 @@ Expect-Failure { Run-Install } 'versionName/versionCode'
 Reset-Scenario; $script:pullMode = 'mismatch'
 Expect-Failure { Run-Install } 'Installed base APK SHA-256'
 Reset-Scenario; $script:pullMode = 'disconnect'
-Expect-Failure { Run-Install } 'Pulling the installed APK failed'
-Assert-Test ($script:pullAttempts -eq 3) 'Repeated transfer failure must stop after exactly three attempts.'
+Expect-Failure { Run-Install } 'adb failed'
+Assert-Test ($script:pullAttempts -eq 1) 'Optional readback must not repeatedly poll an unavailable device.'
 Reset-Scenario; $script:pullMode = 'transient'
 $result = Run-Install
-Assert-Test ($script:pullAttempts -eq 2 -and $result.installed_apk_hash_status -eq 'verified') 'A transient partial transfer must retry and require the complete exact APK hash.'
+Assert-Test ($script:pullAttempts -eq 1 -and $result.apk_pullback -eq 'unavailable' -and $null -eq $result.installed_apk_sha256) 'Partial transfer must not be treated as a verified hash.'
 $script:passed++
 Reset-Scenario; $script:pullMode = 'permission'
 $result = Run-Install
-Assert-Test ($result.installed_apk_hash_status -eq 'unavailable_device_permission' -and $null -eq $result.installed_apk_sha256) 'Permission-restricted pull must be explicitly reported.'
+Assert-Test ($result.apk_pullback -eq 'unavailable' -and $result.apk_pullback_reason -eq 'android_readback_denied' -and $null -eq $result.installed_apk_sha256) 'Permission-restricted pull must be explicitly reported.'
 Assert-Test ($script:pullAttempts -eq 1) 'Permission denial must retain its explicit handling without retries.'
 $script:passed++
+
+Reset-Scenario; $script:pullMode = 'android12'
+$result = Run-Install
+Assert-Test ($result.apk_pullback -eq 'unavailable' -and $result.overall_attestation -eq 'PASS') 'Android 12 unavailable readback must still require and accept exact package plus boot identity.'
+$script:passed++
+foreach ($field in @('localPackage','localVersion','localCode')) {
+    Reset-Scenario; Set-Variable -Scope Script -Name $field -Value 'wrong'
+    Expect-Failure { Run-Install } 'Local APK package/version'
+    Assert-Test ($script:calls.Count -eq 0) 'Local APK mismatch must fail before adb.'
+}
+Reset-Scenario; $script:localDebuggable = $false
+Expect-Failure { Run-Install } 'debuggable Unity Development'
+Reset-Scenario
+Expect-Failure { Run-Install -RequiredStage NfcSessionCaptureValidation } 'required dedicated production stage'
+Assert-Test ($script:calls.Count -eq 0) 'The dedicated capture installer must reject an otherwise valid local-NFC build before adb.'
+Reset-Scenario
+$wrongCommit = $script:metadata | ConvertTo-Json | ConvertFrom-Json; $wrongCommit.git_commit = 'abcdef0'
+[IO.File]::WriteAllText($script:testSidecar, ($wrongCommit | ConvertTo-Json))
+Expect-Failure { Run-Install } 'Generated player metadata'
+Assert-Test ($script:calls.Count -eq 0) 'Generated metadata mismatch must fail before adb.'
+Reset-Scenario; $script:installedPackage = 'com.other.app'
+Expect-Failure { Run-Install } 'Installed package identity/debuggable'
+Reset-Scenario; $script:debugFlag = 'HAS_CODE'
+Expect-Failure { Run-Install } 'Installed package identity/debuggable'
+Reset-Scenario; $script:launcher = 'com.Rf.camdetectRpi/com.other.Activity'
+Expect-Failure { Run-Install } 'launcher Activity'
+Reset-Scenario; $script:pullMode = 'android12'; $script:bootLine = $script:bootLine.Replace('commit=310e2fb','commit=1234567')
+Expect-Failure { Run-Install } 'runtime boot evidence'
 
 foreach ($replacement in @(
     @('build_id=20260907T010203Z-abcdef01', 'build_id=20260906T010203Z-abcdef01'),

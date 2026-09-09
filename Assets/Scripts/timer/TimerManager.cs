@@ -42,8 +42,8 @@ public class TimerManager : MonoBehaviour
 
     [Header("Experiment Settings")]
     public float maxCooldown = 300f;
-    public float endPadding = 10f;
-    public float postActionAlgoDelay = 10f;
+    public float endPadding = CamDetect.MultiRoomPrototype.StudyCheckpointTiming.PhaseEndDelaySeconds;
+    public float postActionAlgoDelay = CamDetect.MultiRoomPrototype.StudyCheckpointTiming.PostActionDelaySeconds;
     public float algoPollInterval = 1f;
 
     [Header("Action Signal / Services")]

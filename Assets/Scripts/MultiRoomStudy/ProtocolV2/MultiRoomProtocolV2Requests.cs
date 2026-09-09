@@ -46,6 +46,8 @@ namespace CamDetect.MultiRoom.ProtocolV2
         }
         public static ProtocolRequest Status(string sessionId, string token, string requestId, long sentUnixMs) =>
             FromBody("multiroom.session.status", Base(sessionId), token, requestId, sentUnixMs);
+        public static ProtocolRequest Checkpoint(CheckpointDescription checkpoint, string token, string requestId, long sentUnixMs) =>
+            FromBody("multiroom.session.checkpoint", JObject.FromObject(checkpoint), token, requestId, sentUnixMs);
         public static ProtocolRequest Finalize(string sessionId, string finalizationId, long endUnixMs, string outcome,
             FinalizationSummary summary, string token, string requestId, long sentUnixMs)
         {

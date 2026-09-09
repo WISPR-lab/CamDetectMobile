@@ -6,7 +6,7 @@ This is the current device/capture test and recovery procedure. Earlier protocol
 
 Run **CamDetect > Multi-Room > Build NFC Capture Validation APK**, or batch execute `MultiRoomNfcValidationBuild.BuildCapture`. `ValidateCapture` runs the production validator independently. The builder transforms only the validation/player copy of MultiRoomStudy to Production / NfcSessionCaptureValidation, adds one concrete `MultiRoomProductionSessionService`, and embeds its identity. Authored MultiRoomStudy, MultiRoomPrototype (Mock-only), and RpiIntegration stay unchanged. The coordinator's Inspector `Capture Validation Repetitions` defaults to one, independently of the normal study constants. All configured target counts within v2's 20-space limit work.
 
-The output is `Builds/NfcCaptureValidation/CamDetect-NfcCaptureValidation-Development.apk` with `.build.json` and `.build.txt` evidence. The sidecar records build ID, commit, UTC, application/version identity and APK SHA-256. `Tools/Install-NfcCaptureValidation.ps1` reuses the existing installer, installed-package hash verification and boot attestation, additionally requiring the concrete session service for this stage. Installing does not prove capture worked.
+The output is `Builds/NfcCaptureValidation/CamDetect-NfcCaptureValidation-Development.apk` with `.build.json` and `.build.txt` evidence. The sidecar records build ID, commit, UTC, application/version identity and APK SHA-256. `Tools/Install-NfcCaptureValidation.ps1` reuses the existing installer, installed-package identity verification, optional installed-APK hash comparison and mandatory boot attestation, additionally requiring the concrete session service for this stage. Installing does not prove capture worked.
 
 ## State and operation order
 
@@ -41,15 +41,58 @@ identify only this sniffer's backend using persisted process identity; a survivi
 owned backend must remain visible and stoppable after gateway restart. Stale or
 mismatched identities must never authorize killing an unrelated process.
 
-## Phone/Pi checklist
+## Deployment tooling
 
-- Deploy only to a clean, already configured reachable Pi checkout; record branch/commit and leave unexpected remote modifications untouched. Pair Classic RFCOMM and configure the shared UUID/token as usual.
-- Build and install using the dedicated command and wrapper. Verify APK hash, installed identity, Production/NfcSessionCaptureValidation, one coordinator and concrete session service in boot evidence.
-- Configure two target spaces and register physical tags through the foreground NFC reader. Verify preflight, all target registrations and stopped capture before Start.
-- Verify create precedes capture start and Baseline appears only after both acknowledgments. Scan entry/exit for each target, including a wrong/unknown/transit tag and Report Mistake. Check zero/one-hot vectors and unchanged counters for rejected scans.
-- Verify ordered matrix/event acknowledgments, sniffer stop and reconciled stopped status, independent absence of the owned OS backend, status counts/ranges, terminal outcome, and outbox deletion. Repeat with participant Stop.
-- Disconnect while capturing or awaiting upload acknowledgment, restart the app, verify recovery blocks a new session, then resume synchronization. Confirm no capture restart or duplicate storage and no analyzer invocation.
-- Record physical evidence separately. No detection result or end-to-end hidden-camera detection is implemented by this stage.
+From CamDetectMobile, inspect an explicit, already configured Pi without changing it:
+
+```powershell
+Tools/Deploy-CaptureServer.ps1 -PiHost <host-or-ip> -PiUser <ssh-user> -PiPath <existing-checkout> -InspectOnly
+```
+
+`-PiUser` is optional when SSH config provides it. Without `-PiHost`, the tool checks only `CAMDETECT_PI_HOST`/`CAMDETECT_PI_USER`, optional `Tools/CaptureDeployment.local.json` (`pi_host`, `pi_user`), existing Pi entries in SSH config, and the previously documented `oldxrf.local`. It never scans subnets. Each configured target is tried once with BatchMode, a five-second connection timeout and existing host-key verification. Interactive authentication stops the unattended attempt.
+
+Deployment requires an already committed reviewed server revision available from the Pi's existing Git origin. Uncommitted safety fixes cannot be deployed as an older HEAD. Supply the reviewed commit/tag explicitly:
+
+```powershell
+Tools/Deploy-CaptureServer.ps1 -PiHost <host-or-ip> -PiPath <existing-checkout> -Revision <reviewed-commit> -StartGateway
+```
+
+The tool records remote `pwd`, status, branch and commit first. A dirty checkout stops all deployment changes; no reset, stash, overwrite or pull is allowed. A clean `sniffing-on-rpi-ble` branch is fetched and advanced only by fast-forward to the exact resolved commit, then verified again. Capture ownership and independent OS process identity must prove shutdown before a gateway is replaced, and shutdown is rechecked after the old gateway exits. Unowned/legacy capture, unreadable ownership, unrelated gateways, or a service-managed gateway requires operator reconciliation; the tool refuses to kill arbitrary processes.
+
+The exact remote commit is printed before gateway startup. The helper uses the existing gateway arguments where a verified gateway was running, or optional `-GatewayConfigPath <private-Pi-json>` containing an `arguments` array with the deployment's existing settings. It always enables `--capture-only`. Keep token/allowlist values in that private configuration, not pasted logs. Without previous/private settings it uses the gateway defaults. Service-managed installations must be stopped/reconfigured through their existing service before this standalone helper is used. Gateway readiness and absence of unexpected warmup messages are checked; actual `server_info` capabilities must still be verified through phone RFCOMM preflight.
+
+Tool evidence defaults to `Logs/DeploymentAttestation/`; gateway logs on the Pi are outside its Git worktree under `~/.local/state/camdetect/capture-validation/`. SSH failure means remote capture/gateway state is unknown, not stopped.
+
+## One bounded two-space test ? user present
+
+Configuration: NFC; exactly **2 configured spaces**, both targets; **1 repetition per target**; reviewed capture-only gateway; attested dedicated capture APK. Use two distinct physical tags. Label the targets space1 and space2 and record their actual immutable IDs; channel order follows those IDs, not display names. Do not inject mappings, bypass registration, or enable analysis/results/QR/AR.
+
+1. Verify independent Pi ownership/status and OS inspection show capture stopped. Install/attest the exact APK. Keep the phone unlocked and CamDetect foreground.
+2. Run real preflight. Match phone and gateway request IDs for `server_info` and `sniffer.status`; require v2 capabilities, `capture_only=true`, verified stopped capture, and production services. Stop on any failure.
+3. Configure only the two target spaces. Physically register tag A to space1 and tag B to space2. Verify both assignments through the normal NFC reader.
+4. Press **Start capture session once**. Observe create acknowledgment before start, a verified ready backend before Baseline, and exactly one session/capture. Record the session ID and capture path.
+5. Keep initial Baseline for at least two seconds. Scan A for entry, remove the tag, perform space1 action for at least three seconds, then scan A for exit. Keep the next Baseline for at least two seconds.
+6. Scan B for entry, remove the tag, perform space2 action for at least three seconds, then scan B for exit. Do not pause, lock, deliberately stall, or run a second client during this first bounded test.
+7. Wait for action completion ? final zero/frozen data ? `sniffer.stop` and reconciled stopped status ? pending upload/event flush ? v2 status verification ? finalize acknowledgment ? successful completion UI. Do not treat the last tag scan alone as stored completion.
+
+Expected vector states:
+
+| Interval | Channel vector |
+| --- | --- |
+| Initial idle | [0,0] |
+| space1 action | [1,0] |
+| Intermediate idle | [0,0] |
+| space2 action | [0,1] |
+| Final idle | [0,0] |
+
+After completion, verify all of the following before declaring PASS:
+
+- Phone: final vector zero; no pending matrix/event batches; outbox removed only after confirmed final acknowledgment; two completed actions.
+- Server: exactly one new v2 session, finalized; channel 0 is the first stable target ID and channel 1 the second; acknowledged upload ranges match saved counts/hashes, never overlap, and have no unintended gaps; event sequences increase monotonically. A detected stall/gap must abort/recover and must not count as a successful completed run.
+- OS/files: `python -m app.sniffer status` reports verified stopped; independent process inspection (`Deploy-CaptureServer.ps1 -InspectOnly`) has no capture backend/wrapper; the recorded capture file exists with nonzero data. Do not dump packet contents into evidence.
+- Logs: matching real request IDs, zero analysis/warmup invocations, no mock results, full Bluetooth MAC, token or raw NFC UID. Record sanitized status/ownership evidence and counts, not raw packet data.
+
+On any failure, retain the outbox and session evidence. Use verified independent `python -m app.sniffer stop`, then status and OS confirmation; do not delete recovery files or invent a terminal result. The first run is not successful unless the complete two-space NFC sequence, storage and cleanup checks all pass.
 
 ## Unattended checks
 

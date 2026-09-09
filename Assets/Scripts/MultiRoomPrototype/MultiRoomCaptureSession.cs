@@ -7,6 +7,12 @@ using Newtonsoft.Json.Linq;
 
 namespace CamDetect.MultiRoomPrototype
 {
+    // Shared defaults; each workflow keeps its own serialized timing configuration.
+    public static class StudyCheckpointTiming
+    {
+        public const float PhaseEndDelaySeconds = 10f;
+        public const float PostActionDelaySeconds = 10f;
+    }
     /// <summary>One serialized production transaction queue, independent of Unity and NFC hardware.</summary>
     public sealed partial class MultiRoomCaptureSession
     {
@@ -21,6 +27,16 @@ namespace CamDetect.MultiRoomPrototype
         private int round = 1, repetition = 1, action = 1, retry;
         private string expected, detected, remoteState;
         private bool stopConfirmed, recovering, loadFailed, inspectionOnly;
+        private sealed class ScheduledCheckpoint
+        {
+            public double due;
+            public string type;
+            public int round, repetition, action;
+        }
+        private readonly List<ScheduledCheckpoint> scheduledCheckpoints = new();
+        private double phaseEndDelay = StudyCheckpointTiming.PhaseEndDelaySeconds;
+        private double postActionDelay = StudyCheckpointTiming.PostActionDelaySeconds;
+        public bool IsCompleting => IsActive && record?.terminal_intent == "completed";
         public const double RequestTimeoutSeconds = 15;
         public const int MaximumSamples = 3600;
         public MultiRoomActionVectorRecorder Vectors { get; } = new();
@@ -78,7 +94,14 @@ namespace CamDetect.MultiRoomPrototype
         public bool CanRecover => Phase == CapturePhase.Recovery && !loadFailed && record != null;
         public void SetActive(string spaceId) => Guard(() => SetActiveCore(spaceId));
         public void Observe(string type, string reason = null) => Guard(() => ObserveCore(type, reason));
-        public void ActionCompleted() => Guard(ActionCompletedCore);
+        public void ActionCompleted(string checkpointType = null) => Guard(() => ActionCompletedCore(checkpointType));
+        public void ConfigureCheckpointTiming(double phaseEndSeconds, double postActionSeconds)
+        {
+            if (HasRecovery || double.IsNaN(phaseEndSeconds) || double.IsNaN(postActionSeconds) ||
+                double.IsInfinity(phaseEndSeconds) || double.IsInfinity(postActionSeconds) || phaseEndSeconds < 0 || postActionSeconds < 0)
+                throw new InvalidOperationException("CHECKPOINT_TIMING_INVALID");
+            phaseEndDelay = phaseEndSeconds; postActionDelay = postActionSeconds;
+        }
         public void Finish(bool stopped) => Guard(() => FinishCore(stopped));
         public void Interrupt(string reason) => Guard(() => InterruptCore(reason));
         private void Guard(Action operation)
@@ -113,17 +136,38 @@ namespace CamDetect.MultiRoomPrototype
             Save();
         }
         private string KnownSpace(string id) => id != null && record.manifest.spaces.Any(s => s.space_id == id) ? id : null;
-        private void ActionCompletedCore()
+        private void ActionCompletedCore(string checkpointType)
         {
             if (!IsActive) return;
             if (!EnsureSamplingContinuity()) return;
             record.completed_actions++;
+            if (checkpointType != null)
+            {
+                if (checkpointType != "phase_end" && checkpointType != "post_action") throw new ArgumentException("CHECKPOINT_TYPE_INVALID");
+                scheduledCheckpoints.Add(new ScheduledCheckpoint { type = checkpointType, round = round, repetition = repetition, action = action,
+                    due = clock() + (checkpointType == "phase_end" ? phaseEndDelay : postActionDelay) });
+                scheduledCheckpoints.Sort((first, second) => first.due != second.due ? first.due.CompareTo(second.due) : first.action.CompareTo(second.action));
+                Diagnostic?.Invoke("checkpoint_scheduled type=" + checkpointType + " round=" + round + " action=" + action);
+            }
             CollectSamples(); QueueAll(); Save(); Changed?.Invoke();
         }
         private void FinishCore(bool stopped)
         {
             if (!IsActive) return;
             if (!EnsureSamplingContinuity()) return;
+            if (!stopped && (scheduledCheckpoints.Count > 0 || record.pending.Any(p => p.operation == "multiroom.session.checkpoint") || inFlight?.Operation == "multiroom.session.checkpoint"))
+            {
+                // Continue sampling the post-action tail and polling capture health until
+                // the final checkpoint's action/event uploads and materialization are acknowledged.
+                Vectors.SetActive(null, clock()); CollectSamples();
+                record.terminal_intent = "completed"; record.checkpoint_tail_pending = true; Save(); Changed?.Invoke(); return;
+            }
+            CompleteNormalStop(stopped);
+        }
+        private void CompleteNormalStop(bool stopped)
+        {
+            scheduledCheckpoints.Clear();
+            record.checkpoint_tail_pending = false;
             Vectors.RecordFinalZero(clock()); CollectSamples();
             record.terminal_intent = stopped ? "stopped" : "completed";
             record.terminal_unix_ms = utc();
@@ -135,6 +179,9 @@ namespace CamDetect.MultiRoomPrototype
         private void InterruptCore(string reason)
         {
             if (record == null || loadFailed) return;
+            if (IsCompleting && scheduledCheckpoints.Count > 0)
+            { record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc(); }
+            scheduledCheckpoints.Clear();
             if (safetyBusy) { Vectors.StopWithoutSampling(); return; }
             if (IsActive) { if (!EnsureSamplingContinuity()) return; Vectors.RecordFinalZero(clock()); CollectSamples(); }
             else Vectors.Stop(clock());
@@ -152,7 +199,12 @@ namespace CamDetect.MultiRoomPrototype
         {
             if (Phase != CapturePhase.Recovery || loadFailed || record == null) return false;
             if (abort && record.terminal_sent) { ErrorCode = "RESUME_TERMINAL_RECONCILIATION"; Changed?.Invoke(); return false; }
-            if (abort || string.IsNullOrEmpty(record.terminal_intent))
+            if (abort) record.pending.RemoveAll(p => p.operation == "multiroom.session.checkpoint");
+            // Scheduled delays use this process's monotonic clock. A restarted process
+            // cannot resume that sampling tail or claim normal completion without it.
+            if (record.checkpoint_tail_pending && !record.terminal_sent)
+            { record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc(); record.checkpoint_tail_pending = false; }
+            else if (abort || string.IsNullOrEmpty(record.terminal_intent))
             { record.terminal_intent = "aborted"; record.abort_reason = "operator_aborted"; record.terminal_unix_ms = utc(); }
             inspectionOnly = false; recovering = true; stopConfirmed = false; remoteState = null; ErrorCode = "";
             generation++; inFlight = null; transport.Cancel();
@@ -164,7 +216,7 @@ namespace CamDetect.MultiRoomPrototype
             if (safetyBusy) { if (clock() >= safetyDeadline) SafetyFailed(); return; }
             if (IsActive)
             {
-                try { if (!EnsureSamplingContinuity()) return; Vectors.Tick(clock()); CollectSamples(); } catch (Exception) { PreserveFailure("OUTBOX_WRITE_FAILED"); return; }
+                try { if (!EnsureSamplingContinuity()) return; Vectors.Tick(clock()); CollectSamples(); QueueDueCheckpoints(); } catch (Exception) { PreserveFailure("CHECKPOINT_OR_OUTBOX_INVALID"); return; }
                 if (Vectors.Samples.Count >= MaximumSamples || clock() - recordingStart >= 3600 || record.pending.Count >= 120)
                 { Interrupt("memory_bound"); return; }
             }
@@ -184,7 +236,7 @@ namespace CamDetect.MultiRoomPrototype
                 case CapturePhase.RecoveringServer:
                     Send(CaptureWireRequest.Control("server_info", utc()), body =>
                     {
-                        if (!MultiRoomCaptureProtocol.SupportsV2(body.ToString()) || (!recovering && (!MultiRoomCaptureProtocol.SupportsCaptureWithoutAnalysis(body.ToString()) || !MultiRoomCaptureProtocol.IsCaptureOnly(body.ToString()))) || (int?)body["multiroom_max_spaces"] < record.manifest.spaces.Length || (string)body["service"] != "CamDetectRfcommDebug" ||
+                        if (!MultiRoomCaptureProtocol.SupportsV2(body.ToString()) || (!recovering && (!MultiRoomCaptureProtocol.SupportsCheckpoints(body) || !MultiRoomCaptureProtocol.SupportsCaptureWithoutAnalysis(body.ToString()) || !MultiRoomCaptureProtocol.IsCaptureOnly(body.ToString()))) || (int?)body["multiroom_max_spaces"] < record.manifest.spaces.Length || (string)body["service"] != "CamDetectRfcommDebug" ||
                             (string)body["uuid"] != "8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21" ||
                             (string)body["protocol"] != "uint32_be_json_len + uint32_be_binary_len + json + binary")
                         { if (recovering) PreserveFailure("V2_UNSUPPORTED"); else FailBeforeCreate("V2_UNSUPPORTED"); return; }
@@ -221,9 +273,15 @@ namespace CamDetect.MultiRoomPrototype
                     if (IsActive && clock() >= nextHealthCheck)
                     {
                         nextHealthCheck = clock() + HealthIntervalSeconds;
-                        Send(CaptureWireRequest.Control("sniffer.status", utc()), body => { if (!IsCaptureHealthy(body)) Interrupt("capture_backend_failed"); });
+                        double sentClock = clock(); long sentUtc = utc();
+                        Send(CaptureWireRequest.Control("sniffer.status", sentUtc), body =>
+                        {
+                            if (!IsCaptureHealthy(body)) { Interrupt("capture_backend_failed"); return; }
+                            CalibrateCheckpointClock(body, sentClock, sentUtc);
+                        });
                     }
                     else if (record.pending.Count > 0) SendPending();
+                    else if (IsCompleting && scheduledCheckpoints.Count == 0) CompleteNormalStop(false);
                     else if (Phase == CapturePhase.Synchronizing) SetPhase(CapturePhase.Verifying);
                     break;
                 case CapturePhase.StoppingCapture:
@@ -311,14 +369,54 @@ namespace CamDetect.MultiRoomPrototype
                     if ((string)body["binary_sha256"] != hash) throw new InvalidOperationException();
                     record.receipts.Add(new CaptureReceipt { upload_id = (string)body["upload_id"], sample_start_index = (int)body["sample_start_index"], sample_count = (int)body["sample_count"], binary_sha256 = hash });
                 }
-                else
+                else if (request.Operation == "multiroom.session.append_events")
                 {
                     var events = (JArray)sent["events"];
                     if ((string)body["batch_id"] != (string)sent["batch_id"] || (int)body["accepted_count"] + (int)body["duplicate_count"] != events.Count || (long)body["last_sequence"] != (long)events.Last["sequence"]) throw new InvalidOperationException();
                     record.last_acknowledged_sequence = (long)body["last_sequence"];
                 }
+                else
+                {
+                    foreach (string key in new[] { "checkpoint_id", "checkpoint_type", "sample_end_index", "channel_map_hash" })
+                        if (!JToken.DeepEquals(sent[key], body[key])) throw new InvalidOperationException();
+                    if ((int)body["target_count"] != record.manifest.channel_map.Length) throw new InvalidOperationException();
+                }
                 record.pending.RemoveAt(0); Save();
             });
+        }
+        private void CalibrateCheckpointClock(JObject body, double sentClock, long sentUtc)
+        {
+            // A cumulative session must retain one time axis across every checkpoint.
+            // Later health polls still run; local wall-clock continuity is checked on every tick.
+            if (record.clock_sync != null) return;
+            long receivedUtc = utc(), rtt = (long)Math.Ceiling((clock() - sentClock) * 1000);
+            long elapsed = (long)Math.Round((clock() - recordingStart) * 1000);
+            if (body["server_unix_ms"]?.Type != JTokenType.Integer || rtt < 0 || rtt > 900 ||
+                Math.Abs(receivedUtc - sentUtc - rtt) > 50 || Math.Abs(receivedUtc - record.client_t0_unix_ms - elapsed) > 50 ||
+                record.client_t0_unix_ms + (long)body["server_unix_ms"] + (rtt + 1) / 2 - receivedUtc < record.sniffer_t0_unix_ms)
+            { Diagnostic?.Invoke("checkpoint_clock_alignment=unavailable"); return; }
+            record.clock_sync = new CheckpointClockSync { client_send_unix_ms = sentUtc, client_receive_unix_ms = receivedUtc,
+                round_trip_ms = rtt, server_unix_ms = (long)body["server_unix_ms"], client_sample_zero_elapsed_ms = elapsed };
+            Save();
+        }
+        private void QueueDueCheckpoints()
+        {
+            while (scheduledCheckpoints.Count > 0 && clock() >= scheduledCheckpoints[0].due)
+            {
+                if (record.clock_sync == null)
+                { Diagnostic?.Invoke("checkpoint_rejected reason=clock_alignment_unavailable"); throw new InvalidOperationException("CHECKPOINT_CLOCK_ALIGNMENT_UNAVAILABLE"); }
+                var cp = scheduledCheckpoints[0];
+                int end = (int)Math.Floor(clock() - recordingStart) - 1;
+                if (end < 0 || end >= record.next_sample_index) throw new InvalidOperationException("CHECKPOINT_SAMPLE_RANGE_INVALID");
+                QueueAll(); // Serialized queue: all samples/events MUST be acknowledged before this operation.
+                var request = MultiRoomProtocolV2Requests.Checkpoint(new CheckpointDescription {
+                    session_id = record.server_session_id, checkpoint_id = "cp_" + record.next_checkpoint_index.ToString("D4"),
+                    checkpoint_type = cp.type, checkpoint_unix_ms = utc(), sample_end_index = end,
+                    round_index = cp.round, repetition_index = cp.repetition, action_index = cp.action,
+                    channel_map_hash = record.channel_map_hash, clock_sync = record.clock_sync }, null, NewId(), utc());
+                record.pending.Add(CapturePending.From(CaptureWireRequest.From(request)));
+                record.next_checkpoint_index++; scheduledCheckpoints.RemoveAt(0); Save();
+            }
         }
         private void CollectSamples()
         {

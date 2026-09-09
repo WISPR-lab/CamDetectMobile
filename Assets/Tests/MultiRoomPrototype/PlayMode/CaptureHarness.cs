@@ -25,8 +25,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
     internal sealed class CaptureFakeTransport : IMultiRoomCaptureTransport
     {
         public readonly List<CaptureWireRequest> Requests = new();
-        public readonly Dictionary<string, CaptureWireRequest> Uploads = new(), Batches = new();
-        public bool V2 = true, WithoutAnalysis = true, CaptureOnly = true, OwnershipVerified = true, Running, FailStart, FailCreate, BackendFailed, DeferCleanup;
+        public readonly Dictionary<string, CaptureWireRequest> Uploads = new(), Batches = new(), Checkpoints = new();
+        public Func<long> Utc = () => 1000000L;
+        public bool V2 = true, CheckpointSupported = true, ClockTimestamp = true, WithoutAnalysis = true, CaptureOnly = true, OwnershipVerified = true, Running, FailStart, FailCreate, FailCheckpoint, BackendFailed, DeferCleanup;
         public string StatusOverride;
         public int CancelCount;
         public readonly Queue<Action> Cleanup = new();
@@ -40,6 +41,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             var b = (JObject)Fixture("server_info")["body"];
             if (!V2) b.Remove("multiroom_protocol_versions");
+            if (CheckpointSupported) ((JArray)b["capabilities"]).Add("multiroom.session.checkpoint");
             b["sniffer_start_without_analysis"] = WithoutAnalysis; b["capture_only"] = CaptureOnly;
             return b;
         }
@@ -58,13 +60,13 @@ namespace CamDetect.MultiRoomPrototype.Tests
         private string Respond(CaptureWireRequest r)
         {
             var b = (JObject)JObject.Parse(r.Json)["body"];
-            bool failed = (r.Operation == "sniffer.start" && FailStart) || (r.Operation == "multiroom.session.create" && FailCreate);
+            bool failed = (r.Operation == "sniffer.start" && FailStart) || (r.Operation == "multiroom.session.create" && FailCreate) || (r.Operation == "multiroom.session.checkpoint" && FailCheckpoint);
             if (TerminalState != "created" && (r.Operation == "multiroom.session.upload_action" || r.Operation == "multiroom.session.append_events")) failed = true;
             JObject result = new();
             if (!failed) switch (r.Operation)
             {
                 case "server_info": result = Info(); break;
-                case "sniffer.status": result["status"] = StatusOverride ?? (Running && !BackendFailed ? "running" : "stopped"); result["capture_ready"] = Running && !BackendFailed; result["ownership_verified"] = OwnershipVerified; result["capture_ended_unexpectedly"] = BackendFailed; break;
+                case "sniffer.status": result["status"] = StatusOverride ?? (Running && !BackendFailed ? "running" : "stopped"); result["capture_ready"] = Running && !BackendFailed; result["ownership_verified"] = OwnershipVerified; result["capture_ended_unexpectedly"] = BackendFailed; if (ClockTimestamp) result["server_unix_ms"] = Utc(); break;
                 case "sniffer.start": Running = true; result["status"] = "running"; result["sniffer_t0_unix_ms"] = 1000000L; result["capture_ready"] = true; result["ownership_verified"] = true; break;
                 case "sniffer.stop": Running = false; StatusOverride = null; result["status"] = "stopped"; result["capture_ended_unexpectedly"] = BackendFailed; break;
                 case "multiroom.session.create":
@@ -86,6 +88,15 @@ namespace CamDetect.MultiRoomPrototype.Tests
                     result["duplicate_count"] = duplicate ? ((JArray)b["events"]).Count : 0;
                     result["last_sequence"] = b["events"].Last["sequence"].DeepClone(); result["idempotent_replay"] = duplicate; break;
                 case "multiroom.session.status": result = Status(); break;
+                case "multiroom.session.checkpoint":
+                    string checkpoint = (string)b["checkpoint_id"];
+                    if (Checkpoints.TryGetValue(checkpoint, out var prior)) Assert.AreEqual(prior.Json, r.Json, "Checkpoint retry must retain the original request.");
+                    Checkpoints[checkpoint] = r; result = Common();
+                    foreach (string key in new[] { "checkpoint_id", "checkpoint_type", "sample_end_index", "channel_map_hash" }) result[key] = b[key].DeepClone();
+                    result["target_count"] = ((JArray)Manifest["channel_map"]).Count;
+                    foreach (string artifact in new[] { "manifest", "network_artifact", "capture_artifact" })
+                    { result[artifact + "_path"] = "artifacts/" + checkpoint + "/" + artifact; result[artifact + "_sha256"] = new string('a', 64); }
+                    result["created_unix_ms"] = 1000000L; result["stored"] = true; break;
                 case "multiroom.session.finalize":
                 case "multiroom.session.abort":
                     bool abort = r.Operation.EndsWith("abort"); Terminal = (JObject)b.DeepClone(); TerminalState = abort ? "aborted" : "finalized";

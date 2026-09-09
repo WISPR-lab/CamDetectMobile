@@ -3,6 +3,19 @@ using Newtonsoft.Json.Linq;
 
 namespace CamDetect.MultiRoom.ProtocolV2
 {
+    [Serializable] public sealed class CheckpointClockSync
+    {
+        public long client_send_unix_ms, client_receive_unix_ms, round_trip_ms, server_unix_ms, client_sample_zero_elapsed_ms;
+    }
+    [Serializable] public sealed class CheckpointDescription
+    {
+        public int schema_version = 2;
+        public string session_id, checkpoint_id, checkpoint_type, channel_map_hash;
+        // Inclusive last COMPLETED 1-Hz bin; sample count = end + 1.
+        public int sample_end_index, round_index, repetition_index, action_index;
+        public long checkpoint_unix_ms;
+        public CheckpointClockSync clock_sync;
+    }
     [Serializable] public sealed class Space { public string space_id; public string display_name; public string role; }
     [Serializable] public sealed class Channel { public int channel_index; public string space_id; }
     [Serializable] public sealed class Schedule { public int round_count = 1; public int repetitions_per_target = 1; }

@@ -27,12 +27,14 @@ namespace CamDetect.MultiRoomPrototype
 
         private bool EnsureSamplingContinuity()
         {
-            if (!IsActive || clock() < recordingStart + Vectors.Samples.Count + 1) return true;
+            if (!IsActive) return true;
+            bool clockJump = Math.Abs(utc() - record.client_t0_unix_ms - (clock() - recordingStart) * 1000) > 50;
+            if (!clockJump && clock() < recordingStart + Vectors.Samples.Count + 1) return true;
             // Do not let the recorder append a late observation with a compressed index.
             Vectors.StopWithoutSampling(); CollectSamples();
             record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc();
-            ObserveCore("action_reset", "sampling_gap"); QueueAll(); Save();
-            ErrorCode = "SAMPLING_GAP_ABORTED"; BeginSafeStop(false);
+            ObserveCore("action_reset", clockJump ? "clock_discontinuity" : "sampling_gap"); QueueAll(); Save();
+            ErrorCode = clockJump ? "CLOCK_DISCONTINUITY_ABORTED" : "SAMPLING_GAP_ABORTED"; BeginSafeStop(false);
             return false;
         }
 
