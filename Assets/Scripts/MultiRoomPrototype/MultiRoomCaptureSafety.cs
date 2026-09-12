@@ -7,7 +7,7 @@ namespace CamDetect.MultiRoomPrototype
     {
         public const double HealthIntervalSeconds = 5;
         private const double CleanupTimeoutSeconds = 45;
-        private bool safetyBusy, metadataUnreadable;
+        private bool safetyBusy, metadataUnreadable, safetyResumeSynchronization;
         private int safetyGeneration;
         private double safetyDeadline, nextHealthCheck;
         public bool SafetyCleanupPending => safetyBusy;
@@ -43,11 +43,12 @@ namespace CamDetect.MultiRoomPrototype
             if (CanStopSafely) BeginSafeStop(true);
         }
 
-        private void BeginSafeStop(bool verifyIdentity, bool verifyRunning = false)
+        private void BeginSafeStop(bool verifyIdentity, bool verifyRunning = false, bool resumeSynchronization = true)
         {
             if (safetyBusy) return;
             generation++; inFlight = null; transport.Cancel();
-            safetyBusy = true; SafetyCaptureStopped = false; ++safetyGeneration;
+            safetyBusy = true; safetyResumeSynchronization = resumeSynchronization;
+            SafetyCaptureStopped = false; ++safetyGeneration;
             Vectors.StopWithoutSampling(); SetPhase(CapturePhase.StoppingCapture);
             if (verifyIdentity)
                 SafetySend("server_info", body =>
@@ -95,7 +96,8 @@ namespace CamDetect.MultiRoomPrototype
             safetyBusy = false; SafetyCaptureStopped = true; stopConfirmed = true;
             if (record != null) record.capture_may_be_running = false;
             if (loadFailed) { SetPhase(CapturePhase.Recovery); return; }
-            ObserveCore("capture_stopped"); QueueAll(); Save(); SetPhase(CapturePhase.Synchronizing);
+            ObserveCore("capture_stopped"); Save();
+            SetPhase(safetyResumeSynchronization ? CapturePhase.Synchronizing : CapturePhase.Recovery);
         }
         private void SafetyFailed()
         {

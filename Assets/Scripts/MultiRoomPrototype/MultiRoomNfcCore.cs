@@ -6,7 +6,7 @@ using System.Text;
 
 namespace CamDetect.MultiRoomPrototype
 {
-    public enum MultiRoomProductionStage { ConnectionPreflightOnly, NfcDeviceValidation, NfcSessionCaptureValidation }
+    public enum MultiRoomProductionStage { ConnectionPreflightOnly, NfcDeviceValidation, NfcSessionCaptureValidation, NfcAnalyzedStudy }
     public enum MultiRoomNfcState
     {
         Unavailable, Disabled, Idle, RegistrationArmed, Registered, WaitingForEntryTag,
@@ -20,8 +20,9 @@ namespace CamDetect.MultiRoomPrototype
         public string Uid { get; }
         public long Generation { get; }
         public long DeliveryId { get; }
-        public NfcTagScan(string uid, long generation, long deliveryId = 0)
-        { Uid = MultiRoomNfcUidNormalizer.Normalize(uid); Generation = generation; DeliveryId = deliveryId; }
+        public long ObservedUnixMs { get; }
+        public NfcTagScan(string uid, long generation, long deliveryId = 0, long observedUnixMs = 0)
+        { Uid = MultiRoomNfcUidNormalizer.Normalize(uid); Generation = generation; DeliveryId = deliveryId; ObservedUnixMs = observedUnixMs; }
     }
 
     public interface INfcTagInput : IDisposable
@@ -173,15 +174,52 @@ namespace CamDetect.MultiRoomPrototype
         private int[] vector = Array.Empty<int>();
         private readonly List<MultiRoomVectorSample> samples = new();
         private double nextSample;
+        private double sampleZero, lastObservedEdge = double.NegativeInfinity;
+        private int sealedSampleCount;
         private bool recording;
+        public int SealedSampleCount => sealedSampleCount;
         public IReadOnlyList<string> Channels => Array.AsReadOnly((string[])channels.Clone());
         public IReadOnlyList<int> Vector => Array.AsReadOnly((int[])vector.Clone());
         public IReadOnlyList<MultiRoomVectorSample> Samples => samples.AsReadOnly();
         public void Freeze(IEnumerable<PrototypeArea> targets, double now)
         {
             channels = targets.Where(a => !a.IsTransit).Select(a => a.Id).Distinct().OrderBy(id => id, StringComparer.Ordinal).ToArray();
-            vector = new int[channels.Length]; samples.Clear(); nextSample = now; recording = true;
+            vector = new int[channels.Length]; samples.Clear(); nextSample = sampleZero = now; recording = true;
+            sealedSampleCount = 0; lastObservedEdge = double.NegativeInfinity;
             Tick(now);
+        }
+        // Only the analyzed profile opts into observed-edge correction. A grid
+        // sample at an exact edge retains the preceding state, as SetActive does.
+        // Queued samples are sealed; delayed doorway delivery may change only
+        // the bounded, locally stored but unpublished tail.
+        public bool TrySetActiveObserved(string id, double observedAt, double deliveredAt, out int firstSampleIndex, out string reason)
+        {
+            firstSampleIndex = -1; reason = null;
+            if (!recording || double.IsNaN(observedAt) || double.IsInfinity(observedAt) ||
+                observedAt < sampleZero || observedAt > deliveredAt || deliveredAt - observedAt > 1.0000001)
+            { reason = "stale_doorway_scan"; return false; }
+            if (observedAt <= lastObservedEdge)
+            { reason = "out_of_order_doorway_scan"; return false; }
+            firstSampleIndex = (int)Math.Floor(observedAt - sampleZero + 1e-9) + 1;
+            if (firstSampleIndex < sealedSampleCount)
+            { reason = "doorway_scan_crosses_sealed_samples"; return false; }
+            if ((id != null && (Array.IndexOf(channels, id) < 0 || vector.Any(v => v != 0))) ||
+                (id == null && vector.All(v => v == 0)))
+            { reason = "doorway_edge_state_invalid"; return false; }
+            Tick(deliveredAt);
+            Array.Clear(vector, 0, vector.Length);
+            int channel = Array.IndexOf(channels, id);
+            if (channel >= 0) vector[channel] = 1;
+            for (int index = firstSampleIndex; index < samples.Count; index++)
+                samples[index] = new MultiRoomVectorSample(index, samples[index].Timestamp, vector);
+            lastObservedEdge = observedAt;
+            return true;
+        }
+        public int PublishableSampleCount(double now) => Math.Min(samples.Count, Math.Max(0, (int)Math.Floor(now - sampleZero)));
+        public void SealSamples(int exclusiveEnd)
+        {
+            if (exclusiveEnd < sealedSampleCount || exclusiveEnd > samples.Count) throw new ArgumentOutOfRangeException(nameof(exclusiveEnd));
+            sealedSampleCount = exclusiveEnd;
         }
         public void SetActive(string id, double now)
         {
@@ -246,6 +284,7 @@ namespace CamDetect.MultiRoomPrototype
         public string LastResult { get; private set; } = "";
         public string LastReaderErrorCode { get; private set; } = "";
         public string LastFingerprint { get; private set; } = "";
+        public long LastScanUnixMs { get; private set; }
         public bool Available => input.Available;
         public bool Enabled => input.Enabled;
         public long Generation => generation;
@@ -308,6 +347,7 @@ namespace CamDetect.MultiRoomPrototype
         private void OnScan(NfcTagScan scan)
         {
             if (!subscribed || scan == null || scan.Generation != generation || !ReaderEnabled || !acceptsScan()) { Emit("scan_outside_window"); return; }
+            LastScanUnixMs = scan.ObservedUnixMs;
             LastFingerprint = MultiRoomNfcUidNormalizer.Fingerprint(scan.Uid);
             if (State == MultiRoomNfcState.RegistrationArmed && registrationId != null)
             {

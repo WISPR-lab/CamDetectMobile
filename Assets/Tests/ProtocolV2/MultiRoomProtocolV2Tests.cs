@@ -152,7 +152,7 @@ namespace CamDetect.MultiRoom.ProtocolV2Tests
         { var e = Fixture("create_response.json"); Assert.Throws<ArgumentException>(() => MultiRoomProtocolV2Responses.Parse(e.ToString(), "multiroom.session.create", "wrong")); e["body"]["schema_version"] = 1; Assert.Throws<ArgumentException>(() => MultiRoomProtocolV2Responses.Parse(e.ToString(), "multiroom.session.create")); }
         [Test] public void DuplicateJsonPropertiesAreRejected()
         { Assert.Catch(() => MultiRoomProtocolV2Validation.ParseObject("{\"x\":1,\"x\":2}")); }
-        [Test] public void RuntimeV2AccessIsLimitedToCaptureStageAndLegacyScenesStayPreserved()
+        [Test] public void RuntimeV2AccessIsLimitedToCaptureAndNegotiatedStudyAndLegacyScenesStayPreserved()
         {
             string protocol = Path.Combine(Application.dataPath, "Scripts/MultiRoomStudy/ProtocolV2");
             foreach (string file in Directory.GetFiles(protocol, "*.cs"))
@@ -163,7 +163,7 @@ namespace CamDetect.MultiRoom.ProtocolV2Tests
             string protocolRoot = Path.GetFullPath(protocol) + Path.DirectorySeparatorChar;
             foreach (string file in Directory.GetFiles(Path.Combine(Application.dataPath, "Scripts"), "*.cs", SearchOption.AllDirectories).Where(f => !Path.GetFullPath(f).StartsWith(protocolRoot, StringComparison.OrdinalIgnoreCase)))
             {
-                if (new[] { "MultiRoomCaptureSession.cs", "MultiRoomCaptureOutbox.cs" }.Contains(Path.GetFileName(file))) continue;
+                if (new[] { "MultiRoomCaptureSession.cs", "MultiRoomCaptureOutbox.cs", "MultiRoomAnalyzedSession.cs" }.Contains(Path.GetFileName(file))) continue;
                 string source = File.ReadAllText(file);
                 StringAssert.DoesNotContain("MultiRoomProtocolV2Requests", source, file); StringAssert.DoesNotContain("multiroom.session.", source, file);
             }

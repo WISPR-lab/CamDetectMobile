@@ -6,13 +6,15 @@ param(
     [string]$AaptPath,
     [string]$LogRoot,
     [string]$RequiredStage,
+    [switch]$RequireCheckpoints,
     [switch]$CleanInstall,
     [ValidateRange(1, 120)][int]$BootTimeoutSeconds = 45
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'NfcApkMetadata.ps1')
+# Import local-file inspection helpers only; dot-sourcing does not inspect or contact a device.
+. (Join-Path $PSScriptRoot 'Inspect-NfcAnalyzedStudy.ps1') -ApkPath $ApkPath -SidecarPath $SidecarPath -AdbPath $AdbPath -AaptPath $AaptPath
 
 function Invoke-NfcAdb {
     param([string]$Executable, [string[]]$Command)
@@ -46,7 +48,9 @@ function Read-NfcArtifact {
     if ($data.git_commit -cnotmatch '^[0-9a-f]{7,40}$') { throw 'Build sidecar has an invalid Git commit.' }
     if ($data.application_id -cnotmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$') { throw 'Build sidecar has an invalid application ID.' }
     if ($data.scene -cne 'Assets/Scenes/MultiRoomStudy.unity' -or $data.mode -cne 'Production' -or $data.stage -cnotin @('NfcDeviceValidation', 'NfcSessionCaptureValidation')) { throw 'Sidecar does not describe a supported Production NFC validation study build.' }
-    $versionPrefix = if ($data.stage -ceq 'NfcSessionCaptureValidation') { 'nfc-capture-validation-' } else { 'nfc-validation-' }
+    $hasCheckpoints = $data.PSObject.Properties.Name -contains 'checkpoints' -and $data.checkpoints -is [bool] -and $data.checkpoints
+    $versionPrefix = if ($hasCheckpoints) { 'nfc-checkpoint-validation-' } elseif ($data.stage -ceq 'NfcSessionCaptureValidation') { 'nfc-capture-validation-' } else { 'nfc-validation-' }
+    if ($hasCheckpoints -and ($data.stage -cne 'NfcSessionCaptureValidation' -or $data.PSObject.Properties.Name -notcontains 'build_profile' -or $data.build_profile -cne 'stage=NfcSessionCaptureValidation checkpoints=true actions_per_target=4')) { throw 'Checkpoint build profile must require the production capture stage and four actions per target.' }
     if ($data.version_name -cne ($versionPrefix + $data.build_id)) { throw 'Version name must contain the exact validation build ID.' }
     [int]$versionCode = 0
     if (![int]::TryParse([string]$data.version_code, [ref]$versionCode) -or $versionCode -lt 1 -or $versionCode -gt 2100000000) { throw 'Build sidecar has an invalid Android versionCode.' }
@@ -80,16 +84,30 @@ function Assert-NfcBootIdentity {
         bridge_count = '1'
         runtime_integrity = 'passed'
     }
-    if ($Expected.stage -ceq 'NfcSessionCaptureValidation') { $required['session_service'] = 'MultiRoomProductionSessionService' }
+    if ($Expected.stage -cin @('NfcSessionCaptureValidation', 'NfcAnalyzedStudy')) { $required['session_service'] = 'MultiRoomProductionSessionService' }
+    if ($Expected.PSObject.Properties.Name -contains 'checkpoints' -and $Expected.checkpoints) { $required['checkpoints'] = 'true' }
+    if ($Expected.stage -ceq 'NfcAnalyzedStudy') {
+        Assert-NfcAnalyzedBuildProfile -Expected $Expected
+        $required['analyzed_study'] = 'True'
+        $required['analysis_profile'] = $Expected.analysis_profile
+        $required['analysis_version'] = [string]$Expected.analysis_version
+        $required['source_fingerprint'] = $Expected.source_fingerprint
+        $required['compatible_server_fingerprint'] = $Expected.compatible_server_fingerprint
+    }
     foreach ($key in $required.Keys) {
         if (!$values.ContainsKey($key) -or $values[$key] -cne $required[$key]) { throw "Installed runtime boot evidence does not match expected $key. Phone retest is blocked." }
     }
 }
 
 function Invoke-NfcValidationInstall {
-    param([string]$Apk, [string]$Sidecar, [string]$Adb, [string]$Aapt, [string]$LogRoot, [string]$RequiredStage, [switch]$Clean, [int]$BootTimeout = 45)
-    $expected = Read-NfcArtifact -Apk $Apk -Sidecar $Sidecar
+    param([string]$Apk, [string]$Sidecar, [string]$Adb, [string]$Aapt, [string]$LogRoot, [string]$RequiredStage, [switch]$RequireCheckpoints, [switch]$Clean, [int]$BootTimeout = 45)
+    # Analyzed installation is explicit and always requires the accepted build receipt.
+    $expected = if ($RequiredStage -ceq 'NfcAnalyzedStudy') {
+        Read-NfcAnalyzedArtifact -Apk $Apk -Sidecar $Sidecar
+    } else { Read-NfcArtifact -Apk $Apk -Sidecar $Sidecar }
     if ($RequiredStage -and $expected.stage -cne $RequiredStage) { throw 'Build sidecar does not match the required dedicated production stage.' }
+    $checkpointStage = if ($RequiredStage -ceq 'NfcAnalyzedStudy') { 'NfcAnalyzedStudy' } else { 'NfcSessionCaptureValidation' }
+    if ($RequireCheckpoints -and ($expected.stage -cne $checkpointStage -or $expected.PSObject.Properties.Name -notcontains 'checkpoints' -or $expected.checkpoints -isnot [bool] -or !$expected.checkpoints)) { throw "Dedicated checkpoint installer requires checkpoints=true and $checkpointStage." }
     $localApk = Assert-NfcLocalApk -Apk $Apk -Expected $expected -Aapt (Resolve-NfcAapt -Aapt $Aapt -Adb $Adb)
     $logDirectory = Join-Path ([IO.Path]::GetFullPath($LogRoot)) $expected.build_id
     $null = New-Item -ItemType Directory -Path $logDirectory -Force
@@ -187,9 +205,20 @@ function Invoke-NfcValidationInstall {
         apk_pullback = $pullback; apk_pullback_reason = $pullbackReason
         local_apk_metadata = 'verified'; installed_package_identity = 'verified'; installed_debuggable = $true
         launcher_activity = $components[0]; scene = $expected.scene; mode = $expected.mode; stage = $expected.stage
+        checkpoints = ($expected.PSObject.Properties.Name -contains 'checkpoints' -and [bool]$expected.checkpoints)
         runtime_build_identity = $bootLines; overall_attestation = 'PASS'
         attested_utc = [datetime]::UtcNow.ToString('O'); clean_install = [bool]$Clean
         physical_nfc_tested = $false; real_rfcomm_response_tested = $false
+    }
+    if ($expected.stage -ceq 'NfcAnalyzedStudy') {
+        $attestation['analyzed_study'] = $true
+        foreach ($field in @('analysis_profile','analysis_version','checkpoint_timing_version','source_fingerprint','compatible_server_fingerprint')) {
+            $attestation[$field] = $expected.$field
+        }
+        $attestation['build_receipt_path'] = [IO.Path]::GetFullPath($Sidecar)
+        $attestation['build_receipt_sha256'] = (Get-FileHash -LiteralPath $Sidecar -Algorithm SHA256).Hash.ToLowerInvariant()
+        $attestation['accepted_build_receipt'] = $true
+        $attestation['server_policy_negotiation_tested'] = $false
     }
     [IO.File]::WriteAllText($attestationPath, ($attestation | ConvertTo-Json) + "`n", (New-Object Text.UTF8Encoding $false))
     Write-Host "Installed runtime attested. Exact build ID visible on phone: $($expected.build_id)"
@@ -204,5 +233,5 @@ if ($MyInvocation.InvocationName -ne '.') {
     if (!$SidecarPath) { $SidecarPath = Join-Path $repository 'Builds/NfcValidation/CamDetect-NfcValidation-Development.build.json' }
     $adbCommand = Get-Command $AdbPath -ErrorAction Stop
     if (!$LogRoot) { $LogRoot = Join-Path $repository 'Logs/InstalledDevice' }
-    Invoke-NfcValidationInstall -Apk $ApkPath -Sidecar $SidecarPath -Adb $adbCommand.Source -Aapt $AaptPath -LogRoot $LogRoot -RequiredStage $RequiredStage -Clean:$CleanInstall -BootTimeout $BootTimeoutSeconds
+    Invoke-NfcValidationInstall -Apk $ApkPath -Sidecar $SidecarPath -Adb $adbCommand.Source -Aapt $AaptPath -LogRoot $LogRoot -RequiredStage $RequiredStage -RequireCheckpoints:$RequireCheckpoints -Clean:$CleanInstall -BootTimeout $BootTimeoutSeconds
 }

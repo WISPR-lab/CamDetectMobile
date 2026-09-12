@@ -61,6 +61,10 @@ public static class MultiRoomStudySceneBuilder
         BluetoothMonitorServerClient serverClient = productionServices.AddComponent<BluetoothMonitorServerClient>();
         MultiRoomProductionConnectionService connectionService =
             productionServices.AddComponent<MultiRoomProductionConnectionService>();
+        var sessionService = productionServices.AddComponent<MultiRoomProductionSessionService>();
+        var serializedSession = new SerializedObject(sessionService);
+        serializedSession.FindProperty("serverClient").objectReferenceValue = serverClient;
+        serializedSession.ApplyModifiedPropertiesWithoutUndo();
         GameObject receiver = new GameObject(NfcBridge.ReceiverGameObjectName);
         receiver.transform.SetParent(productionServices.transform, false);
         NfcBridge bridge = receiver.AddComponent<NfcBridge>();
@@ -81,10 +85,11 @@ public static class MultiRoomStudySceneBuilder
         // The dedicated study scene is a fail-closed production entry point.
         coordinator.ConfigureScene(MultiRoomRuntimeMode.Production, false, connectionService, 45f);
         var serializedCoordinator = new SerializedObject(coordinator);
-        serializedCoordinator.FindProperty("productionStage").enumValueIndex = (int)MultiRoomProductionStage.NfcDeviceValidation;
+        serializedCoordinator.FindProperty("productionStage").enumValueIndex = (int)MultiRoomProductionStage.NfcSessionCaptureValidation;
         serializedCoordinator.FindProperty("deviceTestRepetitions").intValue = 1;
         serializedCoordinator.FindProperty("productionNfcService").objectReferenceValue = nfcProvider;
         serializedCoordinator.ApplyModifiedPropertiesWithoutUndo();
+        coordinator.ConfigureCaptureValidation(sessionService, MultiRoomProductionStudySchedule.DefaultActionsPerTarget);
 
         EditorUtility.SetDirty(studyRoot);
         EditorUtility.SetDirty(productionServices);
@@ -110,7 +115,7 @@ public static class MultiRoomStudySceneBuilder
         AppendDisabledBuildScene();
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("[Multi-room study] Created integration scene in Production/NfcDeviceValidation mode; appended disabled in Build Settings.");
+        Debug.Log("[Multi-room study] Created integration scene in Production/NfcSessionCaptureValidation mode; checkpoints=true actions_per_target=4; appended disabled in Build Settings.");
     }
 
     public static void BuildFromCommandLine()

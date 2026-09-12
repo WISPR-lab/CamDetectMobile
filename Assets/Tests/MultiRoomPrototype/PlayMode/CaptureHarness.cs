@@ -28,7 +28,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         public readonly Dictionary<string, CaptureWireRequest> Uploads = new(), Batches = new(), Checkpoints = new();
         public Func<long> Utc = () => 1000000L;
         public bool V2 = true, CheckpointSupported = true, ClockTimestamp = true, WithoutAnalysis = true, CaptureOnly = true, OwnershipVerified = true, Running, FailStart, FailCreate, FailCheckpoint, BackendFailed, DeferCleanup;
-        public string StatusOverride;
+        public string StatusOverride, FailureReason = "controlled failure";
         public int CancelCount;
         public readonly Queue<Action> Cleanup = new();
         public string HoldOperation, DropOperation, TerminalState = "created";
@@ -105,7 +105,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 default: Assert.Fail("Forbidden operation: " + r.Operation); break;
             }
             return new JObject { ["id"] = r.Id, ["op"] = r.Operation, ["ok"] = !failed, ["status"] = failed ? 500 : 200,
-                ["error"] = failed ? "controlled failure" : null, ["body"] = result }.ToString(Formatting.None);
+                ["error"] = failed ? FailureReason : null, ["body"] = result }.ToString(Formatting.None);
         }
         private static JObject Common() => new() { ["schema_version"] = 2, ["session_id"] = SessionId };
         public JObject Status()

@@ -14,7 +14,7 @@ namespace CamDetect.MultiRoomPrototype
         private bool diagnosticsOpen;
         private MultiRoomNfcActionMethodService nfc;
         private readonly MultiRoomActionVectorRecorder localVectors = new();
-        private MultiRoomActionVectorRecorder vectors => IsNfcCaptureValidation && CaptureSession != null ? CaptureSession.Vectors : localVectors;
+        private MultiRoomActionVectorRecorder vectors => UsesCaptureSession && CaptureSession != null ? CaptureSession.Vectors : localVectors;
         private string[] deviceSchedule = Array.Empty<string>();
         private int deviceAction;
         private bool deviceRunning;
@@ -25,19 +25,19 @@ namespace CamDetect.MultiRoomPrototype
         private double nextNfcHealthCheck;
         public event Action DeviceChanged;
         public bool IsNfcDeviceValidation => RuntimeMode == MultiRoomRuntimeMode.Production && productionStage == MultiRoomProductionStage.NfcDeviceValidation;
-        public bool UsesProductionNfc => IsNfcDeviceValidation || IsNfcCaptureValidation;
+        public bool UsesProductionNfc => IsNfcDeviceValidation || UsesCaptureSession;
         public MultiRoomProductionStage ProductionStage => productionStage;
         public MultiRoomNfcActionMethodService Nfc => nfc;
         public int NfcBridgeCount => gameObject.scene.GetRootGameObjects().Sum(root =>
             root.GetComponentsInChildren<MonoBehaviour>(true).Count(component => component != null && component.GetType().Name == "NfcBridge"));
         public MultiRoomActionVectorRecorder Vectors => vectors;
-        public int DeviceRepetitions => IsNfcCaptureValidation ? CaptureRepetitions : Mathf.Clamp(deviceTestRepetitions, 1, 4);
+        public int DeviceRepetitions => UsesCaptureSession ? CaptureRepetitions : Mathf.Clamp(deviceTestRepetitions, 1, 4);
         public int DeviceCompletedActions => deviceAction;
         public int DeviceTotalActions => deviceSchedule.Length;
         public bool DeviceRunning => deviceRunning;
-        public bool CanRegisterNfc => UsesProductionNfc && CanContinueFromConnection && nfc != null && !deviceRunning && (!IsNfcCaptureValidation || CaptureSession?.HasRecovery == false);
+        public bool CanRegisterNfc => UsesProductionNfc && CanContinueFromConnection && nfc != null && !deviceRunning && (!UsesCaptureSession || CaptureSession?.HasRecovery == false);
         public bool CanSaveNfc => CanRegisterNfc && nfc.Registry.Has(state.CurrentArea?.Id) && !nfc.RegistrationArmed && !replacementConfirmation;
-        public bool CanStartNfcTest => CanRegisterNfc && nfc.Available && nfc.Enabled && state.TargetCount > 0 && (IsNfcCaptureValidation ? state.TargetAreas : state.Areas).All(a => nfc.Registry.Has(a.Id));
+        public bool CanStartNfcTest => CanRegisterNfc && nfc.Available && nfc.Enabled && state.TargetCount > 0 && (UsesCaptureSession ? state.TargetAreas : state.Areas).All(a => nfc.Registry.Has(a.Id));
         public string NfcMessage => replacementConfirmation ? "Register again? Press Register again to confirm. Back cancels and preserves the assigned tag." :
             nfc == null ? "NFC unavailable" : !CanContinueFromConnection ? "Run the connection test before registration." :
             nfc.State == MultiRoomNfcState.Unavailable ? "NFC not supported on this device." :
@@ -122,12 +122,14 @@ namespace CamDetect.MultiRoomPrototype
         private void OpenExpectedNfcAction()
         {
             if (!deviceRunning || !CanContinueFromConnection || nfc == null) return;
+            if (IsNfcAnalyzedStudy && AdaptiveStudy?.State != AdaptiveStudyState.Ready) return;
             if (!nfc.Machine.WindowOpen && !nfc.OpenAction(state.ActiveArea.Id))
             { state.Screen = PrototypeScreen.Baseline; LogDevice("action_reset"); }
         }
         public void RetryNfcTag()
         {
             if (!UsesProductionNfc || !CanContinueFromConnection || !deviceRunning) return;
+            if (IsNfcAnalyzedStudy) { InvalidateAnalyzedAction("retry_requested"); return; }
             state.Screen = nfc.Machine.Active ? PrototypeScreen.ActionActive : PrototypeScreen.ActionReady;
             if (!nfc.Machine.WindowOpen) OpenExpectedNfcAction();
             DeviceChanged?.Invoke();
@@ -135,6 +137,7 @@ namespace CamDetect.MultiRoomPrototype
         private void HandleNfc(string result)
         {
             if (!UsesProductionNfc) return;
+            if (IsNfcAnalyzedStudy && HandleAnalyzedNfc(result)) return;
             if (IsNfcCaptureValidation && HandleCaptureNfc(result)) return;
             if (result == "reader_start_timeout" || result == "nfc_failed" || result == "nfc_disabled" || result == "nfc_unavailable")
             {
@@ -185,7 +188,8 @@ namespace CamDetect.MultiRoomPrototype
         private void AbortNfc(string reason)
         {
             if (!UsesProductionNfc) return;
-            if (IsNfcCaptureValidation && CaptureSession?.HasRecovery == true)
+            if (IsNfcAnalyzedStudy) AdaptiveStudy?.Interrupt(reason);
+            if (UsesCaptureSession && CaptureSession?.HasRecovery == true)
             { CaptureSession.Interrupt(reason); deviceRunning = false; state.Screen = PrototypeScreen.Readiness; }
             bool affected = deviceRunning || nfc?.State == MultiRoomNfcState.RegistrationArmed;
             CancelNfcOperation(reason == "connection_lost" ? MultiRoomNfcState.ConnectionLost : MultiRoomNfcState.Cancelled); state.ActionActive = false;
@@ -198,14 +202,15 @@ namespace CamDetect.MultiRoomPrototype
             AbortNfc("app_paused_during_action");
             InvalidateActivePreflight(false);
             ApplyPreflight(MultiRoomPreflightResult.ConnectionLost("Application paused; repeat preflight."), false);
-            state.Screen = IsNfcCaptureValidation && CaptureSession?.HasRecovery == true ? PrototypeScreen.Readiness : PrototypeScreen.Connection; DeviceChanged?.Invoke();
+            state.Screen = UsesCaptureSession && CaptureSession?.HasRecovery == true ? PrototypeScreen.Readiness : PrototypeScreen.Connection; DeviceChanged?.Invoke();
         }
         private void TickNfc()
         {
             if (!UsesProductionNfc || nfc == null) return;
             if (registrationContext != null && (state.Screen != PrototypeScreen.Registration || state.CurrentArea?.Id != registrationContext))
                 CancelNfcOperation();
-            if (IsNfcCaptureValidation) CaptureSession?.Tick(); else vectors.Tick(Time.realtimeSinceStartupAsDouble);
+            if (UsesCaptureSession) CaptureSession?.Tick(); else vectors.Tick(Time.realtimeSinceStartupAsDouble);
+            if (IsNfcAnalyzedStudy) TickAnalyzedStudy();
             if (Time.realtimeSinceStartupAsDouble >= nextNfcHealthCheck)
             { nextNfcHealthCheck = Time.realtimeSinceStartupAsDouble + 1; nfc.CheckReaderHealth(); }
         }
@@ -231,7 +236,7 @@ namespace CamDetect.MultiRoomPrototype
             Matrix4x4 previousMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
             var identity = MultiRoomBuildIdentity.Current;
-            string banner = RuntimeMode == MultiRoomRuntimeMode.Mock ? "MOCK PROTOTYPE" : IsNfcCaptureValidation ? "PRODUCTION \u00b7 NFC CAPTURE VALIDATION" : "PRODUCTION \u00b7 NFC VALIDATION";
+            string banner = RuntimeMode == MultiRoomRuntimeMode.Mock ? "MOCK PROTOTYPE" : IsNfcAnalyzedStudy ? "PRODUCTION \u00b7 NFC ANALYZED STUDY" : UsesCaptureSession ? "PRODUCTION \u00b7 NFC CAPTURE VALIDATION" : "PRODUCTION \u00b7 NFC VALIDATION";
             var bannerStyle = new GUIStyle(GUI.skin.button) { fontSize = 9, alignment = TextAnchor.MiddleCenter };
             if (GUI.Button(new Rect(0, 0, Screen.width / scale, 14), banner + " \u00b7 " + identity.build_id, bannerStyle)) diagnosticsOpen = !diagnosticsOpen;
             if (diagnosticsOpen)

@@ -262,6 +262,7 @@ namespace CamDetect.MultiRoomPrototype
         public void NavigateTo(PrototypeScreen screen)
         {
             EnsureInitialized();
+            if (IsNfcAnalyzedStudy && !AllowAnalyzedNavigation(screen)) return;
             if (IsNfcCaptureValidation && !AllowCaptureNavigation(screen)) return;
             if (UsesProductionNfc)
             {
@@ -298,6 +299,7 @@ namespace CamDetect.MultiRoomPrototype
         public bool TryStartPreviewSession(out string error)
         {
             EnsureInitialized();
+            if (IsNfcAnalyzedStudy) return StartAnalyzedStudy(out error);
             if (IsNfcCaptureValidation) return StartCaptureValidation(out error);
             if (UsesProductionNfc) return StartNfcTest(out error);
             if (RuntimeMode != MultiRoomRuntimeMode.Mock)
@@ -346,6 +348,7 @@ namespace CamDetect.MultiRoomPrototype
         public void ReportPreviewMistake()
         {
             EnsureInitialized();
+            if (IsNfcAnalyzedStudy) { InvalidateAnalyzedAction("mistake_reported"); return; }
             if (IsNfcCaptureValidation) { ReportCaptureMistake(); return; }
             if (UsesProductionNfc)
             {
@@ -360,7 +363,7 @@ namespace CamDetect.MultiRoomPrototype
         public void StopPreviewSession()
         {
             EnsureInitialized();
-            if (IsNfcCaptureValidation) { StopCaptureValidation(); return; }
+            if (UsesCaptureSession) { StopCaptureValidation(); return; }
             if (UsesProductionNfc)
             { CancelNfcOperation(); vectors.Stop(Time.realtimeSinceStartupAsDouble); deviceRunning = false; recoveryPending = false; LogDevice("device_test_stopped"); }
             if (RuntimeMode == MultiRoomRuntimeMode.Mock)
@@ -374,7 +377,7 @@ namespace CamDetect.MultiRoomPrototype
         public void ResetStudyState()
         {
             EnsureInitialized();
-            if (IsNfcCaptureValidation && CaptureSession?.HasRecovery == true) return;
+            if (UsesCaptureSession && CaptureSession?.HasRecovery == true) return;
             if (preflightRunning)
                 InvalidateActivePreflight(false);
             state.Reset();
@@ -465,7 +468,7 @@ namespace CamDetect.MultiRoomPrototype
 
         protected virtual IMultiRoomActionMethodService CreateDefaultActionService(PrototypeActionMethod method) => new MultiRoomUnavailableActionMethodService();
         protected virtual IMultiRoomConnectionService CreateMockConnectionService() => new MultiRoomUnavailableConnectionService();
-        protected virtual IMultiRoomSessionService CreateSessionService() => IsNfcCaptureValidation && productionSessionService is IMultiRoomCaptureSessionService capture ? capture : new MultiRoomUnavailableSessionService();
+        protected virtual IMultiRoomSessionService CreateSessionService() => UsesCaptureSession && productionSessionService is IMultiRoomCaptureSessionService capture ? capture : new MultiRoomUnavailableSessionService();
 
         private void DeactivateProductionProviderIfNeeded()
         {
@@ -500,6 +503,8 @@ namespace CamDetect.MultiRoomPrototype
         private void ApplyPreflight(MultiRoomPreflightResult result, bool interruptCapture = true)
         {
             latestPreflight = result ?? MultiRoomPreflightResult.NotChecked();
+            if (IsNfcAnalyzedStudy && latestPreflight.CanContinue && !AnalyzedStudySupported)
+                latestPreflight = FailedResult("Analyzed study support unavailable on detector.", "ANALYZED_STUDY_REQUIRED");
             if (IsNfcCaptureValidation && latestPreflight.CanContinue && !CaptureOnly)
                 latestPreflight = FailedResult("Capture-only detector mode is required. Check the Raspberry Pi gateway.", "CAPTURE_ONLY_REQUIRED");
             if (latestPreflight.State != MultiRoomPreflightState.Checking)
@@ -509,7 +514,7 @@ namespace CamDetect.MultiRoomPrototype
             {
                 if (interruptCapture) AbortNfc("connection_lost");
                 if (state.Screen != PrototypeScreen.Welcome && state.Screen != PrototypeScreen.Method)
-                    state.Screen = IsNfcCaptureValidation && CaptureSession?.HasRecovery == true ? PrototypeScreen.Readiness : PrototypeScreen.Connection;
+                    state.Screen = UsesCaptureSession && CaptureSession?.HasRecovery == true ? PrototypeScreen.Readiness : PrototypeScreen.Connection;
             }
             PreflightChanged?.Invoke(latestPreflight);
         }

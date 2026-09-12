@@ -9,7 +9,6 @@ Library: E:\Researches\SP\hiddenCamera\camdect-work\CamDetectMobile\Temp\BurstOu
 --target-framework=NetFramework
 --generate-link-xml=Temp\burst.link.xml
 --temp-folder=E:\Researches\SP\hiddenCamera\camdect-work\CamDetectMobile\Temp\Burst
---debug=Full
 --key-folder=E:/UnityVersions/2022.3.37f1/Editor/Data/PlaybackEngines/AndroidPlayer
 --decode-folder=E:\Researches\SP\hiddenCamera\camdect-work\CamDetectMobile\Library\Burst
 --output=E:\Researches\SP\hiddenCamera\camdect-work\CamDetectMobile\Temp\BurstOutput\tempburstlibs\arm64-v8a\lib_burst_generated

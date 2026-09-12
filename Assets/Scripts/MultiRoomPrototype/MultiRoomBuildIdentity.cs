@@ -14,11 +14,70 @@ namespace CamDetect.MultiRoomPrototype
         public string scene;
         public string mode;
         public string stage;
+        public bool checkpoints;
+        public string build_profile;
+        public bool analyzed_study;
+        public string analysis_profile;
+        public int analysis_version;
+        public string schedule_profile;
+        public int[] phase_intervals_seconds;
+        public int cooldown_seconds;
+        public int valid_actions_per_roi;
+        public int end_padding_seconds;
+        public int post_action_delay_seconds;
         public string application_id;
         public string version_name;
         public int version_code;
         public string apk_path;
         public string built_utc;
+        public string source_fingerprint;
+        public string source_manifest_sha256;
+        public string compatible_server_head;
+        public string compatible_server_fingerprint;
+        public int checkpoint_timing_version;
+    }
+
+    /// <summary>Attested adaptive-study contract; the checkpoint smoke profile stays separate.</summary>
+    public static class MultiRoomAnalyzedStudyBuildProfile
+    {
+        public const string AnalysisProfile = "adaptive_round_phase_v1";
+        public const int AnalysisVersion = 2;
+        public const string ScheduleProfile = "adaptive-30-60-120-240-v1";
+        public const int CooldownSeconds = 300;
+        public const int ValidActionsPerRoi = 4;
+        public const int EndPaddingSeconds = 10;
+        public const int PostActionDelaySeconds = 10;
+        public const string BuildProfile = "stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10";
+
+        public static void Apply(MultiRoomBuildIdentityData identity)
+        {
+            if (identity == null) throw new ArgumentNullException(nameof(identity));
+            identity.mode = "Production";
+            identity.stage = "NfcAnalyzedStudy";
+            identity.checkpoints = true;
+            identity.analyzed_study = true;
+            identity.analysis_profile = AnalysisProfile;
+            identity.analysis_version = AnalysisVersion;
+            identity.checkpoint_timing_version = 1;
+            identity.schedule_profile = ScheduleProfile;
+            identity.phase_intervals_seconds = new[] { 30, 60, 120, 240 };
+            identity.cooldown_seconds = CooldownSeconds;
+            identity.valid_actions_per_roi = ValidActionsPerRoi;
+            identity.end_padding_seconds = EndPaddingSeconds;
+            identity.post_action_delay_seconds = PostActionDelaySeconds;
+            identity.build_profile = BuildProfile;
+        }
+
+        public static bool Matches(MultiRoomBuildIdentityData identity)
+        {
+            return identity != null && identity.mode == "Production" && identity.stage == "NfcAnalyzedStudy" &&
+                identity.checkpoints && identity.analyzed_study && identity.analysis_profile == AnalysisProfile &&
+                identity.analysis_version == AnalysisVersion && identity.checkpoint_timing_version == 1 && identity.schedule_profile == ScheduleProfile &&
+                identity.phase_intervals_seconds != null && identity.phase_intervals_seconds.SequenceEqual(new[] { 30, 60, 120, 240 }) &&
+                identity.cooldown_seconds == CooldownSeconds && identity.valid_actions_per_roi == ValidActionsPerRoi &&
+                identity.end_padding_seconds == EndPaddingSeconds && identity.post_action_delay_seconds == PostActionDelaySeconds &&
+                identity.build_profile == BuildProfile;
+        }
     }
 
     [DisallowMultipleComponent]

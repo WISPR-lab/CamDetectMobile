@@ -19,13 +19,14 @@ namespace CamDetect.MultiRoomPrototype
         private void BindNfcDeviceView()
         {
             PrototypeScreen screen = state.Screen;
+            bool localDeviceTest = coordinator.IsNfcDeviceValidation;
             foreach (TMP_Text label in screenLookup[screen].GetComponentsInChildren<TMP_Text>(true))
-                if (label.text == "v1 prototype") label.text = "NFC device validation";
+                if (label.text == "v1 prototype") label.text = localDeviceTest ? "NFC device validation" : "NFC capture validation";
             if (nfcRecoveryStop != null) nfcRecoveryStop.gameObject.SetActive(screen == PrototypeScreen.WrongTag);
             header.BadgeText.text = "NFC DEVICE TEST";
             if (IsLiveScreen(screen))
             {
-                header.StepText.text = $"Action {Math.Min(coordinator.DeviceCompletedActions + 1, coordinator.DeviceTotalActions)} of {coordinator.DeviceTotalActions}";
+                header.StepText.text = $"ACTION {Math.Min(coordinator.DeviceCompletedActions + 1, coordinator.DeviceTotalActions)} OF {coordinator.DeviceTotalActions}";
                 header.ProgressFill.anchorMax = new Vector2(coordinator.DeviceTotalActions == 0 ? 0 :
                     (float)coordinator.DeviceCompletedActions / coordinator.DeviceTotalActions, 1);
             }
@@ -37,6 +38,7 @@ namespace CamDetect.MultiRoomPrototype
             switch (screen)
             {
                 case PrototypeScreen.Welcome:
+                    if (!localDeviceTest) break;
                     SetText(screen, "body", "Register space tags and validate action timing locally. No network capture or analysis will start.");
                     foreach (TMP_Text text in screenLookup[screen].GetComponentsInChildren<TMP_Text>(true))
                     {
@@ -66,10 +68,12 @@ namespace CamDetect.MultiRoomPrototype
                     Primary("Save & next", SaveAreaAndContinue, coordinator.CanSaveNfc);
                     break;
                 case PrototypeScreen.Groups:
+                    if (!localDeviceTest) break;
                     SetText(screen, "detail", string.Join("\n", state.TargetAreas.GroupBy(a => a.Group).Select(g =>
                         $"ROUND {g.Key}  {string.Join(" | ", g.Select(a => a.Name))}\n{g.Count() * coordinator.DeviceRepetitions} local actions")));
                     break;
                 case PrototypeScreen.Readiness:
+                    if (!localDeviceTest) break;
                     SetText(screen, "title", "Ready for NFC device validation");
                     SetText(screen, "body", "This development test validates tag registration and action timing locally. Network capture and detection analysis will not start.");
                     SetText(screen, "detail", $"{(coordinator.CanContinueFromConnection ? "OK" : "WAIT")}  Raspberry Pi connection ready\nDetection service reached: {coordinator.CanContinueFromConnection}\nCapture remains stopped: {coordinator.CanContinueFromConnection}\nNFC available/enabled: {coordinator.Nfc?.Available}/{coordinator.Nfc?.Enabled}\nSpace tags registered: {coordinator.Nfc?.Registry.Count}/{state.Areas.Count}\nTarget channel map prepared: {state.TargetCount} targets");
@@ -110,6 +114,7 @@ namespace CamDetect.MultiRoomPrototype
                     Primary("Stop device test", StopSessionEarly);
                     break;
                 case PrototypeScreen.Complete:
+                    if (!localDeviceTest) break;
                     SetText(screen, "eyebrow", "LOCAL TEST COMPLETE");
                     SetText(screen, "title", sessionStoppedEarly ? "NFC device test stopped" : "NFC device validation completed");
                     SetText(screen, "body", "No server session, capture, upload, or analysis occurred. No detection result was produced.");

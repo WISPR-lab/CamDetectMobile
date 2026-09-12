@@ -41,18 +41,19 @@ namespace CamDetect.MultiRoomPrototype.NfcPlayTests
 
         [UnitySetUp] public IEnumerator Setup()
         {
-#if UNITY_EDITOR
-            yield return UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode(
-                "Assets/Scenes/MultiRoomStudy.unity", new LoadSceneParameters(LoadSceneMode.Single));
-#else
-            yield return SceneManager.LoadSceneAsync("MultiRoomStudy");
-#endif
+            yield return LoadScene("MultiRoomStudy");
             yield return null;
             presenter = UnityEngine.Object.FindObjectOfType<MultiRoomPrototypeController>();
             coordinator = UnityEngine.Object.FindObjectOfType<MultiRoomStudyCoordinator>();
             input = new FakeNfcTagInput(); connection = new FakeProductionConnection(); session = new SessionSpy(); logger = new InMemoryStudyEventLogger();
+            // The authored scene defaults to capture/checkpoints. This fixture tests
+            // the separate local NFC stage, so select it before rebinding services.
+            typeof(MultiRoomFlowControllerCore).GetField("productionStage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .SetValue(coordinator, MultiRoomProductionStage.NfcDeviceValidation);
             coordinator.ConfigureForTests(MultiRoomRuntimeMode.Production, connection, session, logger: logger, authoritativeState: presenter.State);
             coordinator.ConfigureNfcForTests(input);
+            Assert.IsTrue(coordinator.IsNfcDeviceValidation);
+            Assert.IsEmpty(coordinator.ConfigurationError);
             State.ConfigureSpaces(2); coordinator.SyncNfcRegistry(true);
             yield return null;
         }
@@ -61,9 +62,19 @@ namespace CamDetect.MultiRoomPrototype.NfcPlayTests
         {
             // Every scenario asserts the forbidden session/capture boundary, including stop and recovery.
             Assert.AreEqual(0, session.Calls);
-            yield return SceneManager.LoadSceneAsync("MultiRoomPrototype");
+            yield return LoadScene("MultiRoomPrototype");
             yield return null;
             Assert.AreEqual(0, input.Listeners);
+        }
+
+        private static IEnumerator LoadScene(string scene)
+        {
+#if UNITY_EDITOR
+            yield return UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode(
+                "Assets/Scenes/" + scene + ".unity", new LoadSceneParameters(LoadSceneMode.Single));
+#else
+            yield return SceneManager.LoadSceneAsync(scene);
+#endif
         }
 
         private void Preflight()
@@ -143,7 +154,7 @@ namespace CamDetect.MultiRoomPrototype.NfcPlayTests
         }
         [UnityTest] public IEnumerator MockModeNeverSubscribesToRealInput()
         {
-            yield return SceneManager.LoadSceneAsync("MultiRoomPrototype"); yield return null;
+            yield return LoadScene("MultiRoomPrototype"); yield return null;
             var mock = UnityEngine.Object.FindObjectOfType<MultiRoomMockFlowController>();
             Assert.IsNotNull(mock); Assert.IsNull(UnityEngine.Object.FindObjectOfType<MultiRoomStudyCoordinator>());
             var unused = new FakeNfcTagInput(); mock.ConfigureNfcForTests(unused);
@@ -158,7 +169,7 @@ namespace CamDetect.MultiRoomPrototype.NfcPlayTests
             Assert.AreEqual(1, behaviours.Count(b => b is IMultiRoomNfcProvider)); yield return null;
         }
         [UnityTest] public IEnumerator ReloadRemovesOldListenersAndPrototypeStaysMock()
-        { Start(); yield return SceneManager.LoadSceneAsync("MultiRoomPrototype"); yield return null; Assert.AreEqual(0, input.Listeners); Assert.IsTrue(UnityEngine.Object.FindObjectOfType<MultiRoomMockFlowController>().IsModeLockedToMock); Assert.IsNull(UnityEngine.Object.FindObjectOfType<MultiRoomStudyCoordinator>()); }
+        { Start(); yield return LoadScene("MultiRoomPrototype"); yield return null; Assert.AreEqual(0, input.Listeners); Assert.IsTrue(UnityEngine.Object.FindObjectOfType<MultiRoomMockFlowController>().IsModeLockedToMock); Assert.IsNull(UnityEngine.Object.FindObjectOfType<MultiRoomStudyCoordinator>()); }
         [UnityTest] public IEnumerator EventsHaveUniqueIdsDeterministicEdgesAndVectorSnapshots()
         {
             Start(); input.Scan("AABB"); yield return new WaitForSecondsRealtime(0.8f); input.Scan("AABB");

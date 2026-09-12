@@ -32397,6 +32397,7 @@ GameObject:
   - component: {fileID: 1006991734}
   - component: {fileID: 1006991733}
   - component: {fileID: 1006991732}
+  - component: {fileID: 2100000005}
   m_Layer: 0
   m_Name: ProductionServices
   m_TagString: Untagged
@@ -64365,9 +64366,12 @@ MonoBehaviour:
   runtimeMode: 1
   lockRuntimeModeToMock: 0
   productionConnectionService: {fileID: 1006991732}
-  productionStage: 1
+  productionStage: 2
   deviceTestRepetitions: 1
   productionNfcService: {fileID: 2100000004}
+  productionSessionService: {fileID: 2100000005}
+  captureValidationRepetitions: 4
+  allowCaptureRepetitionOverride: 0
   enableDevelopmentDiagnostics: 0
   preflightTimeoutSeconds: 45
 --- !u!1 &2002087339
@@ -69533,3 +69537,16 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   bridge: {fileID: 2100000003}
+--- !u!114 &2100000005
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1006991730}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: dcc70aa570e14f3b8f19d64af821c19f, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  serverClient: {fileID: 1006991733}

@@ -257,7 +257,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [Test]
         public void BuildSettingsPreserveExistingOrderAndAppendDisabledStudyScene()
         {
-            EditorBuildSettingsScene[] scenes = EditorBuildSettings.scenes;
+            EditorBuildSettingsScene[] originalScenes = EditorBuildSettings.scenes;
+            string settingsPath = AssetAbsolutePath("ProjectSettings/EditorBuildSettings.asset");
+            byte[] originalBytes = File.ReadAllBytes(settingsPath);
             string[] expectedPaths =
             {
                 PrototypeScenePath,
@@ -266,7 +268,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 "Assets/Scenes/BluetoothRfcommDebug.unity",
                 StudyScenePath
             };
-            bool[] expectedEnabled = { true, false, false, false, false };
+            bool[] expectedEnabled = { true, false, true, false, false };
             string[] frozenGuids =
             {
                 "f436ade125c947f8ada0625836bc8154",
@@ -275,12 +277,44 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 "505df8f214d1edc43ae8ce10aac89cf3"
             };
 
-            Assert.AreEqual(expectedPaths.Length, scenes.Length,
-                "MultiRoomStudy must be appended once without removing or reordering existing build scenes.");
-            for (int index = 0; index < expectedPaths.Length; index++)
+            Type builder = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("MultiRoomStudySceneBuilder"))
+                .First(type => type != null);
+            MethodInfo append = builder.GetMethod("AppendDisabledBuildScene", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.IsNotNull(append);
+            try
             {
-                Assert.AreEqual(expectedPaths[index], scenes[index].path, $"Build scene path at index {index}");
-                Assert.AreEqual(expectedEnabled[index], scenes[index].enabled, $"Build scene enabled flag at index {index}");
+                // Exercise the builder against an isolated fixture; participant
+                // and developer build choices are not repository invariants.
+                EditorBuildSettings.scenes = expectedPaths.Take(expectedPaths.Length - 1)
+                    .Select((path, index) => new EditorBuildSettingsScene(path, expectedEnabled[index])).ToArray();
+                append.Invoke(null, null);
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    EditorBuildSettingsScene[] scenes = EditorBuildSettings.scenes;
+                    Assert.AreEqual(expectedPaths.Length, scenes.Length,
+                        "MultiRoomStudy must be appended once without removing or reordering existing build scenes.");
+                    for (int index = 0; index < expectedPaths.Length; index++)
+                    {
+                        Assert.AreEqual(expectedPaths[index], scenes[index].path, $"Build scene path at index {index}");
+                        Assert.AreEqual(expectedEnabled[index], scenes[index].enabled, $"Build scene enabled flag at index {index}");
+                    }
+                    if (pass == 0)
+                    {
+                        // An already-present Study scene keeps its index and is
+                        // disabled without changing any other scene's flags.
+                        scenes[scenes.Length - 1] = new EditorBuildSettingsScene(StudyScenePath, true);
+                        EditorBuildSettings.scenes = scenes;
+                        append.Invoke(null, null);
+                    }
+                }
+            }
+            finally
+            {
+                // Restore both Unity's in-memory selection and the exact user
+                // file, including unrelated settings and original formatting.
+                EditorBuildSettings.scenes = originalScenes;
+                File.WriteAllBytes(settingsPath, originalBytes);
             }
 
             for (int index = 0; index < frozenGuids.Length; index++)

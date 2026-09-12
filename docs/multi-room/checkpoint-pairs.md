@@ -9,21 +9,21 @@ acknowledged action/event uploads. It does not call analysis or results operatio
 only after its first four-action phase; action 4 schedules phase-end work after
 `endPadding`. `AfterActionCheckCoroutine` uses `postActionAlgoDelay`.
 
-The multi-room mapping is one **graph-assigned target group/round = one phase**.
-Targets remain ordered by group then stable space ID. Each target performs its
-configured `CaptureRepetitions` consecutive actions. The block size is therefore
-the number of targets in that group times its repetition count, rather than a
-hard-coded four. Transit/safe spaces have no actions in that schedule.
+Production uses **four actions per target**, independently of graph group size.
+`MultiRoomProductionStudySchedule.DefaultActionsPerTarget` is 4. Targets remain
+ordered by group then stable space ID, with repetitions 1 through 4 completed
+consecutively before the next target. Transit/safe spaces have no actions.
 
-* In the first target group, only completion of its final action schedules work:
-  `phase_end`, after configured `endPadding` (default 10 seconds).
-* In later target groups, each nonfinal action schedules `post_action`, after
-  configured `postActionAlgoDelay` (default 10 seconds); the group's last action
-  schedules `phase_end` after `endPadding`.
+* Global completed target actions 1, 2 and 3 do not schedule a checkpoint.
+* Global action 4 schedules `cp_0001`, type `phase_end`, after configured
+  `endPadding` (default 10 seconds).
+* Every global target action after 4, including the final action, schedules
+  `post_action` after configured `postActionAlgoDelay` (default 10 seconds).
+* Graph grouping determines target order only; transitions do not affect eligibility.
 * Round is the existing 1-based group index; repetition is 1-based within the
   current target; action index is the existing 1-based session schedule index.
-* The completed action's context is frozen when scheduled. Due checkpoints are
-  ordered by due time; a later NFC action cannot cancel a pending checkpoint.
+* The completed action's context is frozen when scheduled. The next target action
+  waits for the eligible checkpoint's acknowledgement before it becomes available.
 * The coordinator's two serialized delays and TimerManager's corresponding
   serialized delays use `StudyCheckpointTiming` shared defaults. TimerManager is
   neither instantiated nor reused by the multi-room flow.
@@ -71,8 +71,10 @@ calibration is reused across cumulative checkpoints. The reported uncertainty is
 `ceil(RTT / 2) + 50 ms`, at most half of one sample bin. Local clock jumps and
 sampling gaps abort capture. Missing calibration fails closed.
 
-For a first group containing `space_01` and `space_02`, one repetition each, with
-transit `space_03`, completing action 2 schedules `cp_0001/phase_end`. The server
+For targets `space_01` and `space_02` plus transit `space_03`, production schedules
+eight target actions: four in space 1 followed by four in space 2. Actions 4–8
+produce five checkpoints; action 4 is `phase_end`, actions 5–8 are `post_action`.
+The final checkpoint is acknowledged before normal capture stop. The server
 creates one shared network artifact and two scalar action artifacts. Each target
 references that same network path; the transit remains metadata only. These are
 DERIVED inputs under `data/multiroom_v2/artifacts/<session>/checkpoints/cp_0001/`;

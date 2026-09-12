@@ -7,57 +7,75 @@ namespace CamDetect.MultiRoomPrototype
     public abstract partial class MultiRoomFlowControllerCore
     {
         [SerializeField] private MonoBehaviour productionSessionService;
-        [SerializeField, Range(1, 4)] private int captureValidationRepetitions = 1;
+        [SerializeField, Range(1, 4)] private int captureValidationRepetitions = MultiRoomProductionStudySchedule.DefaultActionsPerTarget;
+        [SerializeField] private bool allowCaptureRepetitionOverride;
         [SerializeField, Min(0)] private float endPadding = StudyCheckpointTiming.PhaseEndDelaySeconds;
         [SerializeField, Min(0)] private float postActionAlgoDelay = StudyCheckpointTiming.PostActionDelaySeconds;
         private MultiRoomCaptureSession captureSession;
         private string captureDetectedSpace, captureTransitSpace;
+        private bool checkpointAdvancePending;
         public bool IsNfcCaptureValidation => RuntimeMode == MultiRoomRuntimeMode.Production && productionStage == MultiRoomProductionStage.NfcSessionCaptureValidation;
         public MultiRoomCaptureSession CaptureSession => captureSession;
         public MonoBehaviour ProductionSessionService => productionSessionService;
-        public int CaptureRepetitions => Mathf.Clamp(captureValidationRepetitions, 1, 4);
+        public bool CaptureRepetitionOverrideActive => (Application.isEditor || Debug.isDebugBuild) && allowCaptureRepetitionOverride &&
+            captureValidationRepetitions != MultiRoomProductionStudySchedule.DefaultActionsPerTarget;
+        public int CaptureRepetitions => CaptureRepetitionOverrideActive ? Mathf.Clamp(captureValidationRepetitions, 1, 4) : MultiRoomProductionStudySchedule.DefaultActionsPerTarget;
+        public bool CheckpointSchedulingEnabled => UsesCaptureSession;
         public bool CaptureV2Supported => (productionConnectionService as IMultiRoomPreflightDiagnostics)?.Evidence.ProtocolV2Supported == true;
+        public bool CaptureCheckpointsSupported => (productionConnectionService as IMultiRoomPreflightDiagnostics)?.Evidence.CheckpointsSupported == true;
         public bool CaptureWithoutAnalysisSupported => (productionConnectionService as IMultiRoomPreflightDiagnostics)?.Evidence.CaptureWithoutAnalysisSupported == true;
         public bool CaptureOnly => (productionConnectionService as IMultiRoomPreflightDiagnostics)?.Evidence.CaptureOnly == true;
-        public bool CanStartCapture => IsNfcCaptureValidation && CanStartNfcTest && CaptureV2Supported && CaptureWithoutAnalysisSupported && CaptureOnly && !state.ActionActive && CaptureSession != null && !CaptureSession.HasRecovery;
+        public bool CanStartCapture => IsNfcCaptureValidation && CanStartNfcTest && CaptureV2Supported && CaptureCheckpointsSupported && CaptureWithoutAnalysisSupported && CaptureOnly && !state.ActionActive && CaptureSession != null && !CaptureSession.HasRecovery;
         public string DetectedNfcSpaceId => IsNfcCaptureValidation && state.Screen == PrototypeScreen.WrongTag ? captureDetectedSpace : nfc?.Machine.DetectedId;
 
-        public void ConfigureCaptureValidation(MonoBehaviour service, int repetitions = 1)
+        public void ConfigureCaptureValidation(MonoBehaviour service, int repetitions = MultiRoomProductionStudySchedule.DefaultActionsPerTarget)
         {
             if (RuntimeMode != MultiRoomRuntimeMode.Production) throw new InvalidOperationException("CAPTURE_REQUIRES_PRODUCTION");
             productionStage = MultiRoomProductionStage.NfcSessionCaptureValidation;
             productionSessionService = service; captureValidationRepetitions = Mathf.Clamp(repetitions, 1, 4);
+            allowCaptureRepetitionOverride = captureValidationRepetitions != MultiRoomProductionStudySchedule.DefaultActionsPerTarget;
             if (initialized) { sessionService = CreateSessionService(); BindCaptureService(); }
         }
         private void BindCaptureService()
         {
-            if (!IsNfcCaptureValidation) return;
+            if (!UsesCaptureSession) return;
             if (captureSession != null) captureSession.Changed -= HandleCaptureState;
             if (!(sessionService is IMultiRoomCaptureSessionService service)) { configurationError = "Missing production capture session service."; return; }
             captureSession = service.Session;
             captureSession.Changed += HandleCaptureState;
+            if (IsNfcAnalyzedStudy) BindAnalyzedCapture();
             if (captureSession.HasRecovery) state.Screen = PrototypeScreen.Readiness;
         }
         private bool StartCaptureValidation(out string error)
         {
             SyncNfcRegistry();
-            if (!CanStartCapture) { error = "Pass real v2 preflight and register every selected target tag before starting."; return false; }
+            if (!CanStartCapture) { error = !CaptureCheckpointsSupported ? "Checkpoint support unavailable on detector." : "Pass real v2 preflight and register every selected target tag before starting."; return false; }
             if (!state.TryBuildGroups(out error)) return false;
-            deviceSchedule = state.TargetAreas.OrderBy(a => a.Group).ThenBy(a => a.Id, StringComparer.Ordinal)
-                .SelectMany(a => Enumerable.Repeat(a.Id, CaptureRepetitions)).ToArray();
-            deviceAction = 0; captureDetectedSpace = captureTransitSpace = null;
+            deviceSchedule = MultiRoomProductionStudySchedule.TargetOrder(state, CaptureRepetitions);
+            deviceAction = 0; checkpointAdvancePending = false; captureDetectedSpace = captureTransitSpace = null;
             CancelNfcOperation();
             captureSession.ConfigureCheckpointTiming(endPadding, postActionAlgoDelay);
             if (!captureSession.TryStart(state, CaptureRepetitions, MultiRoomBuildIdentity.Current.build_id, MultiRoomBuildIdentity.Current.git_commit)) { error = "Session startup is unavailable."; return false; }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            Debug.Log($"[MultiRoomSchedule] targets={state.TargetCount} repetitions_per_target={CaptureRepetitions} total_actions={deviceSchedule.Length} expected_checkpoints={MultiRoomProductionStudySchedule.ExpectedCheckpointCount(deviceSchedule.Length)}", this);
+#endif
             error = ""; DeviceChanged?.Invoke(); return true;
         }
         private void HandleCaptureState()
         {
+            if (IsNfcAnalyzedStudy) { HandleAnalyzedCaptureState(); return; }
             if (!IsNfcCaptureValidation) return;
-            if (captureSession.Phase == CapturePhase.Active && !deviceRunning && !captureSession.IsCompleting)
-            { deviceRunning = true; recoveryPending = false; ApplyCaptureProgress(PrototypeScreen.Baseline); }
+            if (captureSession.IsActive && checkpointAdvancePending && captureSession.CheckpointPending)
+            { deviceRunning = false; state.ActionActive = false; state.Screen = PrototypeScreen.Readiness; }
+            else if (captureSession.Phase == CapturePhase.Active && !deviceRunning && !captureSession.IsCompleting)
+            { checkpointAdvancePending = false; deviceRunning = true; recoveryPending = false; ApplyCaptureProgress(PrototypeScreen.Baseline); }
             else if (captureSession.Phase == CapturePhase.Completed || captureSession.Phase == CapturePhase.Aborted)
-            { deviceRunning = false; state.ActionActive = false; state.Screen = PrototypeScreen.Complete; }
+            {
+                deviceRunning = false; state.ActionActive = false;
+                if (string.IsNullOrWhiteSpace(captureSession.ServerSessionId))
+                { configurationError = "Capture completion requires a server session. Return to readiness and retry."; state.Screen = PrototypeScreen.Readiness; }
+                else state.Screen = PrototypeScreen.Complete;
+            }
             else if (captureSession.Phase != CapturePhase.Active || captureSession.IsCompleting)
             {
                 deviceRunning = false; state.ActionActive = false;
@@ -76,7 +94,9 @@ namespace CamDetect.MultiRoomPrototype
         { captureSession?.SetContext(state.CurrentRound, state.CurrentRepetition, deviceAction + 1, state.MistakeCount, state.ActiveArea?.Id, nfc?.Machine.DetectedId); }
         private bool HandleCaptureNfc(string result)
         {
-            if (!deviceRunning || captureSession == null) return false;
+            // Stale action callbacks during startup, checkpoint waits, or cleanup
+            // must never fall through into the local device-validation completion path.
+            if (!deviceRunning || captureSession == null) return result == "action_started" || result == "action_finished";
             CaptureContext();
             if (result == "action_started")
             {
@@ -86,18 +106,23 @@ namespace CamDetect.MultiRoomPrototype
             }
             else if (result == "action_finished")
             {
-                // A legacy phase maps to a graph-assigned target group (round): all
-                // target spaces in that group, each with its configured repetitions.
-                // First block: only its final completion. Later blocks: every action.
-                bool phaseEnd = deviceAction + 1 == deviceSchedule.Length ||
-                    state.FindArea(deviceSchedule[deviceAction + 1]).Group != state.CurrentRound;
-                bool firstPhase = state.CurrentRound == state.FindArea(deviceSchedule[0]).Group;
-                string checkpointType = phaseEnd ? "phase_end" : firstPhase ? null : "post_action";
-                captureSession.SetActive(null); captureSession.Observe(result); captureSession.ActionCompleted(checkpointType);
+                // Only successful target exits increment the global action ordinal.
+                // Groups retain their target order but never determine eligibility.
+                string checkpointType = MultiRoomProductionStudySchedule.CheckpointType(deviceAction + 1);
+                captureSession.SetActive(null); captureSession.Observe(result); captureSession.ActionCompleted();
                 if (!captureSession.IsActive) return true;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                float delay = checkpointType == "phase_end" ? endPadding : checkpointType == "post_action" ? postActionAlgoDelay : 0;
+                Debug.Log($"[MultiRoomSchedule] completed_action={deviceAction + 1}/{deviceSchedule.Length} space_id={state.ActiveArea.Id} repetition={state.CurrentRepetition}/{CaptureRepetitions} checkpoint_due={(checkpointType != null ? "true" : "false")} delay={delay.ToString(System.Globalization.CultureInfo.InvariantCulture)}", this);
+#endif
                 state.ActionActive = false; deviceAction++;
                 if (deviceAction == deviceSchedule.Length)
                 { deviceRunning = false; captureSession.Finish(false); }
+                else if (captureSession.CheckpointPending)
+                {
+                    checkpointAdvancePending = true; deviceRunning = false;
+                    CancelNfcOperation(); state.Screen = PrototypeScreen.Readiness;
+                }
                 else ApplyCaptureProgress(PrototypeScreen.Baseline);
             }
             else if (result == "wrong_registered_tag" || result == "unknown_tag")
@@ -134,7 +159,13 @@ namespace CamDetect.MultiRoomPrototype
         public void AbortCaptureRecovery() { captureSession?.Recover(true); RefreshPresentation(); }
         private bool AllowCaptureNavigation(PrototypeScreen destination)
         {
+            if (destination == PrototypeScreen.Complete && string.IsNullOrWhiteSpace(captureSession?.ServerSessionId))
+            {
+                configurationError = "Capture completion requires a server session. Return to readiness and retry.";
+                state.Screen = PrototypeScreen.Readiness; DeviceChanged?.Invoke(); return false;
+            }
             if (captureSession == null || !captureSession.HasRecovery) return true;
+            if (checkpointAdvancePending || captureSession.CheckpointPending) return false;
             if (captureSession.IsActive && !captureSession.IsCompleting && (destination == PrototypeScreen.Baseline || destination == PrototypeScreen.ActionReady || destination == PrototypeScreen.ActionActive || destination == PrototypeScreen.WrongTag)) return true;
             return false;
         }

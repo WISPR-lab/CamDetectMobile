@@ -146,6 +146,54 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsTrue(Components<Button>().All(b => !b.interactable));
         }
 
+        [TestCase("LOCAL TEST COMPLETE")]
+        [TestCase("NFC device validation completed")]
+        [TestCase("No server session, capture, upload, or analysis occurred.")]
+        [TestCase("Results remain in memory only.")]
+        public void CaptureStageRejectsLocalCompletionCopy(string text)
+        {
+            Open(); Assert.IsTrue(coordinator.IsNfcCaptureValidation);
+            presenter.Footer.PrimaryLabel.text = text;
+            typeof(MultiRoomFlowControllerCore).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(coordinator, null);
+            Assert.AreEqual("PROD_CAPTURE_PARTICIPANT_TEXT", coordinator.IntegrityCode);
+            Assert.IsFalse(coordinator.CanAcceptCommands);
+        }
+
+        [TestCase(false)] [TestCase(true)]
+        public void CheckpointBuildCannotBootOrSwitchToLocalDeviceStage(bool afterBoot)
+        {
+            Open(afterBoot);
+            var identity = coordinator.gameObject.AddComponent<MultiRoomBuildIdentity>();
+            identity.ConfigureForBuild(new MultiRoomBuildIdentityData
+            {
+                build_id = "checkpoint-test", scene = "MultiRoomStudy", mode = "Production",
+                stage = "NfcSessionCaptureValidation", checkpoints = true
+            });
+            typeof(MultiRoomFlowControllerCore).GetField("productionStage", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(coordinator, MultiRoomProductionStage.NfcDeviceValidation);
+            if (afterBoot)
+            {
+                Assert.IsFalse(coordinator.CanAcceptCommands, "The stage mutation must immediately close the command gate.");
+                typeof(MultiRoomFlowControllerCore).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(coordinator, null);
+            }
+            else coordinator.InitializeCommandFlow();
+            Assert.AreEqual("PROD_CHECKPOINT_STAGE", coordinator.IntegrityCode);
+            Assert.IsFalse(coordinator.CanAcceptCommands);
+        }
+
+        [Test] public void CheckpointBuildIdentityAcceptsOnlyCaptureStageWithScheduling()
+        {
+            Open(false);
+            coordinator.gameObject.AddComponent<MultiRoomBuildIdentity>().ConfigureForBuild(new MultiRoomBuildIdentityData
+            {
+                build_id = "checkpoint-test", scene = "MultiRoomStudy", mode = "Production",
+                stage = "NfcSessionCaptureValidation", checkpoints = true
+            });
+            coordinator.InitializeCommandFlow();
+            Assert.IsTrue(coordinator.CanAcceptCommands, coordinator.IntegrityCode);
+            Assert.IsTrue(coordinator.IsNfcCaptureValidation); Assert.IsTrue(coordinator.CheckpointSchedulingEnabled);
+        }
+
         private sealed class SecondSink : IMultiRoomUiCommandSink
         {
             public bool CanAcceptCommands => true;

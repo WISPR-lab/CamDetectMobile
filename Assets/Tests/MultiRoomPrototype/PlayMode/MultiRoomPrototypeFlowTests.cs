@@ -436,7 +436,14 @@ namespace CamDetect.MultiRoomPrototype.Tests
 
         private static IEnumerator LoadPrototype()
         {
-            SceneManager.LoadScene("MultiRoomPrototype", LoadSceneMode.Single);
+#if UNITY_EDITOR
+            // Mock scene tests load the asset explicitly; production build settings
+            // intentionally enable only the study scene.
+            yield return UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode(
+                "Assets/Scenes/MultiRoomPrototype.unity", new LoadSceneParameters(LoadSceneMode.Single));
+#else
+            yield return SceneManager.LoadSceneAsync("MultiRoomPrototype", LoadSceneMode.Single);
+#endif
             yield return null;
             yield return null;
             Assert.IsNotNull(Controller());

@@ -9,10 +9,10 @@ using Newtonsoft.Json.Linq;
 
 namespace CamDetect.MultiRoom.ProtocolV2
 {
-    public static class MultiRoomProtocolV2Validation
+    public static partial class MultiRoomProtocolV2Validation
     {
         public const long MaxInt = 2147483647, MaxTime = 9007199254740991;
-        public static readonly string[] Operations = { "multiroom.session.create", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.status", "multiroom.session.finalize", "multiroom.session.abort", "multiroom.session.checkpoint" };
+        public static readonly string[] Operations = { "multiroom.session.create", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.status", "multiroom.session.finalize", "multiroom.session.abort", "multiroom.session.checkpoint", "multiroom.session.analyze", "multiroom.session.results" };
         private static readonly string[] Methods = { "nfc_tag", "qr_code", "ar_button" };
         private static readonly string[] EventTypes = "connection_ready connection_lost registration_completed action_window_opened action_started action_finished wrong_registered_tag unknown_tag duplicate_scan_ignored mistake_reported action_reset transit_started transit_finished device_test_stopped session_started capture_started capture_stopped session_completed".Split(' ');
         internal static void Require(bool valid, string message) { if (!valid) throw new ArgumentException(message); }
@@ -90,7 +90,7 @@ namespace CamDetect.MultiRoom.ProtocolV2
             string name = op.Substring("multiroom.session.".Length);
             if (name == "create")
             {
-                Obj(b, "schema_version app_version method spaces channel_map schedule client_created_unix_ms", "client_session_id notes");
+                Obj(b, "schema_version app_version method spaces channel_map schedule client_created_unix_ms", "client_session_id notes study");
                 if (b["client_session_id"] == null) b["client_session_id"] = JValue.CreateNull();
                 if (b["notes"] == null) b["notes"] = JValue.CreateNull();
                 if (!Null(b["client_session_id"])) Id(b["client_session_id"]);
@@ -114,13 +114,22 @@ namespace CamDetect.MultiRoom.ProtocolV2
                 }
                 Require(targets.SetEquals(mapped), "Channels must cover targets only");
                 Obj(b["schedule"], "round_count repetitions_per_target"); Int(b["schedule"]["round_count"], 1, 20); Int(b["schedule"]["repetitions_per_target"], 1, 4);
+                if (b["study"] != null) ValidateStudy(b);
                 return b;
             }
             Id(b["session_id"]);
             if (name == "status") { Obj(b, "schema_version session_id"); return b; }
+            if (name == "analyze" || name == "results")
+            {
+                Obj(b, "schema_version session_id analysis_id analysis_version" + (name == "analyze" ? " checkpoint_id" : ""));
+                // Version 1 remains readable/replayable; new sessions negotiate version 2.
+                Id(b["analysis_id"]); Int(b["analysis_version"], 1, CurrentAnalysisVersion);
+                if (name == "analyze") Id(b["checkpoint_id"]);
+                return b;
+            }
             if (name == "checkpoint")
             {
-                Obj(b, "schema_version session_id checkpoint_id checkpoint_type sample_end_index checkpoint_unix_ms round_index repetition_index action_index channel_map_hash", "clock_sync");
+                Obj(b, "schema_version session_id checkpoint_id checkpoint_type sample_end_index checkpoint_unix_ms round_index repetition_index action_index channel_map_hash", "clock_sync study_context timing_policy_version clock_observation");
                 Id(b["checkpoint_id"]); Hash(b["channel_map_hash"]);
                 Require(new[] { "phase_end", "post_action" }.Contains(Str(b["checkpoint_type"])), "Invalid checkpoint type");
                 Int(b["sample_end_index"], 0, MaxInt - 1); Int(b["checkpoint_unix_ms"], 0, MaxTime);
@@ -129,6 +138,15 @@ namespace CamDetect.MultiRoom.ProtocolV2
                 {
                     var sync = b["clock_sync"]; Obj(sync, "client_send_unix_ms client_receive_unix_ms round_trip_ms server_unix_ms client_sample_zero_elapsed_ms");
                     foreach (var p in ((JObject)sync).Properties()) Int(p.Value, 0, MaxTime);
+                }
+                if (b["study_context"] != null) ValidateStudyContext((JObject)b["study_context"], (int)b["sample_end_index"]);
+                if (b["timing_policy_version"] != null || b["clock_observation"] != null)
+                {
+                    Int(b["timing_policy_version"], CheckpointTimingVersion, CheckpointTimingVersion);
+                    Require(!Null(b["clock_sync"]) && b["study_context"] is JObject, "Timing observations require a study checkpoint and original anchor");
+                    var observation = b["clock_observation"];
+                    Obj(observation, "client_send_unix_ms client_receive_unix_ms round_trip_ms server_unix_ms client_sample_zero_elapsed_ms");
+                    foreach (var p in ((JObject)observation).Properties()) Int(p.Value, 0, MaxTime);
                 }
                 return b;
             }

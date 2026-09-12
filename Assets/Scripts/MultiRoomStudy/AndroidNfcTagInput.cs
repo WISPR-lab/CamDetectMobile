@@ -39,7 +39,7 @@ public sealed class AndroidNfcTagInput : INfcTagInput, INfcReaderFailureDetails
         // Native operation identity survives UnitySendMessage queuing and scene reloads.
         if (!listening || !bridge.IsReaderActive || tag == null || tag.readerOperationId != operationId || tag.callbackSource != "android_reader_mode") return;
         LastCallbackSource = tag.callbackSource;
-        Scanned?.Invoke(new NfcTagScan(tag.uidHex, generation, tag.scannedAtUnixMs));
+        Scanned?.Invoke(new NfcTagScan(tag.uidHex, generation, tag.scannedAtUnixMs, tag.scannedAtUnixMs));
     }
     public void End()
     {

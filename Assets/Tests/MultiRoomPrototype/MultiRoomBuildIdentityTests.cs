@@ -70,11 +70,78 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual("20260907T010203Z-abcdef01", MultiRoomBuildIdentity.Current.build_id);
         }
 
+        [Test] public void CheckpointIdentityRetainsStageAndCheckpointFlagThroughSerialization()
+        {
+            var identity = AddIdentity();
+            var data = MultiRoomBuildIdentity.Current;
+            data.stage = "NfcSessionCaptureValidation";
+            data.checkpoints = true;
+            data.build_profile = "stage=NfcSessionCaptureValidation checkpoints=true actions_per_target=4";
+            identity.ConfigureForBuild(data);
+            var serialized = JsonUtility.ToJson(identity);
+            Object.DestroyImmediate(identity);
+            var restored = scene.GetRootGameObjects()[0].AddComponent<MultiRoomBuildIdentity>();
+            JsonUtility.FromJsonOverwrite(serialized, restored);
+            Assert.IsTrue(MultiRoomBuildIdentity.Current.checkpoints);
+            Assert.AreEqual("NfcSessionCaptureValidation", MultiRoomBuildIdentity.Current.stage);
+            Assert.AreEqual(data.build_profile, MultiRoomBuildIdentity.Current.build_profile);
+        }
+
         [Test] public void DuplicateGeneratedIdentitiesCannotAttest()
         {
             AddIdentity(); AddIdentity();
             Assert.AreEqual("invalid-multiple-identities", MultiRoomBuildIdentity.Current.build_id);
             Assert.AreEqual("Unattested", MultiRoomBuildIdentity.Current.mode);
+        }
+
+        [Test] public void AnalyzedIdentitySerializesExactAdaptiveTimingAndCapability()
+        {
+            var component = AddIdentity();
+            var data = MultiRoomBuildIdentity.Current;
+            MultiRoomAnalyzedStudyBuildProfile.Apply(data);
+            component.ConfigureForBuild(data);
+            var serialized = JsonUtility.ToJson(component);
+            Object.DestroyImmediate(component);
+            var restored = scene.GetRootGameObjects()[0].AddComponent<MultiRoomBuildIdentity>();
+            JsonUtility.FromJsonOverwrite(serialized, restored);
+            Assert.IsTrue(MultiRoomAnalyzedStudyBuildProfile.Matches(MultiRoomBuildIdentity.Current));
+            CollectionAssert.AreEqual(new[] { 30, 60, 120, 240 }, MultiRoomBuildIdentity.Current.phase_intervals_seconds);
+            MultiRoomBuildIdentity.Current.phase_intervals_seconds[0] = 34;
+            Assert.AreEqual(30, MultiRoomBuildIdentity.Current.phase_intervals_seconds[0]);
+        }
+
+        [TestCase("stage")]
+        [TestCase("mode")]
+        [TestCase("checkpoints")]
+        [TestCase("analyzed_study")]
+        [TestCase("analysis_profile")]
+        [TestCase("analysis_version")]
+        [TestCase("checkpoint_timing_version")]
+        [TestCase("schedule_profile")]
+        [TestCase("phase_intervals_seconds")]
+        [TestCase("cooldown_seconds")]
+        [TestCase("valid_actions_per_roi")]
+        [TestCase("end_padding_seconds")]
+        [TestCase("post_action_delay_seconds")]
+        [TestCase("build_profile")]
+        public void AlteredAnalyzedIdentityFailsClosed(string field)
+        {
+            var identity = new MultiRoomBuildIdentityData();
+            MultiRoomAnalyzedStudyBuildProfile.Apply(identity);
+            var member = typeof(MultiRoomBuildIdentityData).GetField(field);
+            object changed = member.FieldType == typeof(bool) ? (object)false : member.FieldType == typeof(int) ? 0 :
+                member.FieldType == typeof(int[]) ? new[] { 30, 60, 120, 240, 300 } : (object)"NfcSessionCaptureValidation";
+            member.SetValue(identity, changed);
+            Assert.IsFalse(MultiRoomAnalyzedStudyBuildProfile.Matches(identity), field);
+        }
+
+        [Test] public void CheckpointIdentityNeverAttestsAnalyzedStudy()
+        {
+            AddIdentity();
+            var identity = MultiRoomBuildIdentity.Current;
+            identity.stage = "NfcSessionCaptureValidation"; identity.checkpoints = true;
+            identity.build_profile = "stage=NfcSessionCaptureValidation checkpoints=true actions_per_target=4";
+            Assert.IsFalse(MultiRoomAnalyzedStudyBuildProfile.Matches(identity));
         }
     }
 }

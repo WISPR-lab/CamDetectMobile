@@ -194,7 +194,8 @@ namespace CamDetect.MultiRoomPrototype
                 BindWrongTagModal();
 
             if (coordinator.UsesProductionNfc) BindNfcDeviceView();
-            if (coordinator.IsNfcCaptureValidation) BindCaptureView();
+            if (coordinator.UsesCaptureSession) BindCaptureView();
+            if (coordinator.IsNfcAnalyzedStudy) BindAnalyzedStudyView();
 
             Canvas.ForceUpdateCanvases();
             foreach (MultiRoomPrototypeScreenView view in screens)

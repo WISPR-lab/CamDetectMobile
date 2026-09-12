@@ -89,8 +89,8 @@ function Invoke-NfcAdb {
 }
 
 function Run-Install {
-    param([switch]$Clean, [string]$RequiredStage)
-    return Invoke-NfcValidationInstall -Apk $script:testApk -Sidecar $script:testSidecar -Adb 'OFFLINE_TEST_ONLY' -LogRoot (Join-Path $testRoot 'InstalledDevice') -RequiredStage $RequiredStage -BootTimeout 0 -Clean:$Clean
+    param([switch]$Clean, [string]$RequiredStage, [switch]$RequireCheckpoints)
+    return Invoke-NfcValidationInstall -Apk $script:testApk -Sidecar $script:testSidecar -Adb 'OFFLINE_TEST_ONLY' -LogRoot (Join-Path $testRoot 'InstalledDevice') -RequiredStage $RequiredStage -RequireCheckpoints:$RequireCheckpoints -BootTimeout 0 -Clean:$Clean
 }
 
 function Assert-Test {
@@ -212,5 +212,34 @@ $script:bootLine = $script:bootLine.Replace('session_service=MultiRoomProduction
 Expect-Failure { Run-Install } 'expected session_service'
 $script:bootLine = $script:bootLine.Replace('stage=NfcSessionCaptureValidation', 'stage=NfcDeviceValidation')
 Expect-Failure { Run-Install } 'expected stage'
+
+Reset-Scenario
+Expect-Failure { Run-Install -RequireCheckpoints } 'requires checkpoints=true'
+Assert-Test ($script:calls.Count -eq 0) 'Older capture APK without checkpoints must be rejected before adb.'
+
+$script:metadata.checkpoints = $true
+$script:metadata.build_profile = 'stage=NfcSessionCaptureValidation checkpoints=true actions_per_target=4'
+$script:metadata.version_name = 'nfc-checkpoint-validation-' + $script:metadata.build_id
+Reset-Scenario
+$script:bootLine = $script:bootLine.Replace('stage=NfcDeviceValidation', 'stage=NfcSessionCaptureValidation') + ' session_service=MultiRoomProductionSessionService checkpoints=true'
+$result = Run-Install -RequiredStage NfcSessionCaptureValidation -RequireCheckpoints
+Assert-Test ($result.checkpoints -and $result.stage -ceq 'NfcSessionCaptureValidation' -and $result.boot_identity -eq 'verified') 'Checkpoint APK must attest the exact capture stage, checkpoint flag, and real services.'
+$script:passed++
+foreach ($replacement in @(
+    @('stage=NfcSessionCaptureValidation', 'stage=NfcDeviceValidation'),
+    @('checkpoints=true', 'checkpoints=false'),
+    @('checkpoints=true', ''),
+    @('mode=Production', 'mode=Mock'),
+    @('scene=MultiRoomStudy', 'scene=MultiRoomPrototype')
+)) {
+    $savedLine = $script:bootLine
+    $script:bootLine = $savedLine.Replace($replacement[0], $replacement[1])
+    Expect-Failure { Run-Install -RequiredStage NfcSessionCaptureValidation -RequireCheckpoints } 'runtime boot evidence does not match'
+    $script:bootLine = $savedLine
+}
+$invalidProfile = $script:metadata | ConvertTo-Json | ConvertFrom-Json
+$invalidProfile.build_profile = 'stage=NfcDeviceValidation checkpoints=true actions_per_target=1'
+[IO.File]::WriteAllText($script:testSidecar, ($invalidProfile | ConvertTo-Json))
+Expect-Failure { Run-Install -RequireCheckpoints } 'Checkpoint build profile'
 
 Write-Host "PASS: $script:passed offline install-and-attestation behavior tests. No real adb calls were made."

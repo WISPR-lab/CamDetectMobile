@@ -4,7 +4,7 @@ using static CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation;
 
 namespace CamDetect.MultiRoom.ProtocolV2
 {
-    public static class MultiRoomProtocolV2Responses
+    public static partial class MultiRoomProtocolV2Responses
     {
         internal static JObject Envelope(string json, string expectedOperation, string expectedId = null)
         {
@@ -25,6 +25,8 @@ namespace CamDetect.MultiRoom.ProtocolV2
             var b = (JObject)e["body"]; Int(b["schema_version"], 2, 2); Id(b["session_id"]);
             switch (expectedOperation)
             {
+                case "multiroom.session.analyze":
+                case "multiroom.session.results": ValidateAnalysis(b); break;
                 case "multiroom.session.create":
                     Obj(b, "schema_version session_id state channel_count channel_map_hash created_unix_ms");
                     Require((string)b["state"] == "created", "Invalid create state");

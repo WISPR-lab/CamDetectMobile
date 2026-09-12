@@ -386,7 +386,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             public bool HasRequiredPermissions => true;
             public string ServiceUuid => "8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21";
             public event Action<string> Disconnected;
-            public bool AutoConnect, MismatchId, AdvertiseCapture;
+            public bool AutoConnect, MismatchId, AdvertiseCapture = true, AdvertiseCheckpoints = true;
             public string MismatchIdForOperation;
             public string CaptureState = "stopped";
             public int ConnectCalls;
@@ -400,8 +400,16 @@ namespace CamDetect.MultiRoomPrototype.Tests
             }
             public void Connect(bool success) => ConnectionCallback(success, "controlled RFCOMM boundary");
             public IEnumerator ServerInfo(Action<string> requestCreated, Action<MultiRoomPreflightReply> completed) =>
-                Reply("server_info", AdvertiseCapture ? new CaptureFakeTransport().Info().ToString() : "{\"service\":\"CamDetectRfcommDebug\",\"uuid\":\"" + ServiceUuid +
+                Reply("server_info", AdvertiseCapture ? CaptureInfo() : "{\"service\":\"CamDetectRfcommDebug\",\"uuid\":\"" + ServiceUuid +
                     "\",\"protocol\":\"uint32_be_json_len + uint32_be_binary_len + json + binary\"}", requestCreated, completed);
+            private string CaptureInfo()
+            {
+                var info = new CaptureFakeTransport().Info();
+                if (!AdvertiseCheckpoints)
+                    foreach (var operation in info.Descendants().OfType<Newtonsoft.Json.Linq.JValue>()
+                        .Where(value => (string)value == "multiroom.session.checkpoint").ToArray()) operation.Remove();
+                return info.ToString();
+            }
             public IEnumerator SnifferStatus(Action<string> requestCreated, Action<MultiRoomPreflightReply> completed) =>
                 Reply("sniffer.status", "{\"status\":\"" + CaptureState + "\"}", requestCreated, completed);
             private IEnumerator Reply(string operation, string body, Action<string> requestCreated, Action<MultiRoomPreflightReply> completed)

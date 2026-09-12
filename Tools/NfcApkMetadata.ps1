@@ -13,9 +13,14 @@ function Resolve-NfcAapt {
 
 function Invoke-NfcAapt {
     param([string]$Executable, [string]$Apk)
-    $result = Invoke-NfcAdb -Executable $Executable -Command @('dump', 'badging', $Apk)
-    if ($result.ExitCode -ne 0) { throw 'Local APK metadata inspection failed.' }
-    return ($result.Output -join "`n")
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = @(& $Executable dump badging $Apk 2>&1 | ForEach-Object { $_.ToString() })
+        if ($LASTEXITCODE -ne 0) { throw 'Local APK metadata inspection failed.' }
+        return ($output -join "`n")
+    }
+    finally { $ErrorActionPreference = $previousPreference }
 }
 
 function Assert-NfcLocalApk {
@@ -44,7 +49,44 @@ function Assert-NfcLocalApk {
             $prefix = [Text.Encoding]::UTF8.GetString([BitConverter]::GetBytes([Text.Encoding]::UTF8.GetByteCount($value)))
             if (!$scene.Contains($prefix + $value)) { throw "Generated player metadata does not match expected $field." }
         }
+        if ($Expected.PSObject.Properties.Name -contains 'source_fingerprint' -and $Expected.source_fingerprint) {
+            foreach ($field in @('source_fingerprint', 'source_manifest_sha256', 'compatible_server_head', 'compatible_server_fingerprint')) {
+                $value = [string]$Expected.$field
+                $prefix = [Text.Encoding]::UTF8.GetString([BitConverter]::GetBytes([Text.Encoding]::UTF8.GetByteCount($value)))
+                if (!$scene.Contains($prefix + $value)) { throw "Generated player metadata does not match expected $field." }
+            }
+        }
+        if ($Expected.PSObject.Properties.Name -contains 'checkpoints' -and $Expected.checkpoints) {
+            $isAnalyzed = $Expected.PSObject.Properties.Name -contains 'analyzed_study' -and $Expected.analyzed_study -is [bool] -and $Expected.analyzed_study
+            if ($isAnalyzed) { Assert-NfcAnalyzedBuildProfile -Expected $Expected }
+            $profile = if ($isAnalyzed) { Get-NfcAnalyzedBuildProfile } else { 'stage=NfcSessionCaptureValidation checkpoints=true actions_per_target=4' }
+            $prefix = [Text.Encoding]::UTF8.GetString([BitConverter]::GetBytes([Text.Encoding]::UTF8.GetByteCount($profile)))
+            if (!$scene.Contains($prefix + $profile)) { throw 'Generated player metadata does not attest the checkpoint production profile.' }
+        }
     }
     finally { $zip.Dispose() }
     return [pscustomobject]@{ Launcher = $Expected.application_id + '/' + $activity.Groups[1].Value; Debuggable = $true }
+}
+
+function Get-NfcAnalyzedBuildProfile {
+    return 'stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10'
+}
+
+function Assert-NfcAnalyzedBuildProfile {
+    param($Expected)
+    $fields = @('mode', 'stage', 'checkpoints', 'analyzed_study', 'analysis_profile', 'analysis_version', 'checkpoint_timing_version', 'schedule_profile', 'phase_intervals_seconds', 'cooldown_seconds', 'valid_actions_per_roi', 'end_padding_seconds', 'post_action_delay_seconds', 'build_profile')
+    foreach ($field in $fields) {
+        if ($Expected.PSObject.Properties.Name -notcontains $field) { throw "Analyzed study identity is missing $field." }
+    }
+    if ($Expected.mode -cne 'Production' -or $Expected.stage -cne 'NfcAnalyzedStudy' -or
+        $Expected.checkpoints -isnot [bool] -or !$Expected.checkpoints -or
+        $Expected.analyzed_study -isnot [bool] -or !$Expected.analyzed_study -or
+        $Expected.analysis_profile -cne 'adaptive_round_phase_v1' -or $Expected.analysis_version -ne 2 -or $Expected.checkpoint_timing_version -ne 1 -or
+        $Expected.schedule_profile -cne 'adaptive-30-60-120-240-v1' -or
+        ($Expected.phase_intervals_seconds -join ',') -cne '30,60,120,240' -or
+        $Expected.cooldown_seconds -ne 300 -or $Expected.valid_actions_per_roi -ne 4 -or
+        $Expected.end_padding_seconds -ne 10 -or $Expected.post_action_delay_seconds -ne 10 -or
+        $Expected.build_profile -cne (Get-NfcAnalyzedBuildProfile)) {
+        throw 'Analyzed study identity must attest Production, negotiated analysis and the exact adaptive timing profile.'
+    }
 }

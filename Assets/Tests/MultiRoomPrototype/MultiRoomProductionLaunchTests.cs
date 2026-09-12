@@ -34,10 +34,11 @@ namespace CamDetect.MultiRoomPrototype.Tests
             scene = EditorSceneManager.OpenScene(Study, OpenSceneMode.Additive);
             return scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<MultiRoomStudyCoordinator>(true)).Single();
         }
-        [Test] public void StudyDefaultsToProductionNfcValidation()
+        [Test] public void StudyDefaultsToProductionNfcCheckpointValidation()
         {
             var c = Open(); Assert.AreEqual(MultiRoomRuntimeMode.Production, c.RuntimeMode);
-            Assert.AreEqual(MultiRoomProductionStage.NfcDeviceValidation, c.ProductionStage);
+            Assert.AreEqual(MultiRoomProductionStage.NfcSessionCaptureValidation, c.ProductionStage);
+            Assert.AreEqual(4, c.CaptureRepetitions);
         }
         [Test] public void DedicatedBuildRejectsPrototypeStartup()
         { Assert.IsNotEmpty((List<string>)Validator("ValidatePath", "Assets/Scenes/MultiRoomPrototype.unity")); }

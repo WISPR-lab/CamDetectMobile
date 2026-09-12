@@ -1,5 +1,6 @@
 using System;
 using Newtonsoft.Json.Linq;
+using Newtonsoft.Json;
 
 namespace CamDetect.MultiRoom.ProtocolV2
 {
@@ -15,6 +16,9 @@ namespace CamDetect.MultiRoom.ProtocolV2
         public int sample_end_index, round_index, repetition_index, action_index;
         public long checkpoint_unix_ms;
         public CheckpointClockSync clock_sync;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? timing_policy_version;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public CheckpointClockSync clock_observation;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public JObject study_context;
     }
     [Serializable] public sealed class Space { public string space_id; public string display_name; public string role; }
     [Serializable] public sealed class Channel { public int channel_index; public string space_id; }
@@ -30,6 +34,7 @@ namespace CamDetect.MultiRoom.ProtocolV2
         public Schedule schedule = new Schedule();
         public long client_created_unix_ms;
         public string notes;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public JObject study;
     }
     [Serializable] public sealed class UploadMetadata
     {

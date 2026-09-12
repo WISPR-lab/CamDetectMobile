@@ -23,12 +23,19 @@ namespace CamDetect.MultiRoomPrototype
         private readonly byte[] binary;
         public byte[] Binary => (byte[])binary.Clone();
         public CaptureWireRequest(string id, string operation, string json, byte[] bytes = null)
+            : this(id, operation, json, bytes, false) { }
+        private CaptureWireRequest(string id, string operation, string json, byte[] bytes, bool analyzedStudy)
         {
-            if (!AllowedOperations.Contains(operation)) throw new InvalidOperationException("CAPTURE_OPERATION_FORBIDDEN");
+            if (!AllowedOperations.Contains(operation) && !(analyzedStudy && MultiRoomAnalyzedProtocol.IsAnalysisOperation(operation))) throw new InvalidOperationException("CAPTURE_OPERATION_FORBIDDEN");
             Id = id; Operation = operation; Json = json; binary = (byte[])(bytes ?? Array.Empty<byte>()).Clone();
             if (Encoding.UTF8.GetByteCount(json) > 48 * 1024 || binary.Length > 256 * 1024) throw new InvalidOperationException("CAPTURE_FRAME_BOUND");
         }
         public static CaptureWireRequest From(ProtocolRequest request) => new(request.Id, request.Operation, request.Json, request.Binary);
+        internal static CaptureWireRequest ForStudy(ProtocolRequest request, string profile)
+        {
+            if (profile != MultiRoomProtocolV2Validation.StudyProfile) throw new InvalidOperationException("ANALYZED_STUDY_NOT_NEGOTIATED");
+            return new CaptureWireRequest(request.Id, request.Operation, request.Json, request.Binary, true);
+        }
         public static CaptureWireRequest Control(string operation, long utc)
         {
             string id = Guid.NewGuid().ToString("N");
@@ -64,7 +71,15 @@ namespace CamDetect.MultiRoomPrototype
     [Serializable] public sealed class CapturePending
     {
         public string id, operation, json, binary_base64;
-        public CaptureWireRequest Request() => new(id, operation, json, Convert.FromBase64String(binary_base64 ?? ""));
+        public CaptureWireRequest Request(string studyProfile = null)
+        {
+            if (MultiRoomAnalyzedProtocol.IsAnalysisOperation(operation))
+            {
+                var envelope = JObject.Parse(json);
+                return CaptureWireRequest.ForStudy(MultiRoomProtocolV2Requests.FromBody(operation, (JObject)envelope["body"], null, id, (long)envelope["sent_unix_ms"]), studyProfile);
+            }
+            return new CaptureWireRequest(id, operation, json, Convert.FromBase64String(binary_base64 ?? ""));
+        }
         public static CapturePending From(CaptureWireRequest r) => new() { id = r.Id, operation = r.Operation, json = r.Json, binary_base64 = Convert.ToBase64String(r.Binary) };
     }
     [Serializable] public sealed class CaptureSample { public int index; public float[] values; }
@@ -78,7 +93,10 @@ namespace CamDetect.MultiRoomPrototype
         public long client_t0_unix_ms, sniffer_t0_unix_ms, next_event_sequence = 1, last_acknowledged_sequence;
         public int next_sample_index, completed_actions, retries, wrong_tags, unknown_tags;
         public int next_checkpoint_index = 1;
+        public int acknowledged_checkpoints;
         public CheckpointClockSync clock_sync;
+        public CheckpointClockSync clock_observation;
+        public JObject clock_diagnostics;
         public int round_index = 1, repetition_index = 1, action_index = 1, retry_index;
         public string terminal_intent, abort_reason;
         public long terminal_unix_ms;
@@ -86,10 +104,12 @@ namespace CamDetect.MultiRoomPrototype
         public List<CaptureSample> samples = new();
         public List<ProtocolEvent> events = new();
         public List<CaptureReceipt> receipts = new();
+        public List<JObject> pending_analyses = new();
     }
     public sealed class AtomicCaptureOutbox : ICaptureOutbox
     {
         public const int MaximumBytes = 8 * 1024 * 1024;
+        public const int MaximumPendingRequests = 128;
         private readonly string path;
         public AtomicCaptureOutbox(string path) { this.path = Path.GetFullPath(path); }
         public CaptureRecoveryRecord Load()
@@ -121,13 +141,16 @@ namespace CamDetect.MultiRoomPrototype
             var manifest = MultiRoomProtocolV2Validation.ValidateBody("multiroom.session.create", JObject.FromObject(r.manifest));
             if (r.client_session_id != r.manifest.client_session_id || r.channel_map_hash != MultiRoomProtocolV2Validation.ChannelMapHash((JArray)manifest["channel_map"]))
                 throw new InvalidDataException("CAPTURE_OUTBOX_MAP");
-            if (r.pending.Count > 128 || r.samples.Count > 4096 || r.events.Count > 256 || r.receipts.Count > 4096)
+            if (r.pending.Count > MaximumPendingRequests || r.samples.Count > 4096 || r.events.Count > 256 || r.receipts.Count > 4096 || r.pending_analyses == null || r.pending_analyses.Count > 320)
                 throw new InvalidDataException("CAPTURE_OUTBOX_BOUND");
+            foreach (var analysis in r.pending_analyses)
+                if (r.manifest.study == null || analysis?["analysis_id"]?.Type != JTokenType.String || analysis["eligible_space_ids"] is not JArray eligible || eligible.Count == 0 ||
+                    eligible.Any(id => !r.manifest.channel_map.Any(c => c.space_id == (string)id))) throw new InvalidDataException("CAPTURE_OUTBOX_ANALYSIS_SCOPE");
             foreach (var pending in r.pending)
             {
-                var packet = pending.Request();
+                var packet = pending.Request((string)r.manifest.study?["profile"]);
                 var envelope = JObject.Parse(packet.Json);
-                if (packet.Operation != "multiroom.session.upload_action" && packet.Operation != "multiroom.session.append_events" && packet.Operation != "multiroom.session.checkpoint") throw new InvalidDataException("CAPTURE_OUTBOX_OPERATION");
+                if (packet.Operation != "multiroom.session.upload_action" && packet.Operation != "multiroom.session.append_events" && packet.Operation != "multiroom.session.checkpoint" && !(r.manifest.study != null && MultiRoomAnalyzedProtocol.IsAnalysisOperation(packet.Operation))) throw new InvalidDataException("CAPTURE_OUTBOX_OPERATION");
                 if (envelope["token"] != null || (string)envelope["id"] != packet.Id || (string)envelope["op"] != packet.Operation) throw new InvalidDataException("CAPTURE_OUTBOX_ENVELOPE");
                 MultiRoomProtocolV2Requests.FromBody(packet.Operation, (JObject)envelope["body"], null, packet.Id, (long)envelope["sent_unix_ms"], packet.Binary, manifest);
             }
@@ -135,8 +158,13 @@ namespace CamDetect.MultiRoomPrototype
     }
     public static class MultiRoomCaptureProtocol
     {
+        private static readonly string[] RequiredCheckpointOperations = {
+            "multiroom.session.create", "multiroom.session.upload_action", "multiroom.session.append_events",
+            "multiroom.session.checkpoint", "multiroom.session.status", "multiroom.session.finalize", "multiroom.session.abort" };
         public static bool SupportsCheckpoints(JObject body) => body["capabilities"] is JArray capabilities &&
-            capabilities.Any(c => (string)c == "multiroom.session.checkpoint");
+            RequiredCheckpointOperations.All(operation => capabilities.Any(c => (string)c == operation));
+        public static bool SupportsCheckpoints(string body)
+        { try { return SupportsCheckpoints(JObject.Parse(body)); } catch (Exception) { return false; } }
         public static bool SupportsV2(string body)
         {
             try { return MultiRoomProtocolV2Capabilities.ParseServerInfo(new JObject { ["id"] = "capability", ["op"] = "server_info", ["ok"] = true, ["status"] = 200, ["error"] = null, ["body"] = JObject.Parse(body) }.ToString()).Supported; }
