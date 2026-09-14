@@ -47,6 +47,17 @@ namespace CamDetect.MultiRoomPrototype
             studyResultSummaries[result.SpaceId] = LatestStudyResultSummary;
         }
 
+        private void RememberStudyContinuation(AdaptiveStudyContinuation continuation)
+        {
+            string name = PlainStudyText(state.FindArea(continuation.SpaceId)?.Name ?? continuation.SpaceId);
+            StudyResultTitle = "Analysis data deferred: target unresolved";
+            LatestStudyResultSummary = name + " — phase " + continuation.PhaseIndex + " / " + continuation.CheckpointId +
+                "\nCheckpoint data is unavailable. No classifier result was received for this checkpoint.\n" +
+                "The target remains unresolved.";
+            StudyResultNextStep = "Continue the scheduled timing phases and safe-area instructions within the study limits.";
+            studyResultSummaries[continuation.SpaceId] = LatestStudyResultSummary;
+        }
+
         // TMP labels support rich text; device identifiers and room names are data.
         private static string PlainStudyText(string value) => (value ?? "").Replace("<", "\u2039").Replace(">", "\u203a").Replace("\r", " ").Replace("\n", " ");
     }

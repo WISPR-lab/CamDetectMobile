@@ -93,7 +93,31 @@ New sessions require `server_info.multiroom_waiting_policy_versions` to contain
 Checkpoint `study_context` carries the same waiting-policy version. Events,
 derived provenance, analysis result scope and relevant cache identity retain this
 policy separately from statistical policy 2 and checkpoint timing policy 1.
-An unsupported detector blocks Start with a compatibility error.
+An unsupported detector blocks Start with a compatibility error. New analyzed
+sessions also require `multiroom_network_metrics` to advertise
+`wifi_data_frame_bytes_v1` and `multiroom_checkpoint_retry_versions` to contain
+`1`. There is no fallback to packet counts or checkpoints without retry support.
+
+The immutable create manifest explicitly selects
+`network_metric: wifi_data_frame_bytes_v1`. Checkpoint, analysis and results
+requests preserve that selection. Responses carry `network_units: bytes_per_bin`
+and `network_length_definition:
+original_80211_frame_length_including_reported_fcs`; mismatched identity fails
+scope validation. Each eligible recorded 802.11 data frame contributes its
+original reported frame length, excluding Radiotap/container metadata and any
+reported capture-only DATA_PAD alignment. Reported FCS bytes remain included;
+snaplen truncation does not replace original length with captured length. Thus
+lengths 100, 500 and 1000 in one device/bin contribute 1600 bytes, not three
+packets. Management/control frames may prove coverage but contribute no data
+bytes. The server's versioned extractor retains existing source attribution and
+does not introduce deduplication, retransmission filtering or payload-throughput
+measurement. Classifier mathematics and thresholds are unchanged.
+
+Metric identity is also part of derived headers/manifests, compact results and
+analysis/cache provenance. Historical manifests without the metric remain
+packet-count experiments; their artifact bytes, hashes, responses and caches are
+not rewritten. This does not establish parity with an earlier experimental
+byte-volume extractor or validate detector accuracy.
 
 The former common-waiting-node, mandatory-return-route and arrival-self-report
 requirements are **historical policy only**. Legacy manifests, checkpoint hashes,
@@ -108,22 +132,78 @@ In phase 1, each ROI first becomes eligible after its own fourth valid action pl
 `endPadding`. In later phases, repetitions 1–3 become eligible after
 `postActionAlgoDelay`; repetition 4 uses `endPadding`. Both defaults are 10 seconds.
 The observation deadline and the next-action deadline are independent, so a
-checkpoint at +10 does not move an existing +30/+60 action deadline. Transport
-may hold a ready action until checkpoint acknowledgement without restarting that
-deadline. Upload chunk boundaries have no scheduling significance.
+checkpoint at +10 does not move an existing +30/+60 action deadline. Snapshot
+processing does not gate the next action once its immutable checkpoint intent
+has been selected. Upload chunk boundaries have no scheduling significance.
 
-The coordinator consumes `DueCheckpoints`, materializes an immutable cumulative
-cutoff only after upload acknowledgements, and calls `RegisterCheckpoint` with
-the checkpoint ID, inclusive sample endpoint, and analysis version. Multiple ROI
-triggers can reference the same checkpoint/cutoff while retaining their separate
-round, phase, repetition, global-action and observation-deadline provenance.
+The coordinator consumes `DueCheckpoints`, selects only complete publishable
+action bins, persists the immutable cumulative request and calls
+`RegisterCheckpoint` with its ID, inclusive sample endpoint and analysis version.
+The fixed request includes original clock evidence, channel map, schedule context
+and metric. Required action/event prefixes must be acknowledged before a snapshot
+attempt, but selection does not wait for continuously growing buffers to empty.
+Sealed NFC action samples retain their existing immutable semantics.
+
+## Snapshot grace, bounded retries and unavailable data
+
+The processing settings are distinct from participant timing:
+
+| Setting | Meaning |
+| --- | --- |
+| Observation tail | Existing `endPadding` / `postActionAlgoDelay`, each default 10 seconds; complete publishable bins only |
+| Snapshot grace | First attempt no earlier than 2 seconds after the fixed cutoff is selected, and after required prefix acknowledgements |
+| Retry budget | 30 seconds from the first attempt; bounded backoff starts at 1 second and caps at 5 seconds, respecting bounded server retry advice |
+| Clock uncertainty | Existing 500ms timing policy, with independent live observations; grace/retries do not relax it |
+
+For an exit at t=470 and selection at t=480, the fixed interval remains
+`[t0,t0+480)`, inclusive endpoint 479. The first attempt is no earlier than t=482.
+A next action due at t=500 is still due at t=500. Retrying never crops, pads,
+rebases, changes the metric or manufactures newer evidence inside that request.
+The server validates its clock evidence at original selection time; five-second
+live capture/clock health monitoring continues independently.
+
+Only a validated structured `CHECKPOINT_NOT_READY` response enters this retry
+path. It reports endpoint and snapshot coverage diagnostics. A temporarily
+lagging healthy snapshot publishes no successful checkpoint or final artifact.
+The same capture and request can later succeed from a newer snapshot; once
+published, identical retries return the original receipt. Wrong identity,
+corruption, stored-data inconsistency, invalid clock evidence, other validation
+errors and uncertain transport failures retain the existing safety/recovery
+paths. Covered bins with no eligible traffic can contain zero bytes; unknown
+trailing coverage cannot be zero-filled.
+
+`MultiRoomCaptureCheckpointRetry` maintains separate durable checkpoint intents
+(bounded at 320) alongside the existing upload/event queue (bounded at 128).
+Each intent retains its fixed request, required sample/event barriers, attempts,
+grace/backoff/deferred state and bounded diagnostics. One checkpoint build is
+active at a time. A delayed checkpoint does not block later sample/event uploads,
+five-second health requests or the independent emergency-stop path. The UI says
+"Preparing analysis data; follow the current instructions." without a modal
+recovery transition. A timeout is not silently reclassified as snapshot lag.
+
+On retry exhaustion the intent becomes `deferred`, with no acknowledgement or
+analysis-success claim, and its automatic loop stops. Normal valid recording
+and scheduled actions continue. At a phase boundary, missing results solely due
+to deferred checkpoint availability leave affected ROIs unresolved and permit
+the existing next phase. The existing `action_reset` event records
+`reason=continuation_without_result`; its scoped `details.study` includes
+`checkpoint_deferred=true`, checkpoint ID, ROI, round, phase and sample endpoint.
+This availability decision does not invent a classifier TBD count. For that
+deferred boundary the 300-second cooldown is anchored to the frozen phase
+selection barrier, so retry processing is not added to instructed idle time.
+Intervals still stop after 240 seconds before the next doubling exceeds 300.
+Unresolved status is retained at policy exhaustion and later target rounds are
+still tested. A later cumulative checkpoint has its own identity and cannot
+overwrite the deferred request or bypass existing stale-result scope rules.
 
 `ApplyResult` accepts only the current session + graph round + ROI + timing phase
 + expected checkpoint + exact sample endpoint + analysis version. New actions or
 invalidated later attempts make earlier results stale. Only a successful `valid`
 result with observed device series may clear an ROI's TBD state. Empty traffic,
 missing windows, insufficient action history, timing errors, analysis errors and
-pending results cannot resolve an ROI or advance a phase. Invalid quality leaves
+pending results cannot resolve an ROI or advance a phase. The explicit deferred
+availability continuation above is separate from classifier decisions; it cannot
+bypass a genuine invalid result. Invalid quality leaves
 the scheduler at `AwaitingAnalysis`, exposing `AnalysisBlockReason` for recovery.
 
 After all unresolved ROIs have completed their four valid actions, the phase
@@ -132,7 +212,21 @@ with its 300-second cooldown. A valid zero-TBD result resolves only its covered
 ROI; it cannot skip untested ROIs or later graph rounds. All resolved ROIs or
 interval exhaustion completes the current round. Final completion is handed to
 the coordinator, which retains the existing checkpoint acknowledgement, capture
-stop, remaining-upload, status and finalization barriers.
+stop, remaining-upload, status and finalization barriers. Scheduler completion
+requires the latest relevant scoped terminal results or the explicitly recorded
+deferred fallback; stale/superseded background analyses do not become an unbounded
+final recording wait.
+
+If required checkpoint data is still deferred when the study ends, capture stops
+safely after its bounded retry opportunity, remaining samples/events are flushed,
+and recovery retains the capture, immutable requests and incomplete-analysis
+flag. The app does not finalize or delete that outbox or claim all pairs/results
+were stored. Explicit synchronization may replay retained checkpoint inputs, but
+cannot manufacture completion of missing analysis; incomplete evidence remains
+available through recovery/archive handling. Explicit user Stop preempts grace,
+retries and builds through independent cleanup. Process interruption preserves
+existing recovery rules, and a fresh experiment never adopts the previous
+session/capture identity. Existing archive handling remains an explicit operation.
 
 Fake-clock coverage is in `MultiRoomAdaptiveStudySchedulerTests.cs`. Classifier
 parity and strict artifact time-axis checks belong to the server adapter tests.

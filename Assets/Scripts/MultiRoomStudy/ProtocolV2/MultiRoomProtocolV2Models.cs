@@ -16,6 +16,7 @@ namespace CamDetect.MultiRoom.ProtocolV2
         public int sample_end_index, round_index, repetition_index, action_index;
         public long checkpoint_unix_ms;
         public CheckpointClockSync clock_sync;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string network_metric;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? timing_policy_version;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public CheckpointClockSync clock_observation;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public JObject study_context;
@@ -35,6 +36,7 @@ namespace CamDetect.MultiRoom.ProtocolV2
         public long client_created_unix_ms;
         public string notes;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public JObject study;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string network_metric;
     }
     [Serializable] public sealed class UploadMetadata
     {

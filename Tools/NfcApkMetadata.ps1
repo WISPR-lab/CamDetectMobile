@@ -69,12 +69,12 @@ function Assert-NfcLocalApk {
 }
 
 function Get-NfcAnalyzedBuildProfile {
-    return 'stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10'
+    return 'stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10 network_metric=wifi_data_frame_bytes_v1 checkpoint_retry_version=1 snapshot_grace=2 retry_budget=30'
 }
 
 function Assert-NfcAnalyzedBuildProfile {
     param($Expected)
-    $fields = @('mode', 'stage', 'checkpoints', 'analyzed_study', 'analysis_profile', 'analysis_version', 'checkpoint_timing_version', 'waiting_policy_version', 'schedule_profile', 'phase_intervals_seconds', 'cooldown_seconds', 'valid_actions_per_roi', 'end_padding_seconds', 'post_action_delay_seconds', 'build_profile')
+    $fields = @('mode', 'stage', 'checkpoints', 'analyzed_study', 'analysis_profile', 'analysis_version', 'checkpoint_timing_version', 'waiting_policy_version', 'schedule_profile', 'phase_intervals_seconds', 'cooldown_seconds', 'valid_actions_per_roi', 'end_padding_seconds', 'post_action_delay_seconds', 'build_profile', 'network_metric', 'network_units', 'network_length_definition', 'checkpoint_retry_version', 'snapshot_grace_seconds', 'checkpoint_retry_budget_seconds')
     foreach ($field in $fields) {
         if ($Expected.PSObject.Properties.Name -notcontains $field) { throw "Analyzed study identity is missing $field." }
     }
@@ -86,6 +86,9 @@ function Assert-NfcAnalyzedBuildProfile {
         ($Expected.phase_intervals_seconds -join ',') -cne '30,60,120,240' -or
         $Expected.cooldown_seconds -ne 300 -or $Expected.valid_actions_per_roi -ne 4 -or
         $Expected.end_padding_seconds -ne 10 -or $Expected.post_action_delay_seconds -ne 10 -or
+        $Expected.network_metric -cne 'wifi_data_frame_bytes_v1' -or $Expected.network_units -cne 'bytes_per_bin' -or
+        $Expected.network_length_definition -cne 'original_80211_frame_length_including_reported_fcs' -or
+        $Expected.checkpoint_retry_version -ne 1 -or $Expected.snapshot_grace_seconds -ne 2 -or $Expected.checkpoint_retry_budget_seconds -ne 30 -or
         $Expected.build_profile -cne (Get-NfcAnalyzedBuildProfile)) {
         throw 'Analyzed study identity must attest Production, negotiated analysis and the exact adaptive timing profile.'
     }

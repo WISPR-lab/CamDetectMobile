@@ -46,7 +46,7 @@ namespace CamDetect.MultiRoomPrototype
         private void BeginSafeStop(bool verifyIdentity, bool verifyRunning = false, bool resumeSynchronization = true)
         {
             if (safetyBusy) return;
-            generation++; inFlight = null; transport.Cancel();
+            generation++; inFlight = null; checkpointInFlight = null; transport.Cancel();
             safetyBusy = true; safetyResumeSynchronization = resumeSynchronization;
             SafetyCaptureStopped = false; ++safetyGeneration;
             Vectors.StopWithoutSampling(); SetPhase(CapturePhase.StoppingCapture);

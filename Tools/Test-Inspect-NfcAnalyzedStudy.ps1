@@ -14,6 +14,8 @@ $invalid = [ordered]@{
     analysis_profile = 'legacy'; analysis_version = 1; checkpoint_timing_version = 0; waiting_policy_version = 1; schedule_profile = 'fixed-smoke'
     phase_intervals_seconds = @(30,60,120,240,300); cooldown_seconds = 30; valid_actions_per_roi = 1
     end_padding_seconds = 0; post_action_delay_seconds = 20; build_profile = 'stage=NfcDeviceValidation'
+    network_metric = 'packet_count'; network_units = 'packets_per_bin'; network_length_definition = 'unknown'
+    checkpoint_retry_version = 0; snapshot_grace_seconds = 0; checkpoint_retry_budget_seconds = 0
 }
 foreach ($field in $invalid.Keys) {
     Reset-Scenario; $script:metadata.$field = $invalid[$field]; Save-Sidecar

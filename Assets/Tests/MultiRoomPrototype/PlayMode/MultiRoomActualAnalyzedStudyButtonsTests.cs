@@ -24,6 +24,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         private readonly StudyNativeReader native = new();
         private StudyPreflightTransport preflight;
         private StudyCaptureTransport wire;
+        private CaptureMemoryOutbox captureDisk;
         private double now;
         private int mockCalls;
 
@@ -51,7 +52,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
             preflight = new StudyPreflightTransport();
             Invoke(connection, "ConfigureTransportForTests", preflight);
             Invoke(bridge, "ConfigureUidReaderForTests", native);
-            Invoke(provider, "ConfigureHardwareForTests", wire, new CaptureMemoryOutbox(),
+            captureDisk = new CaptureMemoryOutbox();
+            Invoke(provider, "ConfigureHardwareForTests", wire, captureDisk,
                 (Func<double>)(() => now), (Func<long>)(() => 1000000L + (long)(now * 1000)));
             coordinator.ConfigureAnalyzedStudy(provider);
             coordinator.ConfigureAdaptiveClockForTests(() => now, () => 1000000L + (long)(now * 1000));
@@ -519,6 +521,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
             info["multiroom_analysis_versions"] = new JArray(MultiRoomProtocolV2Validation.CurrentAnalysisVersion);
             info["multiroom_checkpoint_timing_versions"] = new JArray(1);
             info["multiroom_waiting_policy_versions"] = new JArray(2);
+            info["multiroom_network_metrics"] = new JArray(MultiRoomProtocolV2Validation.ByteVolumeMetric);
+            info["multiroom_checkpoint_retry_versions"] = new JArray(1);
             ((JArray)info["capabilities"]).Add("multiroom.session.analyze");
             ((JArray)info["capabilities"]).Add("multiroom.session.results");
             return info;
@@ -528,11 +532,14 @@ namespace CamDetect.MultiRoomPrototype.Tests
             public readonly CaptureFakeTransport Inner;
             public Action BeforeRunningStatusRequest, BeforeRunningStatusResponse;
             public Func<CaptureWireRequest, JObject> AnalysisReply;
+            public Func<CaptureWireRequest, string> Intercept;
             public StudyCaptureTransport(Func<long> utc) { Inner = new CaptureFakeTransport { CaptureOnly = false, Utc = utc }; }
             public void Cancel() => Inner.Cancel();
             public void SendCleanup(CaptureWireRequest request, Action<string> response) => Inner.SendCleanup(request, response);
             public void Send(CaptureWireRequest request, Action<string> response)
             {
+                string intercepted = Intercept?.Invoke(request);
+                if (intercepted != null) { Inner.Requests.Add(request); response(intercepted); return; }
                 if (MultiRoomAnalyzedProtocol.IsAnalysisOperation(request.Operation) && AnalysisReply != null)
                 {
                     Inner.Requests.Add(request);

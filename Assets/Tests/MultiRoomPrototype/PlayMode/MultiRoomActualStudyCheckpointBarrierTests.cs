@@ -43,15 +43,25 @@ namespace CamDetect.MultiRoomPrototype.Tests
             }
             Assert.AreEqual(AtomicCaptureOutbox.MaximumPendingRequests, session.PendingCount, session.ErrorCode);
 
-            coordinator.TickAdaptiveForTests();
+            coordinator.AdaptiveStudy.Tick();
             Assert.AreEqual(AdaptiveStudyState.Ready, coordinator.AdaptiveStudy.State, "The monotonic deadline elapsed.");
             Assert.AreEqual(1, coordinator.AdaptiveStudy.DueCheckpoints.Count);
-            Assert.IsFalse(session.CheckpointPending, "The full upload/event queue still prevents checkpoint materialization.");
+            Assert.IsFalse(session.CheckpointPending, "A cutoff has not yet been selected.");
             Assert.IsFalse(coordinator.DeviceRunning);
             Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
             coordinator.NavigateTo(PrototypeScreen.ActionReady);
             Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen, "Navigation cannot bypass the unsealed checkpoint barrier.");
             Assert.IsFalse(coordinator.Nfc.ReaderEnabled);
+            Assert.AreEqual(deadline, coordinator.AdaptiveStudy.Deadline);
+
+            coordinator.TickAdaptiveForTests();
+            Assert.IsEmpty(coordinator.AdaptiveStudy.DueCheckpoints,
+                "The fixed intent has independent reserved storage even when uploads fill their transport queue.");
+            Assert.IsTrue(session.CheckpointPending);
+            Assert.AreEqual(1, captureDisk.Load().checkpoint_intents.Count);
+            Assert.AreEqual(AtomicCaptureOutbox.MaximumPendingRequests + 1, session.PendingCount);
+            Assert.IsTrue(coordinator.DeviceRunning, "Processing the selected checkpoint must not add an action-idle interval.");
+            Assert.AreEqual(PrototypeScreen.ActionReady, presenter.State.Screen);
             Assert.AreEqual(deadline, coordinator.AdaptiveStudy.Deadline);
 
             // A queue this large also reaches the existing 120-request memory safety
@@ -63,12 +73,16 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(0, Count("multiroom.session.checkpoint"));
             Assert.IsFalse(coordinator.DeviceRunning);
             Assert.AreEqual(deadline, coordinator.AdaptiveStudy.Deadline);
-            // The normal stop/recovery machinery now uploads those retained requests
-            // while capture is stopped and records an aborted study, never completion.
-            for (int index = 0; index < 400 && session.Phase != CapturePhase.Aborted && session.Phase != CapturePhase.Recovery; index++) session.Tick();
-            yield return AwaitPhase(CapturePhase.Aborted);
+            // Normal synchronization retains the new immutable checkpoint intent.
+            // This frozen fake clock has not advanced its 2-second grace, so it
+            // cannot build or silently discard that intent to close the session.
+            for (int index = 0; index < 400 && session.Phase != CapturePhase.Recovery; index++) session.Tick();
+            Assert.That(session.Phase, Is.EqualTo(CapturePhase.Synchronizing).Or.EqualTo(CapturePhase.Recovery));
             Assert.AreEqual(1, Count("sniffer.stop"));
             Assert.AreEqual(0, Count("multiroom.session.finalize"));
+            Assert.IsFalse(session.SessionFinalized);
+            Assert.IsNotNull(captureDisk.Load());
+            Assert.AreEqual(1, captureDisk.Load().checkpoint_intents.Count);
             Assert.GreaterOrEqual(session.EventCount, AtomicCaptureOutbox.MaximumPendingRequests,
                 "The real synthetic event backlog must survive safe-stop synchronization.");
             Assert.AreEqual(4, session.CompletedActions);

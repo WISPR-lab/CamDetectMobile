@@ -10,7 +10,7 @@ namespace CamDetect.MultiRoomPrototype
         private string archiveOriginalError, archiveFailureReason;
         public string LastArchivePath { get; private set; }
         public bool CanKeepUnfinishedAndStartNew => Phase == CapturePhase.Recovery && !loadFailed && record != null &&
-            !CaptureMayBeRunning && !safetyBusy && inFlight == null && outbox is IArchivableCaptureOutbox;
+            !CaptureMayBeRunning && !safetyBusy && inFlight == null && checkpointInFlight == null && outbox is IArchivableCaptureOutbox;
 
         // This explicit choice performs no synchronization or cleanup. The server
         // independently verifies owned shutdown and pins the old capture source.
@@ -21,7 +21,7 @@ namespace CamDetect.MultiRoomPrototype
             archiveFailureReason ??= record.archive?.failure_reason ?? (string)record.clock_diagnostics?["failure"] ??
                 (string)record.clock_diagnostics?["reason"] ?? record.abort_reason ?? "interrupted";
             string originalError = archiveOriginalError;
-            generation++; inFlight = null; transport.Cancel();
+            generation++; inFlight = null; checkpointInFlight = null; transport.Cancel();
             SetPhase(CapturePhase.Archiving);
             try
             {
@@ -72,19 +72,19 @@ namespace CamDetect.MultiRoomPrototype
             catch (Exception) { ArchiveFailed("OUTBOX_ARCHIVE_FAILED"); return; }
             // The old object stays inert forever. Even delayed normal/cleanup
             // responses cannot touch the new object's state or active outbox.
-            generation++; safetyGeneration++; inFlight = null; transport.Cancel();
+            generation++; safetyGeneration++; inFlight = null; checkpointInFlight = null; transport.Cancel();
             Vectors.StopWithoutSampling(); scheduledCheckpoints.Clear(); record = null;
             SetPhase(CapturePhase.Archived);
             archived?.Invoke();
         }
         private void ArchiveFailed(string reason)
         {
-            generation++; inFlight = null; transport.Cancel();
+            generation++; inFlight = null; checkpointInFlight = null; transport.Cancel();
             ErrorCode = reason; SetPhase(CapturePhase.Recovery);
         }
         public MultiRoomCaptureSession CreateFreshSession()
         {
-            if (Phase != CapturePhase.Archived || record != null || safetyBusy || inFlight != null)
+            if (Phase != CapturePhase.Archived || record != null || safetyBusy || inFlight != null || checkpointInFlight != null)
                 throw new InvalidOperationException("CAPTURE_ARCHIVE_REQUIRED");
             if (freshSession != null) return freshSession;
             var replacement = new MultiRoomCaptureSession(transport, outbox, clock, utc);

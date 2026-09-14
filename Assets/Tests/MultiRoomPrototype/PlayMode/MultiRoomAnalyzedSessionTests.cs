@@ -20,6 +20,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             public readonly List<CaptureWireRequest> Requests = new();
             public readonly Dictionary<string, CaptureWireRequest> Analyses = new();
             public Action<JObject> ChangeInfo, ChangeResults;
+            public Func<CaptureWireRequest, string> Intercept;
             public string HoldOperation, DropOperation, JobState = "queued", Quality = "valid";
             public Action Release;
             public bool EnableStudy = true;
@@ -33,6 +34,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 info["multiroom_analysis_versions"] = new JArray(MultiRoomProtocolV2Validation.CurrentAnalysisVersion);
                 info["multiroom_checkpoint_timing_versions"] = new JArray(1);
                 info["multiroom_waiting_policy_versions"] = new JArray(2);
+                info["multiroom_network_metrics"] = new JArray(MultiRoomProtocolV2Validation.ByteVolumeMetric);
+                info["multiroom_checkpoint_retry_versions"] = new JArray(1);
                 ((JArray)info["capabilities"]).Add("multiroom.session.analyze");
                 ((JArray)info["capabilities"]).Add("multiroom.session.results");
                 ChangeInfo?.Invoke(info); return info;
@@ -46,6 +49,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
                     if (HoldOperation == request.Operation) { HoldOperation = null; Release = () => response(json); return; }
                     response(json);
                 }
+                string intercepted = Intercept?.Invoke(request);
+                if (intercepted != null) { Deliver(intercepted); return; }
                 if (request.Operation == "server_info") { Deliver(Envelope(request, Info())); return; }
                 if (!MultiRoomAnalyzedProtocol.IsAnalysisOperation(request.Operation)) { Capture.Send(request, Deliver); return; }
                 var sent = (JObject)JObject.Parse(request.Json)["body"];
@@ -70,6 +75,12 @@ namespace CamDetect.MultiRoomPrototype.Tests
                     ["diagnostics"] = new JObject { ["capture_frames"] = 17589, ["eligible_data_frames"] = Quality == "valid" ? 40 : 0,
                         ["parsed_device_series"] = Quality == "valid" ? 1 : 0, ["rejection_reasons"] = new JArray() }
                 };
+                if (original["network_metric"] != null)
+                {
+                    body["network_metric"] = original["network_metric"].DeepClone();
+                    body["network_units"] = MultiRoomProtocolV2Validation.ByteVolumeUnits;
+                    body["network_length_definition"] = MultiRoomProtocolV2Validation.ByteVolumeLengthDefinition;
+                }
                 if (request.Operation == "multiroom.session.results" && (JobState == "completed" || JobState == "failed"))
                 {
                     foreach (var eligible in (JArray)context["eligible_spaces"])
@@ -77,6 +88,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
                         var space = new JObject();
                         foreach (string field in new[] { "session_id", "round_id", "phase_index", "checkpoint_id", "sample_end_index", "analysis_version" })
                             space[field] = body[field].DeepClone();
+                        foreach (string field in new[] { "network_metric", "network_units", "network_length_definition" })
+                            if (body[field] != null) space[field] = body[field].DeepClone();
                         space["space_id"] = eligible["space_id"]; space["data_quality"] = Quality;
                         space["resolved"] = false; space["tbd_count"] = Quality == "valid" ? 1 : 0;
                         space["devices"] = Quality == "valid" ? new JArray(new JObject { ["device_id"] = "observed_device", ["classification"] = "TBD" }) : new JArray();
@@ -151,6 +164,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             Assert.IsTrue(session.TryQueueStudyCheckpoint(context, "phase_end", 1, 4, 4, out var checkpointId, out int end));
             Assert.AreEqual("cp_0001", checkpointId); Assert.AreEqual(session.CompletedSampleEndIndex, end);
+            Advance(2);
         }
         private void AssertRejectedResultStoppedAndPreservedData()
         {
@@ -173,6 +187,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [TestCase("multiroom_analysis_versions")]
         [TestCase("multiroom_checkpoint_timing_versions")]
         [TestCase("multiroom_waiting_policy_versions")]
+        [TestCase("multiroom_network_metrics")]
+        [TestCase("multiroom_checkpoint_retry_versions")]
         [TestCase("multiroom.session.analyze")]
         [TestCase("multiroom.session.results")]
         [TestCase("multiroom.session.checkpoint")]
@@ -191,11 +207,39 @@ namespace CamDetect.MultiRoomPrototype.Tests
             wire.EnableStudy = false; Start(); Assert.AreEqual(CapturePhase.Failed, session.Phase);
             Assert.IsFalse(wire.Requests.Any(r => r.Operation == "multiroom.session.create"));
         }
+        [Test] public void NewAnalyzedSessionAndEveryCheckpointAnalysisRequestSelectByteVolume()
+        {
+            var context = FourActionsAndTail(); wire.JobState = "completed";
+            Assert.AreEqual(MultiRoomProtocolV2Validation.ByteVolumeMetric, disk.Load().manifest.network_metric);
+            QueueCheckpoint(context); Pump();
+            foreach (var request in wire.Requests.Where(r => r.Operation == "multiroom.session.create" ||
+                r.Operation == "multiroom.session.checkpoint" || MultiRoomAnalyzedProtocol.IsAnalysisOperation(r.Operation)))
+                Assert.AreEqual(MultiRoomProtocolV2Validation.ByteVolumeMetric, (string)JObject.Parse(request.Json)["body"]["network_metric"], request.Operation);
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+        }
+        [Test] public void AnalyzedStartNeverFallsBackToAdvertisedPacketCounts()
+        {
+            wire.ChangeInfo = info => info["multiroom_network_metrics"] = new JArray("packet_count_v1");
+            Start(); Assert.AreEqual(CapturePhase.Failed, session.Phase);
+            Assert.IsFalse(wire.Requests.Any(r => r.Operation == "multiroom.session.create"));
+        }
+        [Test] public void ByteVolumeSessionRejectsOtherwiseValidLegacyCountResult()
+        {
+            var context = FourActionsAndTail(); wire.JobState = "completed";
+            int published = 0; session.StudyAnalysisReceived += _ => published++;
+            wire.ChangeResults = result => {
+                foreach (var item in ((JArray)result["spaces"]).Cast<JObject>().Append(result))
+                    foreach (string field in new[] { "network_metric", "network_units", "network_length_definition" }) item.Remove(field);
+            };
+            QueueCheckpoint(context); Pump();
+            Assert.AreEqual(0, published);
+            AssertRejectedResultStoppedAndPreservedData();
+        }
         [Test] public void CheckpointSmokeProfileStillRequiresCaptureOnlyAndInvokesNoAnalysis()
         {
             wire.EnableStudy = false; Start(false); Advance(5);
             for (int i = 0; i < 4; i++) session.ActionCompleted();
-            Advance(10); session.Finish(false); Pump();
+            Advance(12); session.Finish(false); Pump();
             Assert.AreEqual(CapturePhase.Completed, session.Phase, session.ErrorCode);
             Assert.AreEqual(1, wire.Capture.Checkpoints.Count);
             Assert.IsFalse(wire.Requests.Any(r => MultiRoomAnalyzedProtocol.IsAnalysisOperation(r.Operation)));

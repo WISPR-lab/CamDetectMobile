@@ -124,6 +124,12 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [TestCase("valid_actions_per_roi")]
         [TestCase("end_padding_seconds")]
         [TestCase("post_action_delay_seconds")]
+        [TestCase("network_metric")]
+        [TestCase("network_units")]
+        [TestCase("network_length_definition")]
+        [TestCase("checkpoint_retry_version")]
+        [TestCase("snapshot_grace_seconds")]
+        [TestCase("checkpoint_retry_budget_seconds")]
         [TestCase("build_profile")]
         public void AlteredAnalyzedIdentityFailsClosed(string field)
         {

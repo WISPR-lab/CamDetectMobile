@@ -26,6 +26,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 ["state"] = request.Operation == "multiroom.session.analyze" ? "queued" : "completed",
                 ["round_id"] = context["round_id"], ["phase_index"] = context["phase_index"],
                 ["sample_end_index"] = checkpoint["sample_end_index"], ["spaces"] = new JArray(),
+                ["network_metric"] = checkpoint["network_metric"],
+                ["network_units"] = MultiRoomProtocolV2Validation.ByteVolumeUnits,
+                ["network_length_definition"] = MultiRoomProtocolV2Validation.ByteVolumeLengthDefinition,
                 ["waiting_policy_version"] = 2, ["waiting_policy_sha256"] = new string('a', 64),
                 ["analysis_profile"] = MultiRoomProtocolV2Validation.StudyProfile,
                 ["implemented_classifiers"] = new JArray("ClfSpike"), ["placeholder_classifiers"] = new JArray("ClfSeq"),
@@ -35,7 +38,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             foreach (var eligible in (JArray)context["eligible_spaces"])
             {
                 var space = new JObject();
-                foreach (string field in new[] { "session_id", "round_id", "phase_index", "checkpoint_id", "sample_end_index", "analysis_version", "waiting_policy_version", "waiting_policy_sha256" })
+                foreach (string field in new[] { "session_id", "round_id", "phase_index", "checkpoint_id", "sample_end_index", "analysis_version", "waiting_policy_version", "waiting_policy_sha256", "network_metric", "network_units", "network_length_definition" })
                     space[field] = body[field].DeepClone();
                 space["space_id"] = eligible["space_id"]; space["data_quality"] = "valid";
                 space["resolved"] = !tbd; space["tbd_count"] = tbd ? 2 : 0;
@@ -58,9 +61,59 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 AckReader(); yield return null; Scan(uid); yield return null;
                 Advance(2); yield return new WaitForSeconds(1.1f); Scan(uid); yield return null;
             }
-            Advance(11);
+            Advance(13); // Ten observed bins, publication boundary, then snapshot grace.
             for (int index = 0; index < 30; index++) { coordinator.CaptureSession.Tick(); coordinator.TickAdaptiveForTests(); yield return null; }
             coordinator.RefreshPresentation(); yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator ActualDeferredCheckpointKeepsRecordingShowsNonmodalInstructionsAndRecordsUnresolvedContinuation()
+        {
+            wire.Intercept = request => {
+                if (request.Operation != "multiroom.session.checkpoint") return null;
+                var sent = JObject.Parse(request.Json)["body"];
+                var record = captureDisk.Load(); var sync = sent["clock_sync"];
+                long offset = (long)sync["server_unix_ms"] + ((long)sync["round_trip_ms"] + 1) / 2 - (long)sync["client_receive_unix_ms"];
+                long end = record.client_t0_unix_ms + offset + ((long)sent["sample_end_index"] + 1) * 1000;
+                return new JObject { ["id"] = request.Id, ["op"] = request.Operation, ["ok"] = false,
+                    ["status"] = 409, ["error"] = "CHECKPOINT_NOT_READY", ["body"] = new JObject {
+                        ["code"] = "CHECKPOINT_NOT_READY", ["retryable"] = true, ["retry_after_ms"] = 1000,
+                        ["requested_end_exclusive_unix_ms"] = end, ["latest_timestamped_frame_unix_ms"] = end - 100,
+                        ["latest_eligible_data_unix_ms"] = end - 100, ["snapshot_unix_ms"] = end + 2000,
+                        ["complete_prefix_bytes"] = 8192, ["coverage_deficit_ms"] = 100 } }.ToString();
+            };
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
+            yield return CompleteResultPhase("040001");
+            Assert.IsTrue(coordinator.CaptureSession.IsActive);
+            Assert.AreEqual(0, Count("sniffer.stop"));
+            var readiness = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
+            StringAssert.Contains("Preparing analysis data; follow the current instructions.", readiness.Element("body").Text.text);
+            Assert.IsEmpty(wire.Inner.Checkpoints);
+            var original = captureDisk.Load().checkpoint_intents.Single();
+            string immutableRequest = original.request.json;
+            int health = Count("sniffer.status");
+            Advance(31); yield return null; coordinator.RefreshPresentation();
+            Assert.IsTrue(coordinator.CaptureSession.IsActive);
+            Assert.IsTrue(wire.Inner.Running); Assert.AreEqual(0, Count("sniffer.stop"));
+            Assert.Greater(Count("sniffer.status"), health);
+            Assert.AreEqual(2, coordinator.AdaptiveStudy.PhaseIndex);
+            Assert.AreEqual(60, coordinator.AdaptiveStudy.IntervalSeconds);
+            Assert.AreEqual(4, coordinator.AdaptiveStudy.CompletedActions.Count);
+            StringAssert.Contains("target unresolved", readiness.Element("title").Text.text);
+            string feedback = readiness.Element("body").Text.text;
+            StringAssert.Contains("The target remains unresolved.", feedback);
+            StringAssert.DoesNotContain("TBD", feedback);
+            var retained = captureDisk.Load();
+            Assert.AreEqual(immutableRequest, retained.checkpoint_intents.Single().request.json);
+            Assert.AreEqual("deferred", retained.checkpoint_intents.Single().state);
+            var observations = retained.events.Select(e => JObject.FromObject(e))
+                .Concat(retained.pending.Where(p => p.operation == "multiroom.session.append_events").SelectMany(p => (JArray)JObject.Parse(p.json)["body"]["events"]))
+                .Concat(wire.Inner.Batches.Values.SelectMany(p => (JArray)JObject.Parse(p.Json)["body"]["events"]));
+            Assert.IsTrue(observations.Any(e => (string)e["details"]["reason"] == "continuation_without_result" &&
+                (bool?)e["details"]["study"]?["checkpoint_deferred"] == true));
+            coordinator.StopPreviewSession(); yield return AwaitPhase(CapturePhase.Recovery);
+            Assert.IsFalse(wire.Inner.Running); Assert.AreEqual(0, Count("multiroom.session.finalize"));
+            Assert.IsNotNull(captureDisk.Load());
         }
 
         [UnityTest]

@@ -88,6 +88,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 wire.HoldOperation = "multiroom.session.checkpoint";
                 if (ordinal == 8) session.Finish(false);
                 Advance(1);
+                Assert.AreEqual(prior, wire.Checkpoints.Count, "The cutoff is fixed before the two-second snapshot grace.");
+                Advance(2);
                 Assert.AreEqual(prior + 1, wire.Checkpoints.Count);
                 Assert.AreEqual(prior, session.CheckpointCount, "Server receipt alone must not count as client acknowledgement.");
                 Assert.IsTrue(session.CheckpointPending); Assert.IsTrue(wire.Running);
@@ -96,7 +98,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 Assert.AreEqual(ordinal == 4 ? "phase_end" : "post_action", (string)cp["checkpoint_type"]);
                 Assert.AreEqual(ordinal, (int)cp["action_index"]);
                 Assert.AreEqual(ordinal <= 4 ? ordinal : ordinal - 4, (int)cp["repetition_index"]);
-                Assert.AreEqual((int)now - 1, (int)cp["sample_end_index"]);
+                Assert.AreEqual((int)now - 3, (int)cp["sample_end_index"]);
                 if (ordinal == 4)
                 {
                     foreach (var upload in wire.Uploads.Values)
@@ -134,13 +136,13 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             Start(12, 7); session.SetContext(1, 2, 4, 0, "space_01"); CompleteInitialFourActions();
             session.SetContext(2, 1, 5, 0, "space_02"); Advance(11); Assert.IsEmpty(wire.Checkpoints);
-            Advance(1); var cp = JObject.Parse(wire.Checkpoints.Values.Single().Json)["body"];
+            Advance(1); Assert.IsEmpty(wire.Checkpoints); Advance(2); var cp = JObject.Parse(wire.Checkpoints.Values.Single().Json)["body"];
             Assert.AreEqual("cp_0001", (string)cp["checkpoint_id"]); Assert.AreEqual("phase_end", (string)cp["checkpoint_type"]);
             Assert.AreEqual(11, (int)cp["sample_end_index"]); Assert.AreEqual(1, (int)cp["round_index"]);
             Assert.AreEqual(2, (int)cp["repetition_index"]); Assert.AreEqual(4, (int)cp["action_index"]);
             Assert.AreEqual(1005000L, (long)cp["clock_sync"]["server_unix_ms"]);
             session.ActionCompleted(); Advance(6); Assert.AreEqual(1, wire.Checkpoints.Count);
-            Advance(1); Assert.AreEqual(2, wire.Checkpoints.Count);
+            Advance(1); Assert.AreEqual(1, wire.Checkpoints.Count); Advance(2); Assert.AreEqual(2, wire.Checkpoints.Count);
             Assert.IsTrue(JToken.DeepEquals(cp["clock_sync"], JObject.Parse(wire.Checkpoints.Values.Last().Json)["body"]["clock_sync"]), "Cumulative checkpoints freeze one calibrated time axis.");
             Assert.AreEqual(1, wire.Requests.Count(r => r.Operation == "sniffer.start")); Assert.IsTrue(wire.Running);
         }
@@ -150,7 +152,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Start(); CompleteInitialFourActions(); Pump(); Advance(9);
             session.Observe("action_finished"); wire.HoldOperation = heldOperation; Advance(1);
             Assert.IsEmpty(wire.Checkpoints, "Stored server bytes alone are not an acknowledgement.");
-            Assert.IsNotNull(wire.Release); wire.Release(); Pump(); Assert.AreEqual(1, wire.Checkpoints.Count);
+            Assert.IsNotNull(wire.Release); wire.Release(); Pump(); Assert.IsEmpty(wire.Checkpoints); Advance(2); Assert.AreEqual(1, wire.Checkpoints.Count);
             var cp = JObject.Parse(wire.Checkpoints.Values.Single().Json)["body"];
             Assert.AreEqual(9, (int)cp["sample_end_index"]);
             Assert.IsTrue(wire.Uploads.Values.Select(r => JObject.Parse(r.Json)["body"]).Any(b => (int)b["sample_start_index"] + (int)b["sample_count"] > 9));
@@ -158,7 +160,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [Test] public void FinalCheckpointIsAcknowledgedWhileCaptureRunsBeforeStopAndFinalize()
         {
             Start(); CompleteInitialFourActions(); session.Finish(false); wire.HoldOperation = "multiroom.session.checkpoint";
-            Advance(10); Assert.IsTrue(wire.Running); Assert.IsTrue(session.IsCompleting); Assert.IsFalse(wire.Requests.Any(r => r.Operation == "sniffer.stop"));
+            Advance(12); Assert.IsTrue(wire.Running); Assert.IsTrue(session.IsCompleting); Assert.IsFalse(wire.Requests.Any(r => r.Operation == "sniffer.stop"));
             wire.Release(); Pump(); Assert.AreEqual(CapturePhase.Completed, session.Phase, session.ErrorCode);
             var ops = wire.Requests.Select(r => r.Operation).ToList(); Assert.Less(ops.IndexOf("multiroom.session.checkpoint"), ops.IndexOf("sniffer.stop"));
             Assert.Less(ops.IndexOf("sniffer.stop"), ops.IndexOf("multiroom.session.finalize"));
@@ -166,9 +168,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
         [Test] public void LostCheckpointAcknowledgementReplaysDurableIdenticalRequest()
         {
-            Start(); CompleteInitialFourActions(); wire.DropOperation = "multiroom.session.checkpoint"; Advance(10);
+            Start(); CompleteInitialFourActions(); wire.DropOperation = "multiroom.session.checkpoint"; Advance(12);
             Assert.AreEqual(CapturePhase.Recovery, session.Phase); string original = wire.Checkpoints.Values.Single().Json;
-            Assert.IsTrue(disk.Load().pending.Any(p => p.json == original));
+            Assert.IsTrue(disk.Load().checkpoint_intents.Any(p => p.request.json == original));
             session = NewSession(); Pump(); Assert.IsTrue(session.Recover(false)); Pump();
             Assert.AreEqual(CapturePhase.Aborted, session.Phase, session.ErrorCode);
             Assert.AreEqual(2, wire.Requests.Count(r => r.Json == original)); Assert.AreEqual(1, wire.Checkpoints.Count);
@@ -183,7 +185,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
         [Test] public void ExplicitAbortCanDiscardRejectedDerivedCheckpointAndRetainActionEventUploads()
         {
-            Start(); CompleteInitialFourActions(); wire.FailCheckpoint = true; Advance(10);
+            Start(); CompleteInitialFourActions(); wire.FailCheckpoint = true; Advance(12);
             Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsNotNull(disk.Json);
             Assert.IsTrue(session.Recover(true)); Pump(); Assert.AreEqual(CapturePhase.Aborted, session.Phase, session.ErrorCode);
             Assert.IsNotEmpty(wire.Uploads); Assert.IsNotEmpty(wire.Batches); Assert.IsNull(disk.Json);
@@ -192,7 +194,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         public void RejectedCheckpointStopsOnceAndWaitsForExplicitRecovery(bool deferredCleanup)
         {
             Start(); CompleteInitialFourActions();
-            wire.FailCheckpoint = true; wire.DeferCleanup = deferredCleanup; Advance(10);
+            wire.FailCheckpoint = true; wire.DeferCleanup = deferredCleanup; Advance(12);
             if (deferredCleanup)
             {
                 Assert.AreEqual(CapturePhase.StoppingCapture, session.Phase);
@@ -203,7 +205,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(CapturePhase.Recovery, session.Phase);
             Assert.IsTrue(session.CaptureStopped); Assert.IsFalse(wire.Running);
             string retained = disk.Json;
-            string checkpoint = disk.Load().pending.Single(p => p.operation == "multiroom.session.checkpoint").json;
+            string checkpoint = disk.Load().checkpoint_intents.Single().request.json;
             Pump(300);
             Assert.AreEqual(CapturePhase.Recovery, session.Phase);
             Assert.AreEqual(retained, disk.Json, "Idle recovery must not append reset/stop events or retry rejected requests.");
@@ -221,22 +223,25 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(CapturePhase.Aborted, session.Phase);
             Assert.IsNotEmpty(wire.Uploads); Assert.IsNotEmpty(wire.Batches);
         }
-        [TestCase("CHECKPOINT_ALIGNMENT_FAILED: private details 04:a1:b2:c3:d4:e5", "CHECKPOINT_ALIGNMENT_FAILED")]
+        [TestCase("CHECKPOINT_ALIGNMENT_FAILED: capture timestamp coverage is short 04:a1:b2:c3:d4:e5", "CHECKPOINT_ALIGNMENT_FAILED: capture timestamp coverage is short [redacted]")]
+        [TestCase("Capture has no timestamped frame at the requested end; token=dev123 uid=04a1b2c3d4e5f6", "Capture has no timestamped frame at the requested end; token=[redacted] uid=[redacted]")]
+        [TestCase("Capture rejected {\"token\":\"dev123\"}; Bearer short-secret", "Capture rejected {\"token\":[redacted]}; Bearer [redacted]")]
         [TestCase("04:a1:b2:c3:d4:e5", "server_error")]
         [TestCase("deadbeef", "server_error")]
-        public void RejectedCheckpointReportsOneBoundedReasonWithoutRawResponse(string failure, string reason)
+        public void RejectedCheckpointReportsBoundedUsefulReasonWithoutSecretsOrHardwareIdentifiers(string failure, string reason)
         {
             var diagnostics = new System.Collections.Generic.List<string>();
             session.Diagnostic += diagnostics.Add;
             Start(); CompleteInitialFourActions(); wire.FailCheckpoint = true; wire.FailureReason = failure;
-            wire.DeferCleanup = true; Advance(10); wire.FlushCleanup(); Pump(300);
+            wire.DeferCleanup = true; Advance(12); wire.FlushCleanup(); Pump(300);
             var rejection = diagnostics.Single(d => d.StartsWith("reject op="));
             StringAssert.Contains("op=multiroom.session.checkpoint", rejection);
             StringAssert.Contains("status=500 reason=" + reason, rejection);
-            StringAssert.DoesNotContain("private details", rejection);
             StringAssert.DoesNotContain("04:a1:b2:c3:d4:e5", rejection);
+            StringAssert.DoesNotContain("04a1b2c3d4e5f6", rejection);
+            StringAssert.DoesNotContain("dev123", rejection);
             StringAssert.DoesNotContain("deadbeef", rejection);
-            Assert.Less(rejection.Length, 200);
+            Assert.Less(rejection.Length, 350);
         }
         [Test] public void FullDurableRecoveryQueueDrainsBeforeRetainedSamplesAndEvents()
         {
@@ -289,7 +294,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [Test] public void DifferentlyConfiguredDelaysStillDispatchEachCheckpointWhenDue()
         {
             Start(15, 7); session.SetContext(1, 2, 4, 0, "space_01"); CompleteInitialFourActions(); Advance(1);
-            session.SetContext(2, 1, 5, 0, "space_02"); session.ActionCompleted(); Advance(7);
+            session.SetContext(2, 1, 5, 0, "space_02"); session.ActionCompleted(); Advance(9);
             Assert.AreEqual("post_action", (string)JObject.Parse(wire.Checkpoints.Values.Single().Json)["body"]["checkpoint_type"]);
             Advance(7); Assert.AreEqual(2, wire.Checkpoints.Count);
         }

@@ -8,9 +8,12 @@ namespace CamDetect.MultiRoomPrototype
     public static class MultiRoomAnalyzedProtocol
     {
         public static bool IsAnalysisOperation(string op) => op == "multiroom.session.analyze" || op == "multiroom.session.results";
-        public static bool Supports(JObject body, bool requireCurrentWaitingPolicy = true) => (bool?)body["analyzed_study"] == true && (bool?)body["capture_only"] == false &&
+        public static bool Supports(JObject body, bool requireCurrentWaitingPolicy = true, bool requireByteVolume = true) => (bool?)body["analyzed_study"] == true && (bool?)body["capture_only"] == false &&
             (!requireCurrentWaitingPolicy || body["multiroom_waiting_policy_versions"] is JArray waitingVersions &&
                 waitingVersions.Any(x => (int?)x == MultiRoomProtocolV2Validation.CurrentWaitingPolicyVersion)) &&
+            (!requireByteVolume || body["multiroom_network_metrics"] is JArray metrics &&
+                metrics.Any(x => (string)x == MultiRoomProtocolV2Validation.ByteVolumeMetric) &&
+                body["multiroom_checkpoint_retry_versions"] is JArray retryVersions && retryVersions.Any(x => (int?)x == 1)) &&
             body["multiroom_study_profiles"] is JArray profiles && profiles.Any(x => (string)x == MultiRoomProtocolV2Validation.StudyProfile) &&
             body["multiroom_analysis_versions"] is JArray versions && versions.Any(x => (int?)x == MultiRoomProtocolV2Validation.CurrentAnalysisVersion) &&
             body["multiroom_checkpoint_timing_versions"] is JArray timingVersions && timingVersions.Any(x => (int?)x == StudyTimingVersion) &&
@@ -29,6 +32,24 @@ namespace CamDetect.MultiRoomPrototype
         private JObject studyEventContext;
         public void SetStudyEventContext(JObject context) => studyEventContext = context == null ? null : (JObject)context.DeepClone();
 
+        public void ObserveStudyContinuation(AdaptiveStudyContinuation continuation)
+        {
+            if (continuation == null || !IsAnalyzedStudy || continuation.SessionId != ServerSessionId)
+                throw new InvalidOperationException("STUDY_CONTINUATION_SCOPE_MISMATCH");
+            var previous = studyEventContext;
+            try
+            {
+                studyEventContext = new JObject { ["round_id"] = "round_" + continuation.RoundId.ToString("D2"),
+                    ["phase_index"] = continuation.PhaseIndex, ["space_id"] = continuation.SpaceId,
+                    ["checkpoint_id"] = continuation.CheckpointId, ["sample_end_index"] = continuation.SampleEndIndex,
+                    ["decision"] = continuation.Decision, ["checkpoint_deferred"] = true,
+                    ["waiting_policy_version"] = record.manifest.study["waiting_policy_version"]?.DeepClone() };
+                Observe("action_reset", continuation.Decision);
+                Diagnostic?.Invoke("[MultiRoomCheckpoint] id=" + continuation.CheckpointId + " state=checkpoint_deferred decision=" + continuation.Decision);
+            }
+            finally { studyEventContext = previous; }
+        }
+
         public bool TryQueueStudyCheckpoint(JObject context, string type, int roundIndex, int repetitionIndex, int globalActionId,
             out string checkpointId, out int sampleEndIndex)
         {
@@ -38,25 +59,28 @@ namespace CamDetect.MultiRoomPrototype
                 throw new InvalidOperationException("WAITING_POLICY_SCOPE_MISMATCH");
             if (!EnsureSamplingContinuity() || !EnsureStudyTimingUsable()) return false;
             CollectSamples();
-            int end = CompletedSampleEndIndex;
+            // A complete bin may still be held briefly for an observed NFC edge.
+            // Freeze only publishable bins; upload/acknowledgement delay never
+            // causes the chosen endpoint or its clock evidence to be reselected.
+            int end = Math.Min(CompletedSampleEndIndex, Vectors.PublishableSampleCount(clock()) - 1);
             int tail = (int)record.manifest.study[type == "phase_end" ? "end_padding_seconds" : "post_action_delay_seconds"];
             // Finish ten complete post-action bins, not a partially observed last bin.
             foreach (var eligible in (JArray)context["eligible_spaces"])
                 if (((JArray)eligible["valid_windows"]).Count == 0 || (int)eligible["valid_windows"].Last["sample_end_index"] + tail > end + 1) return false;
             QueueAll();
-            if (record.samples.Any(s => s.index <= end) || record.events.Count > 0 || record.pending.Count >= AtomicCaptureOutbox.MaximumPendingRequests) { Save(); return false; }
             string id = "cp_" + record.next_checkpoint_index.ToString("D4");
             var request = MultiRoomProtocolV2Requests.Checkpoint(new CheckpointDescription {
                 session_id = record.server_session_id, checkpoint_id = id, checkpoint_type = type,
                 sample_end_index = end, checkpoint_unix_ms = utc(), channel_map_hash = record.channel_map_hash,
                 round_index = roundIndex, repetition_index = repetitionIndex, action_index = globalActionId,
                 clock_sync = record.clock_sync, clock_observation = record.clock_observation,
-                timing_policy_version = StudyTimingPolicyVersion, study_context = (JObject)context.DeepClone()
+                timing_policy_version = StudyTimingPolicyVersion, study_context = (JObject)context.DeepClone(),
+                network_metric = record.manifest.network_metric
             }, null, NewId(), utc());
-            record.pending.Add(CapturePending.From(CaptureWireRequest.From(request)));
+            AddCheckpointIntent(CaptureWireRequest.From(request));
             record.next_checkpoint_index++; Save(); checkpointId = id; sampleEndIndex = end;
             Diagnostic?.Invoke("[MultiRoomCheckpoint] id=" + id + " type=" + type + " round_id=" + (string)context["round_id"] +
-                " phase=" + (int)context["phase_index"] + " sample_end_index=" + end);
+                " phase=" + (int)context["phase_index"] + " sample_end_index=" + end + " network_metric=" + record.manifest.network_metric);
             Changed?.Invoke(); return true;
         }
         private void QueueStudyAnalysis(JObject checkpoint)
@@ -66,6 +90,7 @@ namespace CamDetect.MultiRoomPrototype
             string id = "an_" + (string)checkpoint["checkpoint_id"] + "_v" + version;
             var body = new JObject { ["schema_version"] = 2, ["session_id"] = record.server_session_id,
                 ["analysis_id"] = id, ["checkpoint_id"] = checkpoint["checkpoint_id"], ["analysis_version"] = version };
+            if (record.manifest.network_metric != null) body["network_metric"] = record.manifest.network_metric;
             var request = MultiRoomProtocolV2Requests.FromBody("multiroom.session.analyze", body, null, NewId(), utc());
             record.pending.Add(CapturePending.From(CaptureWireRequest.ForStudy(request, (string)record.manifest.study["profile"])));
             record.pending_analyses.Add(new JObject { ["analysis_id"] = id, ["checkpoint_id"] = checkpoint["checkpoint_id"],
@@ -76,6 +101,7 @@ namespace CamDetect.MultiRoomPrototype
         }
         private void ValidateAnalysisScope(JObject sent, JObject body)
         {
+            MultiRoomProtocolV2Validation.RequireNetworkMetric(body, record.manifest.network_metric);
             if (!IsAnalyzedStudy || (string)body["session_id"] != record.server_session_id ||
                 (string)body["analysis_id"] != (string)sent["analysis_id"] || (int?)body["analysis_version"] != (int?)sent["analysis_version"])
                 throw new InvalidOperationException("ANALYSIS_SCOPE_MISMATCH");
@@ -102,6 +128,7 @@ namespace CamDetect.MultiRoomPrototype
             var expected = record.pending_analyses[0];
             var body = new JObject { ["schema_version"] = 2, ["session_id"] = record.server_session_id,
                 ["analysis_id"] = expected["analysis_id"], ["analysis_version"] = (int?)expected["analysis_version"] ?? 1 };
+            if (record.manifest.network_metric != null) body["network_metric"] = record.manifest.network_metric;
             Send(CaptureWireRequest.ForStudy(MultiRoomProtocolV2Requests.FromBody("multiroom.session.results", body, null, NewId(), utc()),
                 (string)record.manifest.study["profile"]), result => {
                 ValidateAnalysisScope(body, result);

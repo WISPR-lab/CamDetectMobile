@@ -36,6 +36,12 @@ namespace CamDetect.MultiRoomPrototype
         public string compatible_server_fingerprint;
         public int checkpoint_timing_version;
         public int waiting_policy_version;
+        public string network_metric;
+        public string network_units;
+        public string network_length_definition;
+        public int checkpoint_retry_version;
+        public int snapshot_grace_seconds;
+        public int checkpoint_retry_budget_seconds;
     }
 
     /// <summary>Attested adaptive-study contract; the checkpoint smoke profile stays separate.</summary>
@@ -49,7 +55,9 @@ namespace CamDetect.MultiRoomPrototype
         public const int ValidActionsPerRoi = 4;
         public const int EndPaddingSeconds = 10;
         public const int PostActionDelaySeconds = 10;
-        public const string BuildProfile = "stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10";
+        public const int SnapshotGraceSeconds = 2;
+        public const int CheckpointRetryBudgetSeconds = 30;
+        public const string BuildProfile = "stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10 network_metric=wifi_data_frame_bytes_v1 checkpoint_retry_version=1 snapshot_grace=2 retry_budget=30";
 
         public static void Apply(MultiRoomBuildIdentityData identity)
         {
@@ -62,6 +70,12 @@ namespace CamDetect.MultiRoomPrototype
             identity.analysis_version = AnalysisVersion;
             identity.waiting_policy_version = WaitingPolicyVersion;
             identity.checkpoint_timing_version = 1;
+            identity.network_metric = CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeMetric;
+            identity.network_units = CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeUnits;
+            identity.network_length_definition = CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeLengthDefinition;
+            identity.checkpoint_retry_version = 1;
+            identity.snapshot_grace_seconds = SnapshotGraceSeconds;
+            identity.checkpoint_retry_budget_seconds = CheckpointRetryBudgetSeconds;
             identity.schedule_profile = ScheduleProfile;
             identity.phase_intervals_seconds = new[] { 30, 60, 120, 240 };
             identity.cooldown_seconds = CooldownSeconds;
@@ -76,6 +90,10 @@ namespace CamDetect.MultiRoomPrototype
             return identity != null && identity.mode == "Production" && identity.stage == "NfcAnalyzedStudy" &&
                 identity.checkpoints && identity.analyzed_study && identity.analysis_profile == AnalysisProfile &&
                 identity.analysis_version == AnalysisVersion && identity.waiting_policy_version == WaitingPolicyVersion && identity.checkpoint_timing_version == 1 && identity.schedule_profile == ScheduleProfile &&
+                identity.network_metric == CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeMetric &&
+                identity.network_units == CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeUnits &&
+                identity.network_length_definition == CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeLengthDefinition &&
+                identity.checkpoint_retry_version == 1 && identity.snapshot_grace_seconds == SnapshotGraceSeconds && identity.checkpoint_retry_budget_seconds == CheckpointRetryBudgetSeconds &&
                 identity.phase_intervals_seconds != null && identity.phase_intervals_seconds.SequenceEqual(new[] { 30, 60, 120, 240 }) &&
                 identity.cooldown_seconds == CooldownSeconds && identity.valid_actions_per_roi == ValidActionsPerRoi &&
                 identity.end_padding_seconds == EndPaddingSeconds && identity.post_action_delay_seconds == PostActionDelaySeconds &&

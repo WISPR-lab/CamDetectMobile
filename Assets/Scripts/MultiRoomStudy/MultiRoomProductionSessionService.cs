@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using CamDetect.MultiRoomPrototype;
 using UnityEngine;
@@ -43,11 +44,23 @@ public sealed class MultiRoomProductionSessionService : MonoBehaviour, IMultiRoo
     {
         private readonly MultiRoomProductionSessionService owner;
         private readonly BluetoothMonitorServerClient server;
-        private Coroutine current;
+        private sealed class PendingSend { public Coroutine coroutine; }
+        private readonly List<PendingSend> current = new();
         public Transport(MultiRoomProductionSessionService owner, BluetoothMonitorServerClient server) { this.owner = owner; this.server = server; }
         public void Send(CaptureWireRequest request, Action<string> response)
-        { current = owner.StartCoroutine(server.SendCaptureValidationRequest(request, response)); }
+        {
+            // One ordinary upload/health request and one checkpoint build may
+            // coexist. Existing RFCOMM IDs correlate their out-of-order replies.
+            if (current.Count >= 2) throw new InvalidOperationException("CAPTURE_TRANSPORT_REQUEST_BOUND");
+            var pending = new PendingSend(); current.Add(pending);
+            pending.coroutine = owner.StartCoroutine(server.SendCaptureValidationRequest(request, json =>
+            { current.Remove(pending); response(json); }));
+        }
         public void SendCleanup(CaptureWireRequest request, Action<string> response) => server.SendCaptureCleanupRequest(request, response);
-        public void Cancel() { if (current != null) owner.StopCoroutine(current); current = null; }
+        public void Cancel()
+        {
+            foreach (var pending in current) if (pending.coroutine != null) owner.StopCoroutine(pending.coroutine);
+            current.Clear();
+        }
     }
 }

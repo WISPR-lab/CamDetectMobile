@@ -95,12 +95,23 @@ namespace CamDetect.MultiRoomPrototype
     }
     [Serializable] public sealed class CaptureSample { public int index; public float[] values; }
     [Serializable] public sealed class CaptureReceipt { public string upload_id, binary_sha256; public int sample_start_index, sample_count; }
+    // The logical request and upload barriers never change after selection. Retry
+    // scheduling is local durable state, separate from the protocol request body.
+    [Serializable] public sealed class CaptureCheckpointIntent
+    {
+        public CapturePending request;
+        public string checkpoint_id, state = "grace";
+        public int required_sample_end_index, attempt_count;
+        public long required_event_sequence, selected_unix_ms, not_before_unix_ms;
+        public long first_attempt_unix_ms, retry_deadline_unix_ms, next_attempt_unix_ms;
+        public JObject diagnostics;
+    }
     [Serializable] public sealed class CaptureRecoveryRecord
     {
         public int outbox_version = 1, schema_version = 2;
         public string build_id, client_session_id, server_session_id, channel_map_hash, capture_id;
         public CreateManifest manifest;
-        public bool capture_started, capture_may_be_running, terminal_sent, checkpoint_tail_pending;
+        public bool capture_started, capture_may_be_running, terminal_sent, checkpoint_tail_pending, checkpoint_completion_deferred;
         public long client_t0_unix_ms, sniffer_t0_unix_ms, next_event_sequence = 1, last_acknowledged_sequence;
         public int next_sample_index, completed_actions, retries, wrong_tags, unknown_tags;
         public int next_checkpoint_index = 1;
@@ -117,6 +128,7 @@ namespace CamDetect.MultiRoomPrototype
         public List<ProtocolEvent> events = new();
         public List<CaptureReceipt> receipts = new();
         public List<JObject> pending_analyses = new();
+        public List<CaptureCheckpointIntent> checkpoint_intents = new();
     }
     public sealed class AtomicCaptureOutbox : IArchivableCaptureOutbox
     {
@@ -172,12 +184,28 @@ namespace CamDetect.MultiRoomPrototype
             var manifest = MultiRoomProtocolV2Validation.ValidateBody("multiroom.session.create", JObject.FromObject(r.manifest));
             if (r.client_session_id != r.manifest.client_session_id || r.channel_map_hash != MultiRoomProtocolV2Validation.ChannelMapHash((JArray)manifest["channel_map"]))
                 throw new InvalidDataException("CAPTURE_OUTBOX_MAP");
-            if (r.pending.Count > MaximumPendingRequests || r.samples.Count > 4096 || r.events.Count > 256 || r.receipts.Count > 4096 || r.pending_analyses == null || r.pending_analyses.Count > 320)
+            if (r.pending.Count > MaximumPendingRequests || r.samples.Count > 4096 || r.events.Count > 256 || r.receipts.Count > 4096 || r.pending_analyses == null || r.pending_analyses.Count > 320 || r.checkpoint_intents == null || r.checkpoint_intents.Count > 320)
                 throw new InvalidDataException("CAPTURE_OUTBOX_BOUND");
             foreach (var analysis in r.pending_analyses)
                 if (r.manifest.study == null || analysis?["analysis_id"]?.Type != JTokenType.String || analysis["eligible_space_ids"] is not JArray eligible || eligible.Count == 0 ||
                     eligible.Any(id => !r.manifest.channel_map.Any(c => c.space_id == (string)id))) throw new InvalidDataException("CAPTURE_OUTBOX_ANALYSIS_SCOPE");
-            foreach (var pending in r.pending)
+            foreach (var intent in r.checkpoint_intents)
+            {
+                if (intent?.request == null || intent.request.operation != "multiroom.session.checkpoint" ||
+                    !new[] { "grace", "in_flight", "backoff", "deferred", "acknowledged" }.Contains(intent.state) ||
+                    intent.attempt_count < 0 || intent.required_sample_end_index < 0 || intent.required_event_sequence < 0 ||
+                    intent.selected_unix_ms <= 0 || intent.not_before_unix_ms < intent.selected_unix_ms ||
+                    intent.retry_deadline_unix_ms < intent.first_attempt_unix_ms ||
+                    intent.diagnostics != null && intent.diagnostics.ToString(Formatting.None).Length > 2048)
+                    throw new InvalidDataException("CAPTURE_OUTBOX_CHECKPOINT_INTENT");
+                var body = JObject.Parse(intent.request.json)["body"];
+                if ((string)body["checkpoint_id"] != intent.checkpoint_id || (int?)body["sample_end_index"] != intent.required_sample_end_index ||
+                    (string)body["session_id"] != r.server_session_id || !JToken.DeepEquals(body["network_metric"], manifest["network_metric"]))
+                    throw new InvalidDataException("CAPTURE_OUTBOX_CHECKPOINT_SCOPE");
+            }
+            if (r.checkpoint_intents.Select(x => x.checkpoint_id).Distinct(StringComparer.Ordinal).Count() != r.checkpoint_intents.Count)
+                throw new InvalidDataException("CAPTURE_OUTBOX_CHECKPOINT_DUPLICATE");
+            foreach (var pending in r.pending.Concat(r.checkpoint_intents.Select(x => x.request)))
             {
                 var packet = pending.Request((string)r.manifest.study?["profile"]);
                 var envelope = JObject.Parse(packet.Json);

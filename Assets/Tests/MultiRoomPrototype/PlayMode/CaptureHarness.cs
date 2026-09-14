@@ -104,6 +104,12 @@ namespace CamDetect.MultiRoomPrototype.Tests
                     string id = abort ? "abort_id" : "finalization_id"; result[id] = b[id].DeepClone(); break;
                 default: Assert.Fail("Forbidden operation: " + r.Operation); break;
             }
+            if (!failed && b["network_metric"] != null && (r.Operation == "multiroom.session.create" || r.Operation == "multiroom.session.checkpoint"))
+            {
+                result["network_metric"] = b["network_metric"].DeepClone();
+                result["network_units"] = "bytes_per_bin";
+                result["network_length_definition"] = "original_80211_frame_length_including_reported_fcs";
+            }
             return new JObject { ["id"] = r.Id, ["op"] = r.Operation, ["ok"] = !failed, ["status"] = failed ? 500 : 200,
                 ["error"] = failed ? FailureReason : null, ["body"] = result }.ToString(Formatting.None);
         }

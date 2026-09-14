@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using CamDetect.MultiRoom.ProtocolV2;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -25,7 +26,7 @@ namespace CamDetect.MultiRoomPrototype
             completedActionOrdinal == 4 ? "phase_end" : "post_action";
         public static int ExpectedCheckpointCount(int totalActions) => Math.Max(0, totalActions - 3);
     }
-    /// <summary>One serialized production transaction queue, independent of Unity and NFC hardware.</summary>
+    /// <summary>Durable production uploads and one independent checkpoint lane, separate from Unity and NFC hardware.</summary>
     public sealed partial class MultiRoomCaptureSession
     {
         private readonly IMultiRoomCaptureTransport transport;
@@ -58,8 +59,8 @@ namespace CamDetect.MultiRoomPrototype
         public bool HasRecovery => loadFailed || record != null;
         public bool IsActive => Phase == CapturePhase.Active;
         public bool CaptureMayBeRunning => (loadFailed && !SafetyCaptureStopped) || record?.capture_may_be_running == true;
-        public bool Syncing => inFlight != null || record?.pending.Count > 0;
-        public int PendingCount => record?.pending.Count ?? 0;
+        public bool Syncing => inFlight != null || checkpointInFlight != null || record?.pending.Count > 0 || OutstandingCheckpointIntents;
+        public int PendingCount => (record?.pending.Count ?? 0) + (record?.checkpoint_intents.Count(x => x.state != "acknowledged") ?? 0);
         public int AcknowledgedChunks => record?.receipts.Count ?? acknowledgedChunks;
         public string ServerSessionId => record?.server_session_id ?? completedSessionId;
         public int CompletedActions => record?.completed_actions ?? completedActions;
@@ -69,7 +70,7 @@ namespace CamDetect.MultiRoomPrototype
         public bool CaptureStopped => stopConfirmed && !CaptureMayBeRunning;
         public bool SessionFinalized => Phase == CapturePhase.Completed && !string.IsNullOrEmpty(ServerSessionId);
         public bool CheckpointPending => scheduledCheckpoints.Count > 0 ||
-            record?.pending.Any(p => p.operation == "multiroom.session.checkpoint") == true || inFlight?.Operation == "multiroom.session.checkpoint";
+            record?.pending.Any(p => p.operation == "multiroom.session.checkpoint") == true || inFlight?.Operation == "multiroom.session.checkpoint" || RetryingCheckpointIntents;
         private string completedSessionId;
         private int completedActions, checkpointCount, uploadedActionSampleCount;
         private long eventCount;
@@ -98,7 +99,8 @@ namespace CamDetect.MultiRoomPrototype
                 client_session_id = clientId, app_version = buildId, notes = "build=" + buildId + "; commit=" + commit, method = "nfc_tag", client_created_unix_ms = utc(),
                 spaces = state.Areas.Select(a => new Space { space_id = a.Id, display_name = a.Name, role = a.IsTransit ? "transit" : targets.Any(t => t.Id == a.Id) ? "target" : "safe" }).ToArray(),
                 channel_map = targets.Select((a, i) => new Channel { channel_index = i, space_id = a.Id }).ToArray(),
-                schedule = new Schedule { round_count = Math.Max(1, state.RoundCount), repetitions_per_target = repetitions }, study = study == null ? null : (JObject)study.DeepClone()
+                schedule = new Schedule { round_count = Math.Max(1, state.RoundCount), repetitions_per_target = repetitions }, study = study == null ? null : (JObject)study.DeepClone(),
+                network_metric = study == null ? null : MultiRoomProtocolV2Validation.ByteVolumeMetric
             };
             try
             {
@@ -192,7 +194,7 @@ namespace CamDetect.MultiRoomPrototype
         {
             if (!IsActive) return;
             if (!EnsureSamplingContinuity()) return;
-            if (!stopped && (scheduledCheckpoints.Count > 0 || record.pending.Any(p => p.operation == "multiroom.session.checkpoint") || inFlight?.Operation == "multiroom.session.checkpoint"))
+            if (!stopped && CheckpointPending)
             {
                 // Continue sampling the post-action tail and polling capture health until
                 // the final checkpoint's action/event uploads and materialization are acknowledged.
@@ -204,13 +206,14 @@ namespace CamDetect.MultiRoomPrototype
         private void CompleteNormalStop(bool stopped)
         {
             scheduledCheckpoints.Clear();
+            RetainOutstandingCheckpointsAtStop();
             record.checkpoint_tail_pending = false;
             Vectors.RecordFinalZero(clock()); CollectSamples();
             record.terminal_intent = stopped ? "stopped" : "completed";
             record.terminal_unix_ms = utc();
             ObserveCore(stopped ? "device_test_stopped" : "session_completed");
             QueueAll(); Save();
-            // An already-sent request finishes or times out before this queue sends stop.
+            // Independent cleanup cancels both request lanes and preempts builds.
             BeginSafeStop(false, true);
         }
         private void InterruptCore(string reason, bool resumeSynchronization = true)
@@ -227,7 +230,7 @@ namespace CamDetect.MultiRoomPrototype
             if (!record.terminal_sent)
                 ObserveCore(reason == "connection_lost" ? reason : "action_reset", reason);
             QueueAll(); Save();
-            generation++; inFlight = null; transport.Cancel();
+            generation++; inFlight = null; checkpointInFlight = null; transport.Cancel();
             ErrorCode = reason == "connection_lost" ? "CONNECTION_LOST_CAPTURE_UNCONFIRMED" : "CAPTURE_RECOVERY_REQUIRED";
             if (reason != "connection_lost" && !record.terminal_sent && !string.IsNullOrEmpty(record.server_session_id) &&
                 (!stopConfirmed || record.capture_may_be_running))
@@ -238,17 +241,18 @@ namespace CamDetect.MultiRoomPrototype
         {
             if (Phase != CapturePhase.Recovery || loadFailed || record == null) return false;
             if (abort && record.terminal_sent) { ErrorCode = "RESUME_TERMINAL_RECONCILIATION"; Changed?.Invoke(); return false; }
+            PrepareCheckpointRecovery(abort);
             if (abort) record.pending.RemoveAll(p => p.operation == "multiroom.session.checkpoint");
             if (abort && IsAnalyzedStudy) { record.pending.RemoveAll(p => MultiRoomAnalyzedProtocol.IsAnalysisOperation(p.operation)); record.pending_analyses.Clear(); }
             // Scheduled delays use this process's monotonic clock. A restarted process
             // cannot resume that sampling tail or claim normal completion without it.
-            if (record.checkpoint_tail_pending && !record.terminal_sent)
+            if (record.checkpoint_tail_pending && !record.terminal_sent && !OutstandingCheckpointIntents)
             { record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc(); record.checkpoint_tail_pending = false; }
             else if (abort || string.IsNullOrEmpty(record.terminal_intent))
             { record.terminal_intent = "aborted"; record.abort_reason = "operator_aborted"; record.terminal_unix_ms = utc(); }
             inspectionOnly = false; recovering = true; stopConfirmed = false; remoteState = null;
             ErrorCode = CaptureStartFailed ? "CAPTURE_START_FAILED" : "";
-            generation++; inFlight = null; transport.Cancel();
+            generation++; inFlight = null; checkpointInFlight = null; transport.Cancel();
             try { Save(); SetPhase(CapturePhase.RecoveringServer); return true; }
             catch (Exception) { SetPhase(CapturePhase.Recovery); return false; }
         }
@@ -264,9 +268,10 @@ namespace CamDetect.MultiRoomPrototype
             if (inFlight != null)
             {
                 if (clock() >= deadline) Interrupt("connection_lost");
+                else try { TickCheckpointIntents(); } catch (Exception) { PreserveFailure("CHECKPOINT_OR_OUTBOX_INVALID"); }
                 return;
             }
-            try { Pump(); }
+            try { TickCheckpointIntents(); if (!safetyBusy) Pump(); }
             catch (Exception) { PreserveFailure("CAPTURE_VALIDATION_FAILED"); }
         }
         private void Pump()
@@ -277,7 +282,7 @@ namespace CamDetect.MultiRoomPrototype
                 case CapturePhase.RecoveringServer:
                     Send(CaptureWireRequest.Control("server_info", utc()), body =>
                     {
-                        if (IsAnalyzedStudy && recovering && !inspectionOnly && record.pending.Any(p => MultiRoomAnalyzedProtocol.IsAnalysisOperation(p.operation)) && !MultiRoomAnalyzedProtocol.Supports(body, requireCurrentWaitingPolicy: (int?)record.manifest.study?["waiting_policy_version"] == MultiRoomProtocolV2Validation.CurrentWaitingPolicyVersion))
+                        if (IsAnalyzedStudy && recovering && !inspectionOnly && (OutstandingCheckpointIntents || record.pending.Any(p => MultiRoomAnalyzedProtocol.IsAnalysisOperation(p.operation))) && !MultiRoomAnalyzedProtocol.Supports(body, requireCurrentWaitingPolicy: (int?)record.manifest.study?["waiting_policy_version"] == MultiRoomProtocolV2Validation.CurrentWaitingPolicyVersion, requireByteVolume: record.manifest.network_metric != null))
                         { PreserveFailure("ANALYZED_STUDY_REQUIRED"); return; }
                         if (!recovering && IsAnalyzedStudy && !MultiRoomAnalyzedProtocol.Supports(body))
                         { FailBeforeCreate("WAITING_POLICY_UNSUPPORTED"); return; }
@@ -297,7 +302,8 @@ namespace CamDetect.MultiRoomPrototype
                     Save();
                     Send(CaptureWireRequest.From(MultiRoomProtocolV2Requests.Create(record.manifest, null, NewId(), utc())), body =>
                     {
-                        if ((string)body["channel_map_hash"] != record.channel_map_hash || (int)body["channel_count"] != record.manifest.channel_map.Length) throw new InvalidOperationException();
+                        if ((string)body["channel_map_hash"] != record.channel_map_hash || (int)body["channel_count"] != record.manifest.channel_map.Length ||
+                            (string)body["network_metric"] != record.manifest.network_metric) throw new InvalidOperationException();
                         record.server_session_id = (string)body["session_id"];
                         if (string.IsNullOrWhiteSpace(record.server_session_id)) throw new InvalidOperationException("SERVER_SESSION_REQUIRED");
                         Save();
@@ -323,13 +329,20 @@ namespace CamDetect.MultiRoomPrototype
                     else if (record.pending.Count > 0) SendPending();
                     else if (IsActive && IsAnalyzedStudy && clock() >= nextStudyClockRetry)
                         SendCaptureHealthObservation(timingRetry: true);
-                    else if (IsCompleting && scheduledCheckpoints.Count == 0) CompleteNormalStop(false);
+                    else if (IsCompleting && !CheckpointPending) CompleteNormalStop(false);
                     else if (IsActive && IsAnalyzedStudy && record.pending_analyses.Count > 0) PollStudyAnalysis();
                     else if (Phase == CapturePhase.Synchronizing)
                     {
                         // A recovered outbox may already be at its durable request bound.
                         // Drain it before materializing the retained sample/event buffers.
                         if (record.samples.Count > 0 || record.events.Count > 0) { QueueAll(); Save(); }
+                        else if (OutstandingCheckpointIntents)
+                        {
+                            if (HasDeferredCheckpoints && !RetryingCheckpointIntents)
+                            { ErrorCode = "CHECKPOINT_DEFERRED"; Save(); SetPhase(CapturePhase.Recovery); }
+                        }
+                        else if (record.checkpoint_completion_deferred)
+                        { ErrorCode = "CHECKPOINT_ANALYSIS_INCOMPLETE"; Save(); SetPhase(CapturePhase.Recovery); }
                         else SetPhase(CapturePhase.Verifying);
                     }
                     break;
@@ -365,14 +378,16 @@ namespace CamDetect.MultiRoomPrototype
                         if (record.pending.Count != 0 || !JToken.DeepEquals(body[key], JObject.Parse(terminal.Json)["body"][key])) throw new InvalidOperationException(); Close(); }); break;
             }
         }
-        private void Send(CaptureWireRequest request, Action<JObject> completed)
+        private void Send(CaptureWireRequest request, Action<JObject> completed, bool checkpointLane = false)
         {
             Diagnostic?.Invoke("send op=" + request.Operation + " request_id=" + request.Id + " phase=" + Phase);
-            int currentGeneration = generation; inFlight = request; deadline = clock() + RequestTimeoutSeconds;
+            int currentGeneration = generation;
+            if (checkpointLane) { checkpointInFlight = request; checkpointRequestDeadline = clock() + RequestTimeoutSeconds; }
+            else { inFlight = request; deadline = clock() + RequestTimeoutSeconds; }
             transport.Send(request, json =>
             {
-                if (currentGeneration != generation || inFlight != request) return;
-                inFlight = null;
+                if (currentGeneration != generation || (checkpointLane ? checkpointInFlight : inFlight) != request) return;
+                if (checkpointLane) checkpointInFlight = null; else inFlight = null;
                 if (json == null) { Interrupt("connection_lost"); return; }
                 try
                 {
@@ -381,6 +396,7 @@ namespace CamDetect.MultiRoomPrototype
                     bool ok = envelope["ok"]?.Type == JTokenType.Boolean && (bool)envelope["ok"];
                     if (!ok)
                     {
+                        if (HandleCheckpointNotReady(request, json)) return;
                         string status = envelope["status"]?.Type == JTokenType.Integer ? envelope["status"].ToString() : "invalid";
                         Diagnostic?.Invoke("reject op=" + request.Operation + " request_id=" + request.Id +
                             " status=" + status + " reason=" + SafeServerReason(envelope["error"]));
@@ -408,12 +424,17 @@ namespace CamDetect.MultiRoomPrototype
         }
         private static string SafeServerReason(JToken error)
         {
-            // Report only a bounded leading machine reason. Never log response bodies,
-            // credentials, arbitrary free text, or identifiers such as raw NFC UIDs.
             if (error?.Type != JTokenType.String) return "server_error";
-            string code = new string(((string)error).TakeWhile(c => char.IsLetterOrDigit(c) || c == '_').Take(64).ToArray());
-            if (code.Length == 0 || !char.IsLetter(code[0]) || code.All(c => "0123456789abcdefABCDEF".Contains(c))) return "server_error";
-            return code;
+            // Keep a useful bounded sentence, while removing structured secrets,
+            // hardware identifiers and opaque IDs before any diagnostic output.
+            string message = new string(((string)error).Take(4096).Select(c => c >= 32 && c <= 126 ? c : ' ').ToArray());
+            message = Regex.Replace(message, @"\b((?:token|password|authorization|secret|(?:nfc[_ -]?)?uid|device[_ -]?id)[""']?\s*[:=]\s*)(?:""[^""]*""|'[^']*'|[^\s,;]+)", "$1[redacted]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            message = Regex.Replace(message, @"\bBearer\s+[^\s,;]+", "Bearer [redacted]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            message = Regex.Replace(message, @"\b(?:[0-9a-f]{2}[:-]){3,}[0-9a-f]{2}\b|\b[0-9a-f]{8,}\b|\b[A-Za-z0-9+/=\-]{24,}\b", "[redacted]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            message = Regex.Replace(message, @"\s+", " ").Trim();
+            if (string.IsNullOrEmpty(message.Replace("[redacted]", "").Trim(' ', ':', '=', ',', ';')))
+                return "server_error";
+            return message.Length > 200 ? message.Substring(0, 200) : message;
         }
         private void SendPending()
         {
@@ -440,15 +461,7 @@ namespace CamDetect.MultiRoomPrototype
                 { ValidateAnalysisScope(sent, body); }
                 else
                 {
-                    foreach (string key in new[] { "checkpoint_id", "checkpoint_type", "sample_end_index", "channel_map_hash" })
-                        if (!JToken.DeepEquals(sent[key], body[key])) throw new InvalidOperationException();
-                    if ((int)body["target_count"] != record.manifest.channel_map.Length) throw new InvalidOperationException();
-                    record.acknowledged_checkpoints++;
-                    Diagnostic?.Invoke("[MultiRoomCheckpoint] id=" + (string)sent["checkpoint_id"] + " state=acknowledged");
-                    // Recovery closes interrupted capture. Replay already-durable
-                    // analysis requests, but never initiate new classification
-                    // merely because an old checkpoint acknowledgement was lost.
-                    if (sent["study_context"] != null && !recovering) QueueStudyAnalysis(sent);
+                    AcknowledgeCheckpoint(sent, body);
                 }
                 record.pending.RemoveAt(0); Save();
             });
@@ -478,9 +491,7 @@ namespace CamDetect.MultiRoomPrototype
                 var cp = scheduledCheckpoints[0];
                 int end = (int)Math.Floor(clock() - recordingStart) - 1;
                 if (end < 0 || end >= record.next_sample_index) throw new InvalidOperationException("CHECKPOINT_SAMPLE_RANGE_INVALID");
-                QueueAll(); // Serialized queue: all samples/events MUST be acknowledged before this operation.
-                if (record.samples.Count > 0 || record.events.Count > 0 || record.pending.Count >= AtomicCaptureOutbox.MaximumPendingRequests)
-                { Save(); return; }
+                QueueAll(); // Only this fixed prefix is an acknowledgement dependency.
                 var request = MultiRoomProtocolV2Requests.Checkpoint(new CheckpointDescription {
                     session_id = record.server_session_id, checkpoint_id = "cp_" + record.next_checkpoint_index.ToString("D4"),
                     checkpoint_type = cp.type, checkpoint_unix_ms = utc(), sample_end_index = end,
@@ -488,7 +499,7 @@ namespace CamDetect.MultiRoomPrototype
                     channel_map_hash = record.channel_map_hash, clock_sync = record.clock_sync }, null, NewId(), utc());
                 Diagnostic?.Invoke("[MultiRoomCheckpoint] id=cp_" + record.next_checkpoint_index.ToString("D4") +
                     " type=" + cp.type + " action_ordinal=" + cp.action + " sample_end_index=" + end);
-                record.pending.Add(CapturePending.From(CaptureWireRequest.From(request)));
+                AddCheckpointIntent(CaptureWireRequest.From(request));
                 record.next_checkpoint_index++; scheduledCheckpoints.RemoveAt(0); Save();
             }
         }
@@ -550,7 +561,7 @@ namespace CamDetect.MultiRoomPrototype
         }
         private void VerifyStoredData(JObject body)
         {
-            if (record.pending.Count != 0 || record.events.Count != 0 || record.samples.Count != 0 || (long)body["last_event_sequence"] != record.next_event_sequence - 1 || (long)body["event_count"] != record.next_event_sequence - 1) throw new InvalidOperationException();
+            if (OutstandingCheckpointIntents || record.pending.Count != 0 || record.events.Count != 0 || record.samples.Count != 0 || (long)body["last_event_sequence"] != record.next_event_sequence - 1 || (long)body["event_count"] != record.next_event_sequence - 1) throw new InvalidOperationException();
             var ranges = (JArray)body["sample_ranges"];
             if (ranges.Count != record.receipts.Count || ((JArray)body["missing_sample_ranges"]).Count != 0) throw new InvalidOperationException();
             foreach (var r in record.receipts)
@@ -573,7 +584,7 @@ namespace CamDetect.MultiRoomPrototype
         }
         private void Close()
         {
-            if (string.IsNullOrWhiteSpace(record.server_session_id) || !stopConfirmed)
+            if (string.IsNullOrWhiteSpace(record.server_session_id) || !stopConfirmed || OutstandingCheckpointIntents)
                 throw new InvalidOperationException("CAPTURE_COMPLETION_REQUIRES_SERVER_SESSION_AND_STOP");
             bool aborted = record.terminal_intent == "aborted";
             acknowledgedChunks = record.receipts.Count;
@@ -597,12 +608,12 @@ namespace CamDetect.MultiRoomPrototype
             if (Phase == CapturePhase.Archived) return;
             if (Phase == CapturePhase.Archiving) { ArchiveFailed(error); return; }
             ErrorCode = error;
-            if (loadFailed) { generation++; inFlight = null; transport.Cancel(); if (!safetyBusy) SetPhase(CapturePhase.Recovery); return; }
+            if (loadFailed) { generation++; inFlight = null; checkpointInFlight = null; transport.Cancel(); if (!safetyBusy) SetPhase(CapturePhase.Recovery); return; }
             if (record == null) { SetPhase(CapturePhase.Failed); return; }
             // A rejected durable request must await an explicit retry/abort. Sending it
             // again from stop completion would repeatedly stop capture and grow the
             // event outbox, especially when cleanup callbacks arrive asynchronously.
-            bool awaitExplicitRetry = !IsActive || record.pending.Count > 0;
+            bool awaitExplicitRetry = !IsActive || record.pending.Count > 0 || OutstandingCheckpointIntents;
             InterruptCore("app_error", resumeSynchronization: !awaitExplicitRetry); ErrorCode = error;
         }
         private void Save()
@@ -611,7 +622,7 @@ namespace CamDetect.MultiRoomPrototype
             try { outbox.Save(record); }
             catch (Exception)
             {
-                loadFailed = true; Vectors.StopWithoutSampling(); generation++; inFlight = null; transport.Cancel();
+                loadFailed = true; Vectors.StopWithoutSampling(); generation++; inFlight = null; checkpointInFlight = null; transport.Cancel();
                 ErrorCode = "OUTBOX_WRITE_FAILED";
                 BeginSafeStop(false);
                 throw;

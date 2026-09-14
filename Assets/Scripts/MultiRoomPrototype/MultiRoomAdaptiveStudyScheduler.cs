@@ -86,6 +86,19 @@ namespace CamDetect.MultiRoomPrototype
         public bool Succeeded;
     }
 
+    /// <summary>Availability evidence, never a classifier result or a TBD count.</summary>
+    public sealed class AdaptiveStudyContinuation
+    {
+        public string SessionId { get; internal set; }
+        public string SpaceId { get; internal set; }
+        public string CheckpointId { get; internal set; }
+        public int RoundId { get; internal set; }
+        public int PhaseIndex { get; internal set; }
+        public int SampleEndIndex { get; internal set; }
+        public string Decision => "continuation_without_result";
+        public string Reason => "checkpoint_deferred";
+    }
+
     /// <summary>
     /// Pure monotonic scheduler for the negotiated analyzed study. The capture-only
     /// smoke schedule and TimerManager do not use this class. Transport, sampling,
@@ -105,7 +118,8 @@ namespace CamDetect.MultiRoomPrototype
         {
             public string CheckpointId, AnalysisVersion;
             public int SampleEndIndex, PhaseIndex, RepetitionIndex, ActivityGeneration;
-            public bool Valid, Applied;
+            public bool Valid, Applied, Deferred, InvalidResult;
+            public double SelectedAt;
         }
 
         private readonly string sessionId;
@@ -119,6 +133,7 @@ namespace CamDetect.MultiRoomPrototype
         private readonly Dictionary<string, int> activityGenerations = new(StringComparer.Ordinal);
         private readonly List<AdaptiveCompletedAction> completed = new();
         private readonly List<int> exhausted = new();
+        private readonly List<AdaptiveStudyContinuation> continuations = new();
         private int roundPosition;
         private double lastClock = double.NegativeInfinity, actionStartedAt;
 
@@ -137,6 +152,7 @@ namespace CamDetect.MultiRoomPrototype
         public int GlobalActionId => completed.Count + 1;
         public IReadOnlyList<AdaptiveCompletedAction> CompletedActions => completed.AsReadOnly();
         public IReadOnlyList<int> ExhaustedRoundIds => exhausted.AsReadOnly();
+        public IReadOnlyList<AdaptiveStudyContinuation> ContinuationsWithoutResult => continuations.AsReadOnly();
         public IReadOnlyList<string> UnresolvedSpaceIds => CurrentRound.TargetSpaceIds.Where(id => !resolved.Contains(id)).ToArray();
         public string CurrentSpaceId => ActiveSpaceId ?? CurrentRound.TargetSpaceIds.FirstOrDefault(id =>
             !resolved.Contains(id) && CompletedForSpace(id) < ActionsPerPhase);
@@ -293,9 +309,28 @@ namespace CamDetect.MultiRoomPrototype
             {
                 CheckpointId = checkpointId, SampleEndIndex = sampleEndIndex, AnalysisVersion = analysisVersion,
                 PhaseIndex = action.PhaseIndex, RepetitionIndex = action.RepetitionIndex,
-                ActivityGeneration = action.ActivityGeneration
+                ActivityGeneration = action.ActivityGeneration, SelectedAt = now
             };
             return true;
+        }
+
+        public bool MarkCheckpointDeferred(string checkpointId)
+        {
+            if (string.IsNullOrEmpty(checkpointId) || State == AdaptiveStudyState.Interrupted || State == AdaptiveStudyState.Complete)
+                return false;
+            bool changed = false;
+            foreach (var pair in results.Where(p => p.Value.CheckpointId == checkpointId))
+            {
+                var expected = pair.Value;
+                // Do not let availability fallback bypass a rejected statistical
+                // result, a newer action, or a checkpoint from an earlier phase.
+                if (expected.Applied || expected.InvalidResult || expected.Deferred || expected.PhaseIndex != PhaseIndex ||
+                    expected.RepetitionIndex != CompletedForSpace(pair.Key) || ActiveSpaceId == pair.Key ||
+                    !activityGenerations.TryGetValue(pair.Key, out int generation) || generation != expected.ActivityGeneration) continue;
+                expected.Deferred = true; changed = true;
+            }
+            if (changed) Tick();
+            return changed;
         }
 
         public bool ApplyResult(AdaptiveStudyResult result)
@@ -312,11 +347,14 @@ namespace CamDetect.MultiRoomPrototype
             if (!result.Succeeded || result.Quality != "valid" || result.ObservedDeviceCount <= 0 || result.TbdCount < 0 ||
                 result.TbdCount > result.ObservedDeviceCount || (PhaseIndex == 1 && expected.RepetitionIndex < ActionsPerPhase))
             {
+                expected.InvalidResult = true;
+                expected.Deferred = false;
                 AnalysisBlockReason = !result.Succeeded || string.IsNullOrEmpty(result.Quality) ? "analysis_error" : result.Quality != "valid" ? result.Quality :
                     result.ObservedDeviceCount <= 0 ? "no_eligible_traffic" : "insufficient_action_history";
                 return true;
             }
             expected.Applied = expected.Valid = true;
+            expected.Deferred = expected.InvalidResult = false;
             AnalysisBlockReason = null;
             if (result.TbdCount == 0) resolved.Add(result.SpaceId);
             Tick();
@@ -361,8 +399,18 @@ namespace CamDetect.MultiRoomPrototype
             bool allResolved = CurrentRound.TargetSpaceIds.All(resolved.Contains);
             bool phaseReady = CurrentRound.TargetSpaceIds.Where(id => !resolved.Contains(id)).All(id =>
                 CompletedForSpace(id) == ActionsPerPhase && results.TryGetValue(id, out ExpectedResult result) &&
-                result.Valid && result.PhaseIndex == PhaseIndex && result.RepetitionIndex == ActionsPerPhase);
+                (result.Valid || result.Deferred && !result.InvalidResult) && result.PhaseIndex == PhaseIndex && result.RepetitionIndex == ActionsPerPhase);
             if (!allResolved && !phaseReady) return false;
+            var deferred = CurrentRound.TargetSpaceIds.Where(id => !resolved.Contains(id) && results.TryGetValue(id, out var result) && result.Deferred).ToArray();
+            // Retry processing does not become additional instructed quiet time.
+            // For an unavailable phase decision, the existing 300-second cooldown
+            // starts at the frozen selection barrier, not at retry expiration.
+            double transitionAnchor = deferred.Length == 0 ? now : CurrentRound.TargetSpaceIds
+                .Where(results.ContainsKey).Max(id => results[id].SelectedAt);
+            foreach (string id in deferred)
+                continuations.Add(new AdaptiveStudyContinuation { SessionId = sessionId, SpaceId = id,
+                    CheckpointId = results[id].CheckpointId, RoundId = CurrentRound.RoundId,
+                    PhaseIndex = PhaseIndex, SampleEndIndex = results[id].SampleEndIndex });
             if (allResolved || IntervalPolicyExhausted)
             {
                 if (!allResolved) exhausted.Add(CurrentRound.RoundId);
@@ -372,7 +420,7 @@ namespace CamDetect.MultiRoomPrototype
                     return true;
                 }
                 roundPosition++;
-                BeginRound(now);
+                BeginRound(transitionAnchor);
                 return true;
             }
             PhaseIndex++;
@@ -380,7 +428,7 @@ namespace CamDetect.MultiRoomPrototype
             counts.Clear();
             results.Clear();
             AnalysisBlockReason = null;
-            Deadline = now + CooldownSeconds;
+            Deadline = transitionAnchor + CooldownSeconds;
             WaitingReason = "inter_phase_cooldown";
             WaitingConfirmed = false;
             RetryRequired = false;

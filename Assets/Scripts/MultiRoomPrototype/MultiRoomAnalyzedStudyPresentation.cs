@@ -31,7 +31,8 @@ namespace CamDetect.MultiRoomPrototype
                 string details = $"ROUND {study.CurrentRound.RoundId}: {string.Join(", ", study.CurrentRound.TargetSpaceIds.Select(Name))}\nTIMING PHASE {study.PhaseIndex} · IDLE {study.IntervalSeconds}s\n" +
                     $"Current / next target: {(target == null ? "Awaiting analysis" : Name(target))}\nREPETITION {Math.Max(1, study.RepetitionIndex)} OF 4\n" +
                     $"Safe area this round: {string.Join(", ", study.CurrentRound.SafeSpaceIds.Select(Name))}\n" +
-                    $"Waiting compliance is assumed; exact location is unknown.\n{coordinator.StudyQuality}\n" + classifiers;
+                    $"Waiting compliance is assumed; exact location is unknown.\n{coordinator.StudyQuality}\n" +
+                    (string.IsNullOrEmpty(capture.CheckpointPreparationStatus) ? "" : capture.CheckpointPreparationStatus + "\n") + classifiers;
                 if (state.Screen == PrototypeScreen.Readiness)
                 {
                     string title = study.State == AdaptiveStudyState.AwaitingAnalysis ? "Waiting for scoped analysis" :
@@ -40,7 +41,9 @@ namespace CamDetect.MultiRoomPrototype
                     string phaseFeedback = coordinator.LatestStudyResultSummary == null ? "" : coordinator.LatestStudyResultSummary + "\n" + coordinator.StudyResultNextStep + "\n\n";
                     string analysisWait = study.State == AdaptiveStudyState.AwaitingAnalysis && study.AnalysisBlockReason == null ?
                         "Storing the checkpoint and running analysis. Results appear here when ready.\n" : "";
-                    SetAnalyzedStudyBody(phaseFeedback + analysisWait + (!capture.StudyTimingReady ? "Checking timing\u2014please keep waiting.\n" : "") + $"{Math.Ceiling(study.RemainingSeconds)} seconds remaining.\n" +
+                    SetAnalyzedStudyBody(phaseFeedback + analysisWait +
+                        (string.IsNullOrEmpty(capture.CheckpointPreparationStatus) ? "" : capture.CheckpointPreparationStatus + "\n") +
+                        (!capture.StudyTimingReady ? "Checking timing\u2014please keep waiting.\n" : "") + $"{Math.Ceiling(study.RemainingSeconds)} seconds remaining.\n" +
                         (study.WaitingReason == "first_roi_clean_baseline" ? "The first action in this ROI requires a clean 90-second baseline.\n" : "") +
                         MultiRoomSpaceGraphModel.WaitingHint + "\n" +
                         (coordinator.StudyRetryRequired ? "The reported mistake remains in the data. Use Retry action to restart the required waiting period from the retry time before another tap." :

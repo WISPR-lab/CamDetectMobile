@@ -12,6 +12,29 @@ namespace CamDetect.MultiRoom.ProtocolV2
     public static partial class MultiRoomProtocolV2Validation
     {
         public const long MaxInt = 2147483647, MaxTime = 9007199254740991;
+        public const string ByteVolumeMetric = "wifi_data_frame_bytes_v1";
+        public const string ByteVolumeUnits = "bytes_per_bin";
+        public const string ByteVolumeLengthDefinition = "original_80211_frame_length_including_reported_fcs";
+        internal const string NetworkIdentityFields = "network_metric network_units network_length_definition";
+        internal static void ValidateNetworkMetric(JObject body)
+        {
+            if (body["network_metric"] != null)
+                Require(Str(body["network_metric"]) == ByteVolumeMetric, "Unsupported network metric; count fallback is prohibited");
+        }
+        internal static void ValidateNetworkIdentity(JObject body)
+        {
+            ValidateNetworkMetric(body);
+            if (body["network_metric"] == null)
+                Require(body["network_units"] == null && body["network_length_definition"] == null, "Network identity requires an explicit metric");
+            else
+                Require((string)body["network_units"] == ByteVolumeUnits && (string)body["network_length_definition"] == ByteVolumeLengthDefinition,
+                    "Network feature definition mismatch");
+        }
+        public static void RequireNetworkMetric(JObject body, string expectedMetric)
+        {
+            ValidateNetworkIdentity(body);
+            Require((string)body["network_metric"] == expectedMetric, "Network metric differs from the frozen session");
+        }
         public static readonly string[] Operations = { "multiroom.session.create", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.status", "multiroom.session.finalize", "multiroom.session.abort", "multiroom.session.checkpoint", "multiroom.session.analyze", "multiroom.session.results" };
         private static readonly string[] Methods = { "nfc_tag", "qr_code", "ar_button" };
         private static readonly string[] EventTypes = "connection_ready connection_lost registration_completed action_window_opened action_started action_finished wrong_registered_tag unknown_tag duplicate_scan_ignored mistake_reported action_reset transit_started transit_finished device_test_stopped session_started capture_started capture_stopped session_completed".Split(' ');
@@ -90,7 +113,8 @@ namespace CamDetect.MultiRoom.ProtocolV2
             string name = op.Substring("multiroom.session.".Length);
             if (name == "create")
             {
-                Obj(b, "schema_version app_version method spaces channel_map schedule client_created_unix_ms", "client_session_id notes study");
+                Obj(b, "schema_version app_version method spaces channel_map schedule client_created_unix_ms", "client_session_id notes study network_metric");
+                ValidateNetworkMetric(b);
                 if (b["client_session_id"] == null) b["client_session_id"] = JValue.CreateNull();
                 if (b["notes"] == null) b["notes"] = JValue.CreateNull();
                 if (!Null(b["client_session_id"])) Id(b["client_session_id"]);
@@ -121,7 +145,8 @@ namespace CamDetect.MultiRoom.ProtocolV2
             if (name == "status") { Obj(b, "schema_version session_id"); return b; }
             if (name == "analyze" || name == "results")
             {
-                Obj(b, "schema_version session_id analysis_id analysis_version" + (name == "analyze" ? " checkpoint_id" : ""));
+                Obj(b, "schema_version session_id analysis_id analysis_version" + (name == "analyze" ? " checkpoint_id" : ""), "network_metric");
+                ValidateNetworkMetric(b);
                 // Version 1 remains readable/replayable; new sessions negotiate version 2.
                 Id(b["analysis_id"]); Int(b["analysis_version"], 1, CurrentAnalysisVersion);
                 if (name == "analyze") Id(b["checkpoint_id"]);
@@ -129,7 +154,8 @@ namespace CamDetect.MultiRoom.ProtocolV2
             }
             if (name == "checkpoint")
             {
-                Obj(b, "schema_version session_id checkpoint_id checkpoint_type sample_end_index checkpoint_unix_ms round_index repetition_index action_index channel_map_hash", "clock_sync study_context timing_policy_version clock_observation");
+                Obj(b, "schema_version session_id checkpoint_id checkpoint_type sample_end_index checkpoint_unix_ms round_index repetition_index action_index channel_map_hash", "clock_sync study_context timing_policy_version clock_observation network_metric");
+                ValidateNetworkMetric(b);
                 Id(b["checkpoint_id"]); Hash(b["channel_map_hash"]);
                 Require(new[] { "phase_end", "post_action" }.Contains(Str(b["checkpoint_type"])), "Invalid checkpoint type");
                 Int(b["sample_end_index"], 0, MaxInt - 1); Int(b["checkpoint_unix_ms"], 0, MaxTime);

@@ -64,6 +64,109 @@ namespace CamDetect.MultiRoomPrototype.Tests
             "safe", targets.ToDictionary(target => target, target => new[] { "safe", target }));
 
         [Test]
+        public void DeferredPhaseContinuesUnresolvedWithCooldownAnchoredBeforeRetryBudget()
+        {
+            var h = new Harness(new AdaptiveStudyRound(1, new[] { "roi" }, new[] { "safe" }));
+            AdaptiveCompletedAction fourth = null;
+            for (int i = 0; i < 4; i++) fourth = h.Complete();
+            var unavailable = h.Register(fourth);
+            double cutoffSelection = h.Now;
+            h.Now += 32;
+            Assert.IsTrue(h.Scheduler.MarkCheckpointDeferred(unavailable.CheckpointId));
+            Assert.AreEqual(2, h.Scheduler.PhaseIndex);
+            Assert.AreEqual(60, h.Scheduler.IntervalSeconds);
+            Assert.AreEqual(cutoffSelection + 300, h.Scheduler.Deadline, "Snapshot grace/retries do not become an extra action-idle interval.");
+            CollectionAssert.AreEqual(new[] { "roi" }, h.Scheduler.UnresolvedSpaceIds);
+            Assert.IsNull(h.Scheduler.AnalysisBlockReason);
+            var continuation = h.Scheduler.ContinuationsWithoutResult.Single();
+            Assert.AreEqual("continuation_without_result", continuation.Decision);
+            Assert.AreEqual("checkpoint_deferred", continuation.Reason);
+            Assert.AreEqual(unavailable.CheckpointId, continuation.CheckpointId);
+            Assert.AreEqual(unavailable.SampleEndIndex, continuation.SampleEndIndex);
+            Assert.AreEqual(1, continuation.PhaseIndex);
+            unavailable.TbdCount = 0;
+            Assert.IsFalse(h.Scheduler.ApplyResult(unavailable), "An earlier-phase late result cannot resolve the new phase.");
+        }
+
+        [Test]
+        public void DeferredEarlierRoiCannotSkipUntestedRoiOrMoveItsCleanBaseline()
+        {
+            var h = new Harness(new AdaptiveStudyRound(1, new[] { "a", "b" }, new[] { "safe" }));
+            AdaptiveCompletedAction fourth = null;
+            for (int i = 0; i < 4; i++) fourth = h.Complete();
+            var unavailable = h.Register(fourth);
+            double deadline = h.Scheduler.Deadline;
+            h.Now += 32;
+            Assert.IsTrue(h.Scheduler.MarkCheckpointDeferred(unavailable.CheckpointId));
+            Assert.AreEqual(1, h.Scheduler.PhaseIndex);
+            Assert.AreEqual("b", h.Scheduler.CurrentSpaceId);
+            Assert.AreEqual(0, h.Scheduler.CompletedForSpace("b"));
+            Assert.AreEqual(deadline, h.Scheduler.Deadline);
+            Assert.IsEmpty(h.Scheduler.ContinuationsWithoutResult, "Continuation is recorded at a phase decision, not fabricated as a result for an untested target.");
+            h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("b", h.Now));
+        }
+
+        [Test]
+        public void DeferredIntermediateCheckpointDoesNotMoveNextActionDeadlineOrRepetition()
+        {
+            var h = new Harness(new AdaptiveStudyRound(1, new[] { "roi" }, new[] { "safe" }));
+            h.PhaseWithTbd();
+            var action = h.Complete(); var unavailable = h.Register(action);
+            double deadline = action.CompletedAt + 60;
+            h.Now += 32;
+            Assert.IsTrue(h.Scheduler.MarkCheckpointDeferred(unavailable.CheckpointId));
+            Assert.AreEqual(deadline, h.Scheduler.Deadline);
+            Assert.AreEqual(2, h.Scheduler.RepetitionIndex);
+            Assert.IsEmpty(h.Scheduler.ContinuationsWithoutResult);
+            h.Now = deadline; h.Scheduler.Tick();
+            Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+            unavailable.TbdCount = 0;
+            Assert.IsFalse(h.Scheduler.ApplyResult(unavailable), "A result preceding the next accepted entry remains stale.");
+        }
+
+        [Test]
+        public void RepeatedDeferredPhasesExhaustNormalBoundsWithoutInventingTbdResults()
+        {
+            var h = new Harness(new AdaptiveStudyRound(1, new[] { "roi" }, new[] { "safe" }));
+            var intervals = new List<int>();
+            while (h.Scheduler.State != AdaptiveStudyState.Complete)
+            {
+                intervals.Add(h.Scheduler.IntervalSeconds);
+                for (int i = 0; i < 4; i++)
+                {
+                    var action = h.Complete();
+                    if (action.CheckpointType == null) continue;
+                    var unavailable = h.Register(action); h.Now += 32;
+                    Assert.IsTrue(h.Scheduler.MarkCheckpointDeferred(unavailable.CheckpointId));
+                }
+            }
+            CollectionAssert.AreEqual(new[] { 30, 60, 120, 240 }, intervals);
+            Assert.AreEqual(16, h.Scheduler.CompletedActions.Count);
+            Assert.AreEqual(13, h.CheckpointOrdinal);
+            Assert.AreEqual(4, h.Scheduler.ContinuationsWithoutResult.Count);
+            CollectionAssert.AreEqual(new[] { "roi" }, h.Scheduler.UnresolvedSpaceIds);
+            CollectionAssert.AreEqual(new[] { 1 }, h.Scheduler.ExhaustedRoundIds);
+        }
+
+        [TestCase("no_eligible_traffic")]
+        [TestCase("timing_invalid")]
+        [TestCase("insufficient_action_history")]
+        public void DeferredFallbackCannotBypassActualInvalidAnalysis(string quality)
+        {
+            var h = new Harness(Round(1, "roi"));
+            AdaptiveCompletedAction fourth = null;
+            for (int i = 0; i < 4; i++) fourth = h.Complete();
+            var rejected = h.Register(fourth); rejected.Quality = quality;
+            Assert.IsTrue(h.Scheduler.ApplyResult(rejected));
+            Assert.IsFalse(h.Scheduler.MarkCheckpointDeferred(rejected.CheckpointId));
+            Assert.IsFalse(h.Scheduler.MarkCheckpointDeferred("unrelated_checkpoint"));
+            h.Now += 1000; h.Scheduler.Tick();
+            Assert.AreEqual(AdaptiveStudyState.AwaitingAnalysis, h.Scheduler.State);
+            Assert.AreEqual(quality, h.Scheduler.AnalysisBlockReason);
+            Assert.IsEmpty(h.Scheduler.ContinuationsWithoutResult);
+        }
+
+        [Test]
         public void ThirtySixtyOneTwentyTwoFortyStopsBeforeExceedingThreeHundred()
         {
             var h = new Harness(Round(1, "roi"));

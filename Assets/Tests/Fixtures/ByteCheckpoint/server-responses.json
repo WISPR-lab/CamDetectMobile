@@ -1,0 +1,198 @@
+[
+  {
+    "id": "create_bytes",
+    "op": "multiroom.session.create",
+    "ok": true,
+    "status": 200,
+    "error": null,
+    "body": {
+      "schema_version": 2,
+      "session_id": "mr2_00000000000000000000000000000001",
+      "state": "created",
+      "channel_count": 2,
+      "channel_map_hash": "5d9dd97e9fae42a2e45dbba9630a1f0646fae4fc2da3816fce1654a8ab601400",
+      "created_unix_ms": 1789415199704,
+      "network_metric": "wifi_data_frame_bytes_v1",
+      "network_units": "bytes_per_bin",
+      "network_length_definition": "original_80211_frame_length_including_reported_fcs"
+    }
+  },
+  {
+    "id": "upload_bytes_1",
+    "op": "multiroom.session.upload_action",
+    "ok": true,
+    "status": 200,
+    "error": null,
+    "body": {
+      "schema_version": 2,
+      "session_id": "mr2_00000000000000000000000000000001",
+      "upload_id": "upload_0001",
+      "sample_start_index": 0,
+      "sample_count": 480,
+      "channel_count": 2,
+      "binary_sha256": "05ac3bc1b9439d367fda5e4d5540c465c649061fd4316cd4cea60262128e768b",
+      "stored": true,
+      "idempotent_replay": false
+    }
+  },
+  {
+    "id": "events_bytes",
+    "op": "multiroom.session.append_events",
+    "ok": true,
+    "status": 200,
+    "error": null,
+    "body": {
+      "schema_version": 2,
+      "session_id": "mr2_00000000000000000000000000000001",
+      "batch_id": "events_0001",
+      "accepted_count": 1,
+      "duplicate_count": 0,
+      "last_sequence": 1,
+      "idempotent_replay": false
+    }
+  },
+  {
+    "id": "checkpoint_bytes_1",
+    "op": "multiroom.session.checkpoint",
+    "ok": false,
+    "status": 409,
+    "error": "CHECKPOINT_NOT_READY",
+    "body": {
+      "code": "CHECKPOINT_NOT_READY",
+      "retryable": true,
+      "retry_after_ms": 1000,
+      "requested_end_exclusive_unix_ms": 1700000480000,
+      "latest_timestamped_frame_unix_ms": 1700000479875,
+      "latest_eligible_data_unix_ms": 1700000000300,
+      "snapshot_unix_ms": 1700000482000,
+      "complete_prefix_bytes": 1908,
+      "coverage_deficit_ms": 125
+    }
+  },
+  {
+    "id": "upload_bytes_2",
+    "op": "multiroom.session.upload_action",
+    "ok": true,
+    "status": 200,
+    "error": null,
+    "body": {
+      "schema_version": 2,
+      "session_id": "mr2_00000000000000000000000000000001",
+      "upload_id": "upload_0002",
+      "sample_start_index": 480,
+      "sample_count": 4,
+      "channel_count": 2,
+      "binary_sha256": "7c3ea9654fea391aca05e968ca36c86cf05e984495692d2ca84653a4ef494554",
+      "stored": true,
+      "idempotent_replay": false
+    }
+  },
+  {
+    "id": "checkpoint_bytes_1",
+    "op": "multiroom.session.checkpoint",
+    "ok": true,
+    "status": 200,
+    "error": null,
+    "body": {
+      "schema_version": 2,
+      "session_id": "mr2_00000000000000000000000000000001",
+      "checkpoint_id": "cp_0001",
+      "checkpoint_type": "phase_end",
+      "sample_end_index": 479,
+      "channel_map_hash": "5d9dd97e9fae42a2e45dbba9630a1f0646fae4fc2da3816fce1654a8ab601400",
+      "target_count": 2,
+      "stored": true,
+      "network_artifact_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0001/network_signal.bin",
+      "network_artifact_sha256": "ba096b840e88c7d36d9399126bd2a5a55a3a9a253212ccd1f65ef220ccca7c26",
+      "capture_artifact_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0001/capture_snapshot.pcapng",
+      "capture_artifact_sha256": "c39b80bbbb3642b7ec4f1696cd235ab8684e88d0c117d3e9ab36666c21cf3a0d",
+      "manifest_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0001/manifest.json",
+      "manifest_sha256": "69b74a222c902f3a07e2e2f15ad76b3af6ccebdc2b45fc2e734be40095da02ee",
+      "created_unix_ms": 1789415199764,
+      "network_metric": "wifi_data_frame_bytes_v1",
+      "network_units": "bytes_per_bin",
+      "network_length_definition": "original_80211_frame_length_including_reported_fcs"
+    }
+  },
+  {
+    "id": "checkpoint_bytes_1",
+    "op": "multiroom.session.checkpoint",
+    "ok": true,
+    "status": 200,
+    "error": null,
+    "body": {
+      "capture_artifact_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0001/capture_snapshot.pcapng",
+      "capture_artifact_sha256": "c39b80bbbb3642b7ec4f1696cd235ab8684e88d0c117d3e9ab36666c21cf3a0d",
+      "channel_map_hash": "5d9dd97e9fae42a2e45dbba9630a1f0646fae4fc2da3816fce1654a8ab601400",
+      "checkpoint_id": "cp_0001",
+      "checkpoint_type": "phase_end",
+      "created_unix_ms": 1789415199764,
+      "manifest_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0001/manifest.json",
+      "manifest_sha256": "69b74a222c902f3a07e2e2f15ad76b3af6ccebdc2b45fc2e734be40095da02ee",
+      "network_artifact_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0001/network_signal.bin",
+      "network_artifact_sha256": "ba096b840e88c7d36d9399126bd2a5a55a3a9a253212ccd1f65ef220ccca7c26",
+      "network_length_definition": "original_80211_frame_length_including_reported_fcs",
+      "network_metric": "wifi_data_frame_bytes_v1",
+      "network_units": "bytes_per_bin",
+      "sample_end_index": 479,
+      "schema_version": 2,
+      "session_id": "mr2_00000000000000000000000000000001",
+      "stored": true,
+      "target_count": 2
+    }
+  },
+  {
+    "id": "checkpoint_bytes_2",
+    "op": "multiroom.session.checkpoint",
+    "ok": true,
+    "status": 200,
+    "error": null,
+    "body": {
+      "schema_version": 2,
+      "session_id": "mr2_00000000000000000000000000000001",
+      "checkpoint_id": "cp_0002",
+      "checkpoint_type": "post_action",
+      "sample_end_index": 483,
+      "channel_map_hash": "5d9dd97e9fae42a2e45dbba9630a1f0646fae4fc2da3816fce1654a8ab601400",
+      "target_count": 2,
+      "stored": true,
+      "network_artifact_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0002/network_signal.bin",
+      "network_artifact_sha256": "b887586f06cb70a0c46a25ec0d239ae57789c2ec11c9f0533d081d35bd20cd92",
+      "capture_artifact_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0002/capture_snapshot.pcapng",
+      "capture_artifact_sha256": "4e29b5885dff64cbb26894d3ce3546fed75cbb898192f1980320f6f7bd84c0c4",
+      "manifest_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0002/manifest.json",
+      "manifest_sha256": "202fb15287f040dd49eb9ee3b6f6c525bdb3c7a9fa12da513e203794945dd45b",
+      "created_unix_ms": 1789415199808,
+      "network_metric": "wifi_data_frame_bytes_v1",
+      "network_units": "bytes_per_bin",
+      "network_length_definition": "original_80211_frame_length_including_reported_fcs"
+    }
+  },
+  {
+    "id": "checkpoint_bytes_1",
+    "op": "multiroom.session.checkpoint",
+    "ok": true,
+    "status": 200,
+    "error": null,
+    "body": {
+      "capture_artifact_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0001/capture_snapshot.pcapng",
+      "capture_artifact_sha256": "c39b80bbbb3642b7ec4f1696cd235ab8684e88d0c117d3e9ab36666c21cf3a0d",
+      "channel_map_hash": "5d9dd97e9fae42a2e45dbba9630a1f0646fae4fc2da3816fce1654a8ab601400",
+      "checkpoint_id": "cp_0001",
+      "checkpoint_type": "phase_end",
+      "created_unix_ms": 1789415199764,
+      "manifest_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0001/manifest.json",
+      "manifest_sha256": "69b74a222c902f3a07e2e2f15ad76b3af6ccebdc2b45fc2e734be40095da02ee",
+      "network_artifact_path": "artifacts/mr2_00000000000000000000000000000001/checkpoints/cp_0001/network_signal.bin",
+      "network_artifact_sha256": "ba096b840e88c7d36d9399126bd2a5a55a3a9a253212ccd1f65ef220ccca7c26",
+      "network_length_definition": "original_80211_frame_length_including_reported_fcs",
+      "network_metric": "wifi_data_frame_bytes_v1",
+      "network_units": "bytes_per_bin",
+      "sample_end_index": 479,
+      "schema_version": 2,
+      "session_id": "mr2_00000000000000000000000000000001",
+      "stored": true,
+      "target_count": 2
+    }
+  }
+]

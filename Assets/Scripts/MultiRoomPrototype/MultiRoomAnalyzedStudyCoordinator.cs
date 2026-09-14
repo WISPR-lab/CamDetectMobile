@@ -14,6 +14,7 @@ namespace CamDetect.MultiRoomPrototype
         private JArray invalidStudyWindows = new();
         private int studyRoundStart, studyPhaseStart, studyRound, studyPhase, activeStudyStart = -1;
         private int uncertainStudyStart = -1;
+        private int recordedStudyContinuations;
         private string lastStudyViewKey, studyQuality = "No analysis yet";
         public MultiRoomAdaptiveStudyScheduler AdaptiveStudy { get; private set; }
         public bool IsNfcAnalyzedStudy => RuntimeMode == MultiRoomRuntimeMode.Production && productionStage == MultiRoomProductionStage.NfcAnalyzedStudy;
@@ -25,7 +26,9 @@ namespace CamDetect.MultiRoomPrototype
             CaptureWithoutAnalysisSupported && !CaptureOnly && CaptureSession != null && !CaptureSession.HasRecovery;
         public string StudyQuality => studyQuality;
         public bool StudyRetryRequired => AdaptiveStudy?.RetryRequired == true;
-        private bool StudyCheckpointBarrierPending => captureSession.CheckpointPending || AdaptiveStudy.DueCheckpoints.Count > 0;
+        // Once its immutable intent exists, checkpoint processing runs alongside
+        // the schedule. Only an as-yet unselected required cutoff gates entry.
+        private bool StudyCheckpointBarrierPending => AdaptiveStudy.DueCheckpoints.Count > 0;
         private Func<double> adaptiveClock;
         private Func<long> adaptiveUtc;
         private double StudyNow => adaptiveClock?.Invoke() ?? Time.realtimeSinceStartupAsDouble;
@@ -45,6 +48,8 @@ namespace CamDetect.MultiRoomPrototype
         {
             captureSession.StudyAnalysisReceived -= HandleStudyAnalysis;
             captureSession.StudyAnalysisReceived += HandleStudyAnalysis;
+            captureSession.CheckpointDeferred -= HandleStudyCheckpointDeferred;
+            captureSession.CheckpointDeferred += HandleStudyCheckpointDeferred;
         }
         private static string RoundKey(int roundId) => "round_" + roundId.ToString("D2");
         private bool StartAnalyzedStudy(out string error)
@@ -67,6 +72,7 @@ namespace CamDetect.MultiRoomPrototype
                 if (endPadding < 10 || postActionAlgoDelay < 10 || endPadding != (int)endPadding || postActionAlgoDelay != (int)postActionAlgoDelay)
                     throw new InvalidOperationException("STUDY_OBSERVATION_DELAY_INVALID");
                 CancelNfcOperation(); AdaptiveStudy = null; studyRound = studyPhase = 0; activeStudyStart = uncertainStudyStart = -1;
+                recordedStudyContinuations = 0;
                 validStudyWindows.Clear(); invalidStudyWindows = new JArray(); deviceAction = 0; deviceRunning = false; studyQuality = "No analysis yet";
                 ClearStudyResults();
                 if (!captureSession.TryStart(state, 4, MultiRoomBuildIdentity.Current.build_id, MultiRoomBuildIdentity.Current.git_commit, study))
@@ -133,7 +139,7 @@ namespace CamDetect.MultiRoomPrototype
         private void TickAnalyzedStudy()
         {
             if (AdaptiveStudy == null || !captureSession.IsActive || captureSession.IsCompleting || !captureSession.EnsureStudyTimingUsable(true)) return;
-            AdaptiveStudy.Tick(); SyncStudyPhase();
+            AdaptiveStudy.Tick(); RecordStudyContinuations(); SyncStudyPhase();
             foreach (var action in AdaptiveStudy.DueCheckpoints.ToArray())
             {
                 if (uncertainStudyStart >= 0) break;
@@ -156,7 +162,7 @@ namespace CamDetect.MultiRoomPrototype
             state.SetDeviceValidationProgress(sid, Math.Max(1, AdaptiveStudy.RepetitionIndex), AdaptiveStudy.CompletedActions.Count,
                 active ? PrototypeScreen.ActionActive : ready ? PrototypeScreen.ActionReady : PrototypeScreen.Readiness);
             if (ready) OpenExpectedNfcAction();
-            string viewKey = AdaptiveStudy.State + ":" + sid + ":" + Math.Ceiling(AdaptiveStudy.RemainingSeconds) + ":" + captureSession.PendingCount + ":" + captureSession.StudyTimingReady;
+            string viewKey = AdaptiveStudy.State + ":" + sid + ":" + Math.Ceiling(AdaptiveStudy.RemainingSeconds) + ":" + captureSession.PendingCount + ":" + captureSession.StudyTimingReady + ":" + captureSession.CheckpointPreparationStatus;
             if (viewKey != lastStudyViewKey) { lastStudyViewKey = viewKey; DeviceChanged?.Invoke(); }
         }
         private bool HandleAnalyzedNfc(string result)
@@ -253,6 +259,25 @@ namespace CamDetect.MultiRoomPrototype
                 }
             }
             TickAnalyzedStudy(); DeviceChanged?.Invoke();
+        }
+        private void HandleStudyCheckpointDeferred(string checkpointId)
+        {
+            if (AdaptiveStudy == null || !captureSession.IsActive || !captureSession.EnsureStudyTimingUsable()) return;
+            if (AdaptiveStudy.MarkCheckpointDeferred(checkpointId))
+                studyQuality = "Analysis data deferred; affected targets remain unresolved.";
+            RecordStudyContinuations();
+            TickAnalyzedStudy(); DeviceChanged?.Invoke();
+        }
+        private void RecordStudyContinuations()
+        {
+            foreach (var continuation in AdaptiveStudy.ContinuationsWithoutResult.Skip(recordedStudyContinuations).ToArray())
+            {
+                // Advance before publishing the observation: callbacks may ask
+                // for a presentation refresh while its outbox is being saved.
+                recordedStudyContinuations++;
+                captureSession.ObserveStudyContinuation(continuation);
+                RememberStudyContinuation(continuation);
+            }
         }
         private bool AllowAnalyzedNavigation(PrototypeScreen destination)
         {

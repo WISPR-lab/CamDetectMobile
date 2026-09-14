@@ -6,6 +6,39 @@ namespace CamDetect.MultiRoom.ProtocolV2
 {
     public static partial class MultiRoomProtocolV2Responses
     {
+        // A generic 400/409, timeout, malformed body or unrelated operation must
+        // continue through the existing safety path, never the snapshot retry path.
+        public static bool TryParseCheckpointNotReady(string json, string operation, string id, out JObject diagnostics)
+        {
+            diagnostics = null;
+            if (operation != "multiroom.session.checkpoint") return false;
+            try
+            {
+                var envelope = Envelope(json, operation, id);
+                if ((bool)envelope["ok"] || (int)envelope["status"] != 409 || (string)envelope["error"] != "CHECKPOINT_NOT_READY") return false;
+                var body = (JObject)envelope["body"];
+                Obj(body, "code retryable retry_after_ms requested_end_exclusive_unix_ms latest_timestamped_frame_unix_ms latest_eligible_data_unix_ms snapshot_unix_ms complete_prefix_bytes coverage_deficit_ms");
+                Require((string)body["code"] == "CHECKPOINT_NOT_READY" && body["retryable"]?.Type == JTokenType.Boolean && (bool)body["retryable"], "Invalid retry classification");
+                Int(body["retry_after_ms"], 1, 5000);
+                long end = Int(body["requested_end_exclusive_unix_ms"], 1, MaxTime);
+                Int(body["snapshot_unix_ms"], end, MaxTime);
+                Int(body["complete_prefix_bytes"], 0, MaxTime);
+                if (!Null(body["latest_timestamped_frame_unix_ms"])) Int(body["latest_timestamped_frame_unix_ms"], 0, end - 1);
+                if (!Null(body["latest_eligible_data_unix_ms"]))
+                {
+                    Require(!Null(body["latest_timestamped_frame_unix_ms"]), "Data evidence requires frame evidence");
+                    Int(body["latest_eligible_data_unix_ms"], 0, (long)body["latest_timestamped_frame_unix_ms"]);
+                }
+                if (Null(body["latest_timestamped_frame_unix_ms"])) Require(Null(body["coverage_deficit_ms"]), "Unknown frame coverage requires unknown deficit");
+                else Int(body["coverage_deficit_ms"], 1, MaxTime);
+                diagnostics = (JObject)body.DeepClone();
+                return true;
+            }
+            catch (System.ArgumentException) { return false; }
+            catch (Newtonsoft.Json.JsonException) { return false; }
+            catch (System.InvalidCastException) { return false; }
+            catch (System.OverflowException) { return false; }
+        }
         internal static JObject Envelope(string json, string expectedOperation, string expectedId = null)
         {
             var e = ParseObject(json); Obj(e, "id op ok status error body");
@@ -28,7 +61,8 @@ namespace CamDetect.MultiRoom.ProtocolV2
                 case "multiroom.session.analyze":
                 case "multiroom.session.results": ValidateAnalysis(b); break;
                 case "multiroom.session.create":
-                    Obj(b, "schema_version session_id state channel_count channel_map_hash created_unix_ms");
+                    Obj(b, "schema_version session_id state channel_count channel_map_hash created_unix_ms", NetworkIdentityFields);
+                    ValidateNetworkIdentity(b);
                     Require((string)b["state"] == "created", "Invalid create state");
                     Int(b["channel_count"], 1, 20); Hash(b["channel_map_hash"]); Int(b["created_unix_ms"], 0, MaxTime); break;
                 case "multiroom.session.upload_action":
@@ -43,7 +77,8 @@ namespace CamDetect.MultiRoom.ProtocolV2
                     Int(b["last_sequence"], 1); Replay(b); break;
                 case "multiroom.session.status": ValidateStatus(b); break;
                 case "multiroom.session.checkpoint":
-                    Obj(b, "schema_version session_id checkpoint_id checkpoint_type sample_end_index channel_map_hash target_count manifest_path manifest_sha256 network_artifact_path network_artifact_sha256 capture_artifact_path capture_artifact_sha256 created_unix_ms stored");
+                    Obj(b, "schema_version session_id checkpoint_id checkpoint_type sample_end_index channel_map_hash target_count manifest_path manifest_sha256 network_artifact_path network_artifact_sha256 capture_artifact_path capture_artifact_sha256 created_unix_ms stored", NetworkIdentityFields);
+                    ValidateNetworkIdentity(b);
                     Id(b["checkpoint_id"]); Int(b["sample_end_index"]); Hash(b["channel_map_hash"]); Int(b["target_count"], 1, 20);
                     Require(new[] { "phase_end", "post_action" }.Contains(Str(b["checkpoint_type"])), "Invalid checkpoint type");
                     foreach (string artifact in new[] { "manifest", "network_artifact", "capture_artifact" })

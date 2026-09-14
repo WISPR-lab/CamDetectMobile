@@ -253,7 +253,12 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             var context = FourActionsAndTail(); wire.DropOperation = "multiroom.session.checkpoint";
             QueueCheckpoint(context); Pump(); Assert.AreEqual(CapturePhase.Recovery, session.Phase);
-            var retained = disk.Load(); var pending = retained.pending.Single(p => p.operation == "multiroom.session.checkpoint");
+            var retained = disk.Load();
+            // Reconstruct the real historical FIFO layout; this test deliberately
+            // exercises the old pending-request recovery path, not new retry intents.
+            retained.pending.Add(retained.checkpoint_intents.Single().request);
+            retained.checkpoint_intents.Clear();
+            var pending = retained.pending.Single(p => p.operation == "multiroom.session.checkpoint");
             var envelope = JObject.Parse(pending.json); ((JObject)envelope["body"]).Remove("timing_policy_version");
             ((JObject)envelope["body"]).Remove("clock_observation"); pending.json = envelope.ToString(Formatting.None);
             string original = pending.json, originalId = pending.id;
