@@ -16,7 +16,7 @@ smoke-test profile; it is not the adaptive study or its stopping rule.
 
 Graph rounds select target groups. Timing phases belong to one round, and a new
 round restarts at interval 30 and first-phase eligibility. Targets remain stable
-session channels even when used as a non-target waiting location in another round.
+session channels even when included in the safe-area set of another round.
 
 The serialized policy is target-major, ordered by stable space ID within each
 graph round, with repetitions 1–4 per unresolved ROI. Every next instructed action
@@ -25,14 +25,32 @@ including transitions between ROIs. Analysis cannot shorten this deadline and
 does not add a second interval. Actual per-ROI completion intervals are recorded.
 Initial and inter-phase cooldowns are separate 300-second deadlines.
 
-Approved waiting/return routes may not traverse another active ROI. Waiting
-confirmation is participant self-report, never inferred continuous NFC location.
-All instructed action channels are zero while waiting or moving. Invalid actions
-retain their original samples and invalidate overlapping analysis windows.
+Waiting policy 2 has no selected waiting room, route assignment, or arrival
+confirmation. For all configured spaces V and fixed round targets R, the safe
+area is V minus R. The full graph presents those sets with the instruction:
+"While waiting, please stay in the safe area." Each ROI must have real doorway
+access from the represented safe area without crossing another round ROI.
+Visibility and pass-through context alone do not establish a doorway. Empty safe
+sets and invalid topology remain setup errors.
+
+Capture startup automatically begins cooldown. An accepted matching second NFC
+tap closes the action and returns all channels to zero. Its observed exit time
+anchors the existing completion-based deadline with no added interval or UI gate.
+Ordinary idle compliance is assumed under the instruction; exact location and
+continuous occupancy remain unknown. Reported errors retain their original
+samples and explicit invalid windows. Safe-area labels do not establish camera
+absence or verified negative evidence.
 
 Compatibility is negotiated as `adaptive_round_phase_v1`, analysis version 2,
-under an explicit analyzed-study gateway/profile. Existing v2 manifests and
-checkpoints retain their schema and meaning when that extension is absent.
+checkpoint timing version 1, and separately waiting policy 2, under the explicit
+analyzed-study gateway/profile. A new client requires advertised
+`multiroom_waiting_policy_versions: [2]`; there is no fallback to confirmation.
+New study manifests contain validated actual `connections`,
+`waiting_policy_version: 2`, and round target/safe sets. New checkpoint contexts
+carry the version, and derived artifacts/results/cache identity retain waiting
+provenance. Historical manifests without this extension retain the original
+`waiting_space_id`/`return_routes` interpretation, hashes and immutable retries.
+Their arrival-self-report requirements are historical, not current instructions.
 
 The analyzed capture profile has an explicit 86,400-sample / 24-hour safety bound;
 the smoke profile retains its previous 3,600-sample bound. Sampling gaps, clock
@@ -42,8 +60,11 @@ an interrupted monotonic phase as though capture had been continuous.
 
 The first action of each ROI needs the existing ClfSpike 90-second clean baseline.
 Switching to an untested ROI therefore waits at least 90 seconds after the prior
-action, within the same deadline policy. Wrong-location uncertainty is recorded
-until the participant self-reports return; that return starts a new quiet wait.
+action, within the same deadline policy. A supported invalid attempt retains its
+uncertainty window through explicit Retry action. Reset time anchors a fresh
+90-second first-ROI baseline or the existing phase interval for a previously
+tested ROI. This reset assumes instructed compliance; it does not fabricate an
+exit, arrival or participant path and does not increment a valid repetition.
 Native doorway timestamps older than one second are rejected in the analyzed
 profile. Accepted observed UTC edges map through the immutable client sample-zero
 anchor to the recorder and scheduler together. A grid sample at an exact edge
@@ -51,9 +72,10 @@ retains the preceding state: the first affected index is `floor(edge - t0) + 1`.
 The last second of samples is stored in the durable local outbox but withheld
 from upload, permitting accepted delayed callbacks to update that unpublished
 tail. Queued/hashed sample bytes are sealed and cannot be corrected. Rejected
-timing retains observed/delivered timestamps and creates location-uncertainty
-metadata through the participant's next waiting self-report, even if sealed
-samples are zero. It never increments a valid repetition.
+timing retains observed/delivered timestamps and invalidity metadata through the
+explicit retry/reset boundary, even if sealed samples are zero. It never
+increments a valid repetition. Accepted normal exits instead retain their original
+completion deadline automatically, with no additional waiting-location input.
 Complete observation bins can require up to one extra sampling boundary
 after the nominal 10-second tail; this never shifts the next action's idle deadline.
 

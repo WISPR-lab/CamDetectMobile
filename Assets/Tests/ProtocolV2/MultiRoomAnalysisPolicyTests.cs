@@ -33,6 +33,18 @@ namespace CamDetect.MultiRoom.ProtocolV2.Tests
         { var b=Body(); ((JArray)b["implemented_classifiers"]).Add("ClfSeq"); Assert.Throws<ArgumentException>(()=>Parse(b)); }
         [Test] public void HistoricalResponseDoesNotRequireNewFields()
         { var b=Body(1); b.Remove("implemented_classifiers");b.Remove("placeholder_classifiers"); b["spaces"][0]["data_quality"]="valid"; Assert.IsTrue(Parse(b).Ok); }
+        [Test]
+        public void WaitingPolicyIsIndependentOfStatisticalPolicyAndStrictlyVersioned()
+        {
+            var b = Body(); b["waiting_policy_version"] = 2; b["waiting_policy_sha256"] = new string('a', 64);
+            b["spaces"][0]["waiting_policy_version"] = 2; b["spaces"][0]["waiting_policy_sha256"] = new string('a', 64);
+            Assert.IsTrue(Parse(b).Ok);
+            Assert.AreEqual(2, (int)Parse(b).Body["analysis_version"]);
+            b["waiting_policy_version"] = 1;
+            Assert.Throws<ArgumentException>(() => Parse(b));
+            b["waiting_policy_version"] = 3;
+            Assert.Throws<ArgumentException>(() => Parse(b));
+        }
         [TestCase(1)] [TestCase(2)]
         public void HistoricalRequestsRemainSerializableWithoutUpgradingIds(int version)
         {

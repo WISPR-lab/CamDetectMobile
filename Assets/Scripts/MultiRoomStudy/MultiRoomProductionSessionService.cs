@@ -12,6 +12,11 @@ public sealed class MultiRoomProductionSessionService : MonoBehaviour, IMultiRoo
     {
         get
         {
+            if (session?.Phase == CapturePhase.Archived)
+            {
+                session = session.CreateFreshSession();
+                session.Diagnostic += message => Debug.Log("[MultiRoomCapture] " + message);
+            }
             if (session == null)
             {
                 if (serverClient == null) serverClient = GetComponent<BluetoothMonitorServerClient>();

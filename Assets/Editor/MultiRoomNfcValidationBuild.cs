@@ -152,6 +152,8 @@ public sealed partial class MultiRoomNfcValidationBuild : IProcessSceneWithRepor
         if (bridges.Length != 1) errors.Add("Exactly one NfcBridge is required.");
         foreach (var presenter in presenters)
         {
+            if (analyzedBuild && (presenter.SpaceGraph == null || presenter.GetComponentsInChildren<MultiRoomSpaceGraphView>(true).Length != 1))
+                errors.Add("Analyzed study requires one serialized full space graph with the Version A presenter binding.");
             if (!presenter.enabled || !presenter.gameObject.activeInHierarchy) errors.Add("The shared presenter must be active and enabled.");
             if (coordinators.Length == 1 && presenter.Coordinator != coordinators[0]) errors.Add("The serialized presenter command owner must be this scene's production coordinator.");
             foreach (var button in presenter.GetComponentsInChildren<Button>(true))

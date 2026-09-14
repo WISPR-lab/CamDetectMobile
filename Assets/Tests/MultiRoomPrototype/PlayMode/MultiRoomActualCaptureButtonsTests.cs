@@ -198,6 +198,18 @@ namespace CamDetect.MultiRoomPrototype.Tests
             StringAssert.DoesNotContain("CAPTURE SESSION COMPLETE", VisibleText());
             Assert.AreEqual(0, captureWire.Requests.Count);
         }
+        [UnityTest] public IEnumerator CaptureValidationStartupFailureExplainsThatNoActionsBegan()
+        {
+            yield return PrepareCapture(); captureWire.FailStart = true;
+            Click(presenter.Footer.PrimaryButton); yield return AwaitCapture(CapturePhase.Aborted);
+            Assert.AreEqual("CAPTURE_START_FAILED", coordinator.CaptureSession.ErrorCode);
+            Assert.AreEqual(0, coordinator.DeviceCompletedActions);
+            Assert.AreEqual(0, captureWire.Uploads.Count); Assert.AreEqual(0, captureWire.Checkpoints.Count);
+            StringAssert.Contains("CAPTURE START FAILED", VisibleText());
+            StringAssert.Contains("Capture could not start", VisibleText());
+            StringAssert.Contains("No study actions began.", VisibleText());
+            AssertNoLocalCaptureCompletionText(); Assert.IsFalse(captureWire.Running); Assert.IsNull(captureDisk.Json);
+        }
         [UnityTest] public IEnumerator MissingCheckpointCapabilityDisablesActualStartButton()
         {
             yield return PrepareCapture(); transport.AdvertiseCheckpoints = false;

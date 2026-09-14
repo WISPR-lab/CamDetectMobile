@@ -1,0 +1,229 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Newtonsoft.Json;
+using NUnit.Framework;
+
+namespace CamDetect.MultiRoomPrototype.Tests
+{
+    public sealed partial class MultiRoomAnalyzedSessionTests
+    {
+        private void StartWithIncidentClockEvidence()
+        {
+            Start();
+            // The existing fake's fixed server offset is 2000 ms. These
+            // asymmetric exchanges reproduce the saved +94/+38 ms midpoints
+            // relative to that fixed offset without altering the sample axis.
+            ObserveDelayedClock(5, 187, 187);
+            ObserveDelayedClock(10, 84, 80);
+        }
+
+        private void RejectIncidentClockObservation()
+        {
+            // 608 ms RTT, 108 ms outbound => midpoint -196 ms relative to
+            // the same fixed offset: 354 + abs(-196 - 94) = 644 ms.
+            // Floating monotonic clock rounding can add one millisecond.
+            ObserveDelayedClock(15, 608, 108);
+        }
+
+        [Test] public void SixHundredFortyFourMillisecondCandidateKeepsValidCooldownEvidenceAndFrozenAxis()
+        {
+            StartWithIncidentClockEvidence();
+            string anchor = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            string accepted = JsonConvert.SerializeObject(disk.Load().clock_observation);
+            long zero = disk.Load().client_t0_unix_ms;
+            RejectIncidentClockObservation();
+
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+            Assert.IsTrue(wire.Capture.Running);
+            Assert.IsTrue(session.EnsureStudyTimingUsable());
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+            Assert.AreEqual(zero, disk.Load().client_t0_unix_ms);
+            Assert.IsTrue(session.Vectors.Samples.All(sample => sample.Vector.All(value => value == 0)));
+            Assert.AreEqual(16, session.NextSampleIndex, "A rejected poll must not restart the recording's monotonic grid.");
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "sniffer.stop"));
+
+            var diagnostic = disk.Load().clock_diagnostics;
+            Assert.AreEqual("clock_observation_rejected", (string)diagnostic["reason"]);
+            Assert.That((long)diagnostic["round_trip_ms"], Is.InRange(608, 609));
+            Assert.That((long)diagnostic["observation_uncertainty_ms"], Is.InRange(354, 355));
+            Assert.That((long)diagnostic["total_uncertainty_ms"], Is.InRange(642, 646));
+            string requestId = wire.Requests.Last(request => request.Operation == "sniffer.status").Id;
+            Assert.AreEqual(requestId, (string)diagnostic["request_id"]);
+            Assert.AreEqual(requestId, (string)diagnostic["observation_id"]);
+        }
+
+        [Test] public void GoodRetryRefreshesObservationWithoutReplacingTheOriginalCalibration()
+        {
+            StartWithIncidentClockEvidence();
+            string anchor = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            long acceptedAt = disk.Load().clock_observation.client_receive_unix_ms;
+            RejectIncidentClockObservation();
+            int beforeRetry = wire.Requests.Count(request => request.Operation == "sniffer.status");
+
+            ObserveDelayedClock(16.610, 84, 80);
+
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+            Assert.IsTrue(session.EnsureStudyTimingUsable());
+            Assert.AreEqual(beforeRetry + 1, wire.Requests.Count(request => request.Operation == "sniffer.status"));
+            Assert.Greater(disk.Load().clock_observation.client_receive_unix_ms, acceptedAt);
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Assert.AreEqual("clock_alignment_usable", (string)disk.Load().clock_diagnostics["reason"]);
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "sniffer.stop"));
+        }
+
+        [Test] public void RepeatedPoorObservationsHaveBoundedRetriesAndEventuallyExpireLastGoodEvidence()
+        {
+            StartWithIncidentClockEvidence();
+            string anchor = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            string accepted = JsonConvert.SerializeObject(disk.Load().clock_observation);
+            var pollTimes = new List<double>();
+            session.Diagnostic += message => {
+                if (message.StartsWith("send op=sniffer.status ", StringComparison.Ordinal)) pollTimes.Add(now);
+            };
+            RejectIncidentClockObservation();
+            wire.Capture.Utc = () => 1002000L + (long)Math.Round(now * 1000) + 108;
+            double releaseAt = double.PositiveInfinity;
+            for (int tick = 0; tick < 190 && session.IsActive; tick++)
+            {
+                wire.HoldOperation = "sniffer.status";
+                now = Math.Round(now + .050, 6); Pump();
+                if (wire.Release != null && double.IsPositiveInfinity(releaseAt)) releaseAt = now + .650;
+                if (wire.Release != null && now >= releaseAt)
+                {
+                    Action release = wire.Release; wire.Release = null; releaseAt = double.PositiveInfinity;
+                    release(); Pump();
+                    if (session.IsActive)
+                    {
+                        Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+                        Assert.AreEqual("clock_observation_rejected", (string)disk.Load().clock_diagnostics["reason"]);
+                    }
+                }
+            }
+            wire.HoldOperation = null;
+            if (session.IsActive) AdvanceTo(25.200);
+
+            Assert.IsFalse(session.IsActive);
+            Assert.IsFalse(wire.Capture.Running);
+            Assert.AreEqual("STUDY_CLOCK_ALIGNMENT_FAILED", session.ErrorCode);
+            Assert.AreEqual("clock_observation_stale", (string)disk.Load().clock_diagnostics["failure"]);
+            Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Assert.Greater((long)disk.Load().clock_diagnostics["observation_age_ms"], 15000);
+            Assert.That(pollTimes.Count(time => time >= 15 && time < 20), Is.InRange(2, 3));
+            Assert.That(pollTimes.Count(time => time >= 20 && time < 25), Is.InRange(2, 3));
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "multiroom.session.finalize"));
+        }
+
+        [TestCase(5000)] [TestCase(-5000)]
+        public void HighRttCannotHideDisjointServerClockStep(int serverStepMs)
+        {
+            Start(); Advance(5);
+            string anchor = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            string accepted = JsonConvert.SerializeObject(disk.Load().clock_observation);
+            wire.Capture.Utc = () => 1000000L + (long)Math.Round(now * 1000) + serverStepMs;
+            wire.HoldOperation = "sniffer.status";
+            AdvanceTo(10); Assert.IsNotNull(wire.Release);
+            AdvanceTo(11.200); wire.Release(); wire.Release = null; Pump();
+
+            Assert.IsFalse(session.IsActive);
+            Assert.IsFalse(wire.Capture.Running);
+            Assert.AreEqual("STUDY_CLOCK_ALIGNMENT_FAILED", session.ErrorCode);
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "multiroom.session.finalize"));
+        }
+
+        [Test] public void BroaderContradictoryObservationFailsEvenWithinFrozenAxisBudget()
+        {
+            Start(); Advance(5);
+            string anchor = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            // The existing frozen-axis policy permits this precise 400 ms
+            // discrepancy: its bound is 450 ms and the anchor remains fixed.
+            wire.Capture.Utc = () => 1000000L + (long)Math.Round(now * 1000) + 400;
+            AdvanceTo(10); Assert.IsTrue(session.IsActive, session.ErrorCode);
+            string accepted = JsonConvert.SerializeObject(disk.Load().clock_observation);
+
+            // A 608 ms exchange with this timestamp estimates -100 +/-354 ms.
+            // Its 454 ms frozen-axis bound passes, but its interval contradicts
+            // the retained +400 +/-51 ms interval. RTT cannot hide that step.
+            wire.Capture.Utc = () => 1000000L + (long)Math.Round(now * 1000) + 204;
+            wire.HoldOperation = "sniffer.status";
+            AdvanceTo(15); Assert.IsNotNull(wire.Release);
+            AdvanceTo(15.608); wire.Release(); wire.Release = null; Pump();
+
+            Assert.IsFalse(session.IsActive);
+            Assert.IsFalse(wire.Capture.Running);
+            Assert.AreEqual("STUDY_CLOCK_ALIGNMENT_FAILED", session.ErrorCode);
+            Assert.AreEqual("clock_alignment_drift", (string)disk.Load().clock_diagnostics["failure"]);
+            Assert.That((long)disk.Load().clock_diagnostics["total_uncertainty_ms"], Is.InRange(452, 456));
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "multiroom.session.finalize"));
+        }
+
+        [Test] public void HeldTimingRetryCannotStarveEmergencyStopOrApplyItsLateCallback()
+        {
+            StartWithIncidentClockEvidence(); RejectIncidentClockObservation();
+            wire.HoldOperation = "sniffer.status";
+            AdvanceTo(16.610); Assert.IsNotNull(wire.Release);
+            Action late = wire.Release; wire.Release = null;
+            int beforeStop = wire.Requests.Count;
+
+            session.Finish(true); Pump();
+
+            Assert.IsFalse(wire.Capture.Running);
+            // Emergency cleanup independently inspects capture ownership and
+            // then stops it before the held ordinary timing callback arrives.
+            CollectionAssert.AreEqual(new[] { "sniffer.status", "sniffer.stop", "sniffer.status" },
+                wire.Requests.Skip(beforeStop).Take(3).Select(request => request.Operation));
+            Assert.AreEqual(1, wire.Requests.Count(request => request.Operation == "sniffer.stop"));
+            var stopped = session.Phase;
+            int requestsAfterStop = wire.Requests.Count;
+            late(); Pump();
+            Assert.AreEqual(stopped, session.Phase);
+            Assert.AreEqual(requestsAfterStop, wire.Requests.Count);
+            Assert.IsFalse(session.IsActive);
+        }
+
+        [Test] public void RejectedStatusDuringActionPreservesObservedNfcSampleBoundaries()
+        {
+            StartWithIncidentClockEvidence(); AdvanceTo(14.900);
+            string anchor = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            Assert.IsTrue(session.TryApplyObservedNfcEdge("space_01", 1014850, out double entry, out int begin, out string reason), reason);
+            Assert.AreEqual(14.850, entry, 1e-7); Assert.AreEqual(15, begin);
+
+            RejectIncidentClockObservation();
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+            AdvanceTo(16.100);
+            Assert.IsTrue(session.TryApplyObservedNfcEdge(null, 1015850, out double exit, out int end, out reason), reason);
+            Assert.AreEqual(15.850, exit, 1e-7); Assert.AreEqual(16, end);
+            CollectionAssert.AreEqual(new[] { 15 }, session.Vectors.Samples.Where(sample => sample.Vector[0] == 1).Select(sample => sample.Index));
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Assert.AreEqual(1000000, disk.Load().client_t0_unix_ms);
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "sniffer.stop"));
+        }
+
+        [Test] public void BackendDeathAfterRejectedObservationStillStopsCapture()
+        {
+            StartWithIncidentClockEvidence(); RejectIncidentClockObservation();
+            wire.Capture.BackendFailed = true;
+            AdvanceTo(16.610);
+            Assert.IsFalse(session.IsActive);
+            Assert.IsFalse(wire.Capture.Running);
+            Assert.AreEqual(1, wire.Requests.Count(request => request.Operation == "sniffer.stop"));
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "multiroom.session.finalize"));
+        }
+
+        [Test] public void MissingInitialCalibrationNeverStartsObservedRoiAction()
+        {
+            wire.Capture.ClockTimestamp = false; Start(); Advance(5);
+            Assert.IsNull(disk.Load().clock_sync);
+            Assert.IsFalse(session.TryApplyObservedNfcEdge("space_01", 1005000, out _, out _, out _));
+            Assert.IsTrue(session.Vectors.Samples.All(sample => sample.Vector.All(value => value == 0)));
+            Assert.IsTrue(session.Vectors.Vector.All(value => value == 0));
+            Assert.AreEqual(0, session.CompletedActions);
+        }
+    }
+}

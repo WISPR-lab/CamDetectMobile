@@ -10,10 +10,14 @@ namespace CamDetect.MultiRoom.ProtocolV2
         public const string StudyProfile = "adaptive_round_phase_v1";
         public const int CurrentAnalysisVersion = 2;
         public const int CheckpointTimingVersion = 1;
+        public const int CurrentWaitingPolicyVersion = 2;
         private static void ValidateStudy(JObject manifest)
         {
             var s = manifest["study"];
-            Obj(s, "profile initial_interval_seconds actions_per_phase max_interval_seconds cooldown_seconds end_padding_seconds post_action_delay_seconds rounds");
+            bool assumedIdle = s?["waiting_policy_version"] != null;
+            Obj(s, "profile initial_interval_seconds actions_per_phase max_interval_seconds cooldown_seconds end_padding_seconds post_action_delay_seconds rounds" +
+                (assumedIdle ? " waiting_policy_version connections" : ""));
+            if (assumedIdle) Int(s["waiting_policy_version"], CurrentWaitingPolicyVersion, CurrentWaitingPolicyVersion);
             Require((string)s["profile"] == StudyProfile, "Unsupported study profile");
             Int(s["initial_interval_seconds"], 30, 30); Int(s["actions_per_phase"], 4, 4);
             Int(s["max_interval_seconds"], 300, 300); Int(s["cooldown_seconds"], 300, 300);
@@ -21,15 +25,27 @@ namespace CamDetect.MultiRoom.ProtocolV2
             Require(s["rounds"] is JArray rounds && rounds.Count == (int)manifest["schedule"]["round_count"], "Study round count");
             var spaces = new HashSet<string>(((JArray)manifest["spaces"]).Select(x => (string)x["space_id"]));
             var targets = new HashSet<string>(((JArray)manifest["channel_map"]).Select(x => (string)x["space_id"]));
+            Dictionary<string, HashSet<string>> walkable = assumedIdle ? ValidateStudyConnections(s["connections"], spaces) : null;
             var seen = new HashSet<string>(); var ids = new HashSet<string>();
             foreach (var round in (JArray)s["rounds"])
             {
-                Obj(round, "round_id target_space_ids waiting_space_id return_routes"); Id(round["round_id"]);
+                Obj(round, assumedIdle ? "round_id target_space_ids safe_space_ids" : "round_id target_space_ids waiting_space_id return_routes"); Id(round["round_id"]);
                 Require(ids.Add((string)round["round_id"]), "Duplicate round");
                 Require(round["target_space_ids"] is JArray r && r.Count > 0, "Empty round");
                 var active = new HashSet<string>();
                 foreach (var target in (JArray)round["target_space_ids"])
                 { Id(target); Require(targets.Contains((string)target) && seen.Add((string)target) && active.Add((string)target), "Round targets must partition session targets"); }
+                if (assumedIdle)
+                {
+                    Require(round["safe_space_ids"] is JArray safeArray && safeArray.Count > 0 && safeArray.Count <= 20, "No represented safe area for round");
+                    var safe = new HashSet<string>();
+                    foreach (var node in (JArray)round["safe_space_ids"])
+                    { Id(node); Require(safe.Add((string)node), "Duplicate safe space"); }
+                    Require(safe.SetEquals(spaces.Except(active)), "Safe area must be all configured spaces outside fixed round targets");
+                    foreach (string target in active)
+                        Require(walkable[target].Any(safe.Contains), "No walkable safe-area access without crossing another round target");
+                    continue;
+                }
                 string waiting = Str(round["waiting_space_id"]);
                 Require(spaces.Contains(waiting) && !active.Contains(waiting), "Waiting must be outside active ROIs");
                 Require(round["return_routes"] is JObject routes && active.SetEquals(routes.Properties().Select(p => p.Name)), "Routes must cover round targets");
@@ -43,9 +59,31 @@ namespace CamDetect.MultiRoom.ProtocolV2
             }
             Require(seen.SetEquals(targets) && (int)manifest["schedule"]["repetitions_per_target"] == 4, "Incomplete adaptive study");
         }
+
+        private static Dictionary<string, HashSet<string>> ValidateStudyConnections(JToken value, HashSet<string> spaces)
+        {
+            Require(value is JArray connections && connections.Count <= 190, "Invalid study connections");
+            var adjacency = spaces.ToDictionary(id => id, _ => new HashSet<string>());
+            var seen = new HashSet<string>();
+            foreach (var connection in (JArray)value)
+            {
+                Obj(connection, "from_space_id to_space_id door_or_open_boundary required_pass_through visible_from_each_other");
+                Id(connection["from_space_id"]); Id(connection["to_space_id"]);
+                string from = (string)connection["from_space_id"], to = (string)connection["to_space_id"];
+                Require(from != to && spaces.Contains(from) && spaces.Contains(to), "Invalid connection endpoints");
+                Require(seen.Add(string.CompareOrdinal(from, to) < 0 ? from + ":" + to : to + ":" + from), "Duplicate undirected connection");
+                foreach (string key in new[] { "door_or_open_boundary", "required_pass_through", "visible_from_each_other" })
+                    Require(connection[key].Type == JTokenType.Boolean, "Invalid relationship flag");
+                Require((bool)connection["door_or_open_boundary"] || (bool)connection["required_pass_through"] || (bool)connection["visible_from_each_other"], "Unconfirmed connection");
+                if ((bool)connection["door_or_open_boundary"])
+                { adjacency[from].Add(to); adjacency[to].Add(from); }
+            }
+            return adjacency;
+        }
         private static void ValidateStudyContext(JObject context, int end)
         {
-            Obj(context, "round_id phase_index interval_seconds round_start_sample_index phase_start_sample_index eligible_spaces invalid_windows");
+            Obj(context, "round_id phase_index interval_seconds round_start_sample_index phase_start_sample_index eligible_spaces invalid_windows", "waiting_policy_version");
+            if (context["waiting_policy_version"] != null) Int(context["waiting_policy_version"], CurrentWaitingPolicyVersion, CurrentWaitingPolicyVersion);
             Id(context["round_id"]); int phase = (int)Int(context["phase_index"], 1, 4);
             Int(context["interval_seconds"], 30 << (phase - 1), 30 << (phase - 1));
             long start = Int(context["round_start_sample_index"], 0, end);

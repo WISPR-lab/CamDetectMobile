@@ -504,7 +504,7 @@ namespace CamDetect.MultiRoomPrototype
         {
             latestPreflight = result ?? MultiRoomPreflightResult.NotChecked();
             if (IsNfcAnalyzedStudy && latestPreflight.CanContinue && !AnalyzedStudySupported)
-                latestPreflight = FailedResult("Analyzed study support unavailable on detector.", "ANALYZED_STUDY_REQUIRED");
+                latestPreflight = FailedResult("Safe-area waiting policy 2 unavailable on detector.", "WAITING_POLICY_UNSUPPORTED");
             if (IsNfcCaptureValidation && latestPreflight.CanContinue && !CaptureOnly)
                 latestPreflight = FailedResult("Capture-only detector mode is required. Check the Raspberry Pi gateway.", "CAPTURE_ONLY_REQUIRED");
             if (latestPreflight.State != MultiRoomPreflightState.Checking)

@@ -39,7 +39,8 @@ namespace CamDetect.MultiRoomPrototype
         private void BindCaptureService()
         {
             if (!UsesCaptureSession) return;
-            if (captureSession != null) captureSession.Changed -= HandleCaptureState;
+            if (captureSession != null)
+            { captureSession.Changed -= HandleCaptureState; captureSession.StudyAnalysisReceived -= HandleStudyAnalysis; }
             if (!(sessionService is IMultiRoomCaptureSessionService service)) { configurationError = "Missing production capture session service."; return; }
             captureSession = service.Session;
             captureSession.Changed += HandleCaptureState;
@@ -157,6 +158,19 @@ namespace CamDetect.MultiRoomPrototype
         public void StopCaptureSafely() { captureSession?.StopCaptureSafely(); RefreshPresentation(); }
         public void ResumeCaptureSynchronization() { captureSession?.Recover(false); RefreshPresentation(); }
         public void AbortCaptureRecovery() { captureSession?.Recover(true); RefreshPresentation(); }
+        public void KeepUnfinishedExperimentAndStartNew()
+        {
+            captureSession?.TryKeepUnfinishedAndStartNew(() =>
+            {
+                CancelNfcOperation(); deviceRunning = false; state.ActionActive = false;
+                AdaptiveStudy = null; adaptiveRounds = null; checkpointAdvancePending = false;
+                BindCaptureService(); state.Screen = PrototypeScreen.Readiness;
+                // Return to fresh readiness: the ordinary Start button creates
+                // distinct client/server IDs and starts a full new cooldown.
+                RefreshPresentation(); DeviceChanged?.Invoke();
+            });
+            RefreshPresentation();
+        }
         private bool AllowCaptureNavigation(PrototypeScreen destination)
         {
             if (destination == PrototypeScreen.Complete && string.IsNullOrWhiteSpace(captureSession?.ServerSessionId))

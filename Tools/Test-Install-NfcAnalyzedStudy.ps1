@@ -13,7 +13,7 @@ function Reset-InstallFixture {
         ' scene=MultiRoomStudy mode=Production stage=NfcAnalyzedStudy command_sink=MultiRoomStudyCoordinator' +
         ' connection_service=MultiRoomProductionConnectionService nfc_service=MultiRoomNfcServiceProvider input=AndroidNfcTagInput' +
         ' bridge_count=1 checkpoints=true session_service=MultiRoomProductionSessionService analyzed_study=True' +
-        ' analysis_profile=adaptive_round_phase_v1 analysis_version=2 source_fingerprint=' + $script:metadata.source_fingerprint +
+        ' analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 source_fingerprint=' + $script:metadata.source_fingerprint +
         ' compatible_server_fingerprint=' + $script:metadata.compatible_server_fingerprint + ' runtime_integrity=passed'
 }
 function Invoke-NfcAdb {

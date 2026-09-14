@@ -36,35 +36,71 @@ The first ROI already has the 300-second initial cooldown. An invalid first
 attempt restarts this clean baseline. The UI exposes the reason
 `first_roi_clean_baseline` instead of implying that analysis reset the idle timer.
 
-## State and waiting
+## State and waiting policy 2
 
-`Start -> Cooldown -> Ready -> Active -> Idle` repeats per action. A participant
-self-report of arrival in the approved waiting space is necessary before Ready;
-it cannot shorten a monotonic deadline. A doorway NFC scan never proves continuous
-location. The coordinator must pass the event's own monotonic timestamp into the
-entry/exit methods. Wrong-space, pre-deadline, stale (>1 second), future-dated, or
-duplicate entry/exit scans do not increment counts. App pause interrupts the
-scheduler; recovery uses the existing capture safety path, not a timer bypass.
-An explicitly invalidated wrong/unknown doorway scan while Ready also withdraws
-readiness, requires another waiting self-report, and restarts the quiet interval
-(90 seconds for an untested ROI). Its uncertain location interval is retained by
-the coordinator rather than supplied as clean negative evidence.
-For that uncertain return only, `ConfirmWaitingLocation(..., resetQuiet: true)`
-anchors a clean quiet window at the participant's confirmation. Normal return
-confirmation preserves the original completion + interval deadline.
+Before Start study, the participant reviews the full configured graph and each
+round's roles, with the instruction: **While waiting, please stay in the safe
+area.** Start creates the server session and confirms capture startup before the
+300-second initial cooldown begins automatically. The sequence
+`Start -> Cooldown -> Ready -> Active -> Idle` needs no waiting-location input.
+Ready still requires the existing timing, capture and data barriers.
 
-`BuildRounds` chooses a common non-target waiting location for each graph round,
-preferring transit spaces, then stable IDs. It finds a deterministic
-shortest route to each target using door/open-boundary or pass-through edges.
-Visibility is a conflict relation and does not establish a traversable route.
-No intermediate route node can be another active ROI. A round without a feasible
-waiting location and return route is rejected before capture starts.
+The first accepted matching NFC tap starts the ROI's action; its valid second
+matching tap ends the action after exit. The coordinator passes the same accepted
+observed timestamp to the recorder and scheduler, closes the interval, and returns
+all live target channels to zero. The existing completion + interval deadline
+begins immediately; removing confirmation neither shortens it nor adds another
+wait. The app assumes instructed idle compliance. It does not measure or record
+an exact waiting location, participant path, arrival, or continuous occupancy.
 
-Future-round targets can be used for waiting/transit in the current round. Their
-session-wide channel identity and target role remain unchanged. The active
-instructed-action channel is the sole nonzero channel; every channel is zero
-during idle, cooldown, and transit. Explicit round validity windows prevent
-waiting/transit activity from being interpreted as clean negative evidence.
+Wrong-space, pre-deadline, stale (>1 second), future-dated, and duplicate scans
+are not valid exits and do not increment counts. A supported invalid attempt
+retains its repetition and original samples/windows. The explicit **Retry action**
+reset closes the uncertainty window at reset time, then anchors the existing wait
+there: 90 seconds for a previously untested ROI, otherwise the current phase
+interval. This is another instructed-compliance assumption, not an observed exit
+or verified arrival. The event records `explicit_retry_reset` and its timestamp;
+normal completion records `accepted_nfc_exit` and the accepted exit timestamp.
+Neither invokes the historical self-report command. App pause and genuine service
+failures continue to use capture recovery and safe stop.
+
+`BuildRounds` preserves all configured spaces V, the immutable session targets T,
+and the fixed planned round target set R. The round safe area is **V minus R**.
+Resolving one ROI does not recolor it as safe during that round. Future-round
+targets and session-wide non-target spaces can both be in the safe set without
+changing their stable IDs, session roles, or action-channel indexes.
+
+There is no common waiting-node requirement. Each ROI must have configured
+walkable access from some represented safe-area node without traversing another
+current-round ROI. Only a confirmed doorway/open boundary supplies walkable
+access; pass-through and visibility flags remain additional graph context.
+Missing or invalid topology fails setup. A round with an empty safe set reports
+`NO_REPRESENTED_SAFE_AREA`; no outside node or active ROI is invented to fix it.
+The graph retains every node and real undirected relationship during preview
+and live guidance, with a separate current-action marker and no guessed location.
+
+Safe area means outside this round's targets, not verified camera-free. Ordinary
+idle samples remain zero under the stated compliance assumption. Explicitly
+reported errors keep their invalidity metadata; zeros alone do not establish
+sensor-verified quiet or clean negative evidence. Statistical math is unchanged.
+
+## Negotiation and historical experiments
+
+New sessions require `server_info.multiroom_waiting_policy_versions` to contain
+`2`. The study manifest adds `waiting_policy_version: 2` and validated actual
+`connections`; each round contains `round_id`, `target_space_ids`, and
+`safe_space_ids`. New rounds do not contain `waiting_space_id` or `return_routes`.
+Checkpoint `study_context` carries the same waiting-policy version. Events,
+derived provenance, analysis result scope and relevant cache identity retain this
+policy separately from statistical policy 2 and checkpoint timing policy 1.
+An unsupported detector blocks Start with a compatibility error.
+
+The former common-waiting-node, mandatory-return-route and arrival-self-report
+requirements are **historical policy only**. Legacy manifests, checkpoint hashes,
+outboxes and replay responses keep their original interpretation and bytes;
+they are not upgraded to claim assumed compliance. The legacy scheduler
+constructor/confirmation API is retained solely for explicit historical behavior,
+never called automatically for a new-policy study.
 
 ## Checkpoints and decisions
 

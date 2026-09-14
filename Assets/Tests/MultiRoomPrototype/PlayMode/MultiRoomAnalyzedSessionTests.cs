@@ -32,6 +32,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 info["multiroom_study_profiles"] = new JArray(MultiRoomProtocolV2Validation.StudyProfile);
                 info["multiroom_analysis_versions"] = new JArray(MultiRoomProtocolV2Validation.CurrentAnalysisVersion);
                 info["multiroom_checkpoint_timing_versions"] = new JArray(1);
+                info["multiroom_waiting_policy_versions"] = new JArray(2);
                 ((JArray)info["capabilities"]).Add("multiroom.session.analyze");
                 ((JArray)info["capabilities"]).Add("multiroom.session.results");
                 ChangeInfo?.Invoke(info); return info;
@@ -171,6 +172,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [TestCase("multiroom_study_profiles")]
         [TestCase("multiroom_analysis_versions")]
         [TestCase("multiroom_checkpoint_timing_versions")]
+        [TestCase("multiroom_waiting_policy_versions")]
         [TestCase("multiroom.session.analyze")]
         [TestCase("multiroom.session.results")]
         [TestCase("multiroom.session.checkpoint")]

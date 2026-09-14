@@ -37,8 +37,37 @@ namespace CamDetect.MultiRoomPrototype.Tests
             wire.Release(); Assert.IsTrue(session.IsActive);
             CollectionAssert.AreEqual(new[] { "server_info", "sniffer.status", "multiroom.session.create", "sniffer.start" }, wire.Requests.Select(r => r.Operation));
         }
-        [Test] public void StartFailureStopsThenAbortsWithoutEnteringActive()
-        { wire.FailStart = true; Assert.IsTrue(session.TryStart(state, 1, "test")); Pump(); Assert.AreEqual(CapturePhase.Aborted, session.Phase, session.ErrorCode); Assert.IsNull(disk.Json); Assert.IsFalse(wire.Running); Assert.AreEqual("capture_error", (string)wire.Terminal["reason"]); }
+        [TestCase(false)] [TestCase(true)] public void StartFailureStopsThenAbortsWithoutEnteringActive(bool backendReportsFailed)
+        {
+            wire.FailStart = true; wire.BackendFailed = backendReportsFailed;
+            Assert.IsTrue(session.TryStart(state, 1, "test")); Pump();
+            Assert.AreEqual(CapturePhase.Aborted, session.Phase, session.ErrorCode); Assert.IsNull(disk.Json); Assert.IsFalse(wire.Running);
+            Assert.AreEqual("capture_error", (string)wire.Terminal["reason"]);
+            Assert.IsTrue(session.CaptureStartFailed); Assert.AreEqual("CAPTURE_START_FAILED", session.ErrorCode);
+            Assert.AreEqual(0, session.CompletedActions); Assert.AreEqual(0, session.UploadedActionSampleCount); Assert.AreEqual(0, session.CheckpointCount);
+            Assert.IsFalse(wire.Requests.Any(r => r.Operation == "multiroom.session.upload_action" || r.Operation == "multiroom.session.checkpoint"));
+        }
+        [Test] public void StartFailureRetainsCauseWhenCleanupNeedsRecoveryAndAfterReload()
+        {
+            wire.FailStart = true; wire.DropOperation = "sniffer.stop";
+            Assert.IsTrue(session.TryStart(state, 1, "test")); Pump();
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsTrue(session.CaptureStartFailed);
+            Assert.AreEqual("CAPTURE_STOP_UNCONFIRMED", session.ErrorCode, "Cleanup safety diagnostics remain visible alongside the startup cause.");
+            Assert.IsNotNull(disk.Json);
+            session = NewSession(); Pump();
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsTrue(session.CaptureStartFailed);
+            Assert.AreEqual("CAPTURE_START_FAILED", session.ErrorCode);
+            Assert.IsTrue(session.Recover(false)); Pump();
+            Assert.AreEqual(CapturePhase.Aborted, session.Phase); Assert.IsTrue(session.CaptureStartFailed);
+            Assert.AreEqual("CAPTURE_START_FAILED", session.ErrorCode); Assert.IsNull(disk.Json);
+            Assert.AreEqual(1, wire.Requests.Count(r => r.Operation == "sniffer.start"), "Recovery must not restart capture.");
+        }
+        [Test] public void StoppingAfterConfirmedStartupDoesNotReportStartupFailure()
+        {
+            Start(); session.Finish(true); Pump();
+            Assert.AreEqual(CapturePhase.Completed, session.Phase); Assert.IsFalse(session.CaptureStartFailed);
+            Assert.AreNotEqual("CAPTURE_START_FAILED", session.ErrorCode);
+        }
         [Test] public void CreateFailureStaysRecoverableWithoutStartingCapture()
         { wire.FailCreate = true; Assert.IsTrue(session.TryStart(state, 1, "test")); Pump(); Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsFalse(wire.Requests.Any(r => r.Operation == "sniffer.start")); }
         [Test] public void ChannelMapIsFrozenAndContainsStableTargetIdsOnly()

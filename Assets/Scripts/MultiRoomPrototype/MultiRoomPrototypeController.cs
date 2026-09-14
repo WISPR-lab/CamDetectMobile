@@ -28,6 +28,7 @@ namespace CamDetect.MultiRoomPrototype
         [Header("Dynamic space controls")]
         [SerializeField, Min(1)] private int maxSpaceCount = 20;
         [SerializeField] private MultiRoomPrototypeSpaceRowView dynamicSpaceRowPrefab;
+        [SerializeField] private MultiRoomSpaceGraphView spaceGraph;
 
         [Header("Recovery modal")]
         [SerializeField] private TMP_Text modalTitle;
@@ -56,6 +57,8 @@ namespace CamDetect.MultiRoomPrototype
         public IReadOnlyList<MultiRoomPrototypeScreenView> Screens => screens;
         public int MaxSpaceCount => maxSpaceCount;
         public MultiRoomPrototypeSpaceRowView DynamicSpaceRowPrefab => dynamicSpaceRowPrefab;
+        public MultiRoomSpaceGraphView SpaceGraph => spaceGraph;
+        public void ConfigureSpaceGraph(MultiRoomSpaceGraphView graph) => spaceGraph = graph;
         public IReadOnlyList<MultiRoomPrototypeSpaceRowView> DynamicRoiRows => dynamicRoiRows;
         public TMP_Text ModalTitle => modalTitle;
         public TMP_Text ModalBody => modalBody;

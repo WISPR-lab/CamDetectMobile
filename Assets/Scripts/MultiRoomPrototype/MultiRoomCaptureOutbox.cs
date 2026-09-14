@@ -10,13 +10,13 @@ using Newtonsoft.Json.Linq;
 
 namespace CamDetect.MultiRoomPrototype
 {
-    public enum CapturePhase { Idle, CheckingServer, CheckingCapture, CreatingSession, StartingCapture, Active, StoppingCapture, Synchronizing, Verifying, Finalizing, Aborting, Completed, Aborted, Recovery, RecoveringServer, RecoveringSession, RecoveringCapture, Failed }
+    public enum CapturePhase { Idle, CheckingServer, CheckingCapture, CreatingSession, StartingCapture, Active, StoppingCapture, Synchronizing, Verifying, Finalizing, Aborting, Completed, Aborted, Recovery, RecoveringServer, RecoveringSession, RecoveringCapture, Failed, Archiving, Archived }
 
     // Only these commands can cross the new runtime boundary. Authentication is
     // added by the transport at send time and is never part of the outbox.
     public sealed class CaptureWireRequest
     {
-        private static readonly string[] AllowedOperations = { "server_info", "sniffer.status", "multiroom.session.create", "sniffer.start", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.checkpoint", "multiroom.session.status", "sniffer.stop", "multiroom.session.finalize", "multiroom.session.abort" };
+        private static readonly string[] AllowedOperations = { "server_info", "sniffer.status", "sniffer.preserve_capture", "multiroom.session.create", "sniffer.start", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.checkpoint", "multiroom.session.status", "sniffer.stop", "multiroom.session.finalize", "multiroom.session.abort" };
         public string Id { get; }
         public string Operation { get; }
         public string Json { get; }
@@ -36,10 +36,10 @@ namespace CamDetect.MultiRoomPrototype
             if (profile != MultiRoomProtocolV2Validation.StudyProfile) throw new InvalidOperationException("ANALYZED_STUDY_NOT_NEGOTIATED");
             return new CaptureWireRequest(request.Id, request.Operation, request.Json, request.Binary, true);
         }
-        public static CaptureWireRequest Control(string operation, long utc)
+        public static CaptureWireRequest Control(string operation, long utc, JObject body = null)
         {
             string id = Guid.NewGuid().ToString("N");
-            return new CaptureWireRequest(id, operation, new JObject { ["id"] = id, ["op"] = operation, ["sent_unix_ms"] = utc, ["body"] = new JObject() }.ToString(Formatting.None));
+            return new CaptureWireRequest(id, operation, new JObject { ["id"] = id, ["op"] = operation, ["sent_unix_ms"] = utc, ["body"] = body?.DeepClone() ?? new JObject() }.ToString(Formatting.None));
         }
         public string WithToken(string token, string snifferInterface)
         {
@@ -68,6 +68,17 @@ namespace CamDetect.MultiRoomPrototype
         void Save(CaptureRecoveryRecord record);
         void Delete();
     }
+    public interface IArchivableCaptureOutbox : ICaptureOutbox
+    {
+        // Success atomically detaches the active record; failure retains it.
+        string Archive(CaptureRecoveryRecord record);
+    }
+    [Serializable] public sealed class CaptureArchiveMetadata
+    {
+        public long archived_unix_ms;
+        public string failure_reason, error_code;
+        public JObject capture_source_receipt;
+    }
     [Serializable] public sealed class CapturePending
     {
         public string id, operation, json, binary_base64;
@@ -87,7 +98,7 @@ namespace CamDetect.MultiRoomPrototype
     [Serializable] public sealed class CaptureRecoveryRecord
     {
         public int outbox_version = 1, schema_version = 2;
-        public string build_id, client_session_id, server_session_id, channel_map_hash;
+        public string build_id, client_session_id, server_session_id, channel_map_hash, capture_id;
         public CreateManifest manifest;
         public bool capture_started, capture_may_be_running, terminal_sent, checkpoint_tail_pending;
         public long client_t0_unix_ms, sniffer_t0_unix_ms, next_event_sequence = 1, last_acknowledged_sequence;
@@ -97,6 +108,7 @@ namespace CamDetect.MultiRoomPrototype
         public CheckpointClockSync clock_sync;
         public CheckpointClockSync clock_observation;
         public JObject clock_diagnostics;
+        public CaptureArchiveMetadata archive;
         public int round_index = 1, repetition_index = 1, action_index = 1, retry_index;
         public string terminal_intent, abort_reason;
         public long terminal_unix_ms;
@@ -106,7 +118,7 @@ namespace CamDetect.MultiRoomPrototype
         public List<CaptureReceipt> receipts = new();
         public List<JObject> pending_analyses = new();
     }
-    public sealed class AtomicCaptureOutbox : ICaptureOutbox
+    public sealed class AtomicCaptureOutbox : IArchivableCaptureOutbox
     {
         public const int MaximumBytes = 8 * 1024 * 1024;
         public const int MaximumPendingRequests = 128;
@@ -134,6 +146,25 @@ namespace CamDetect.MultiRoomPrototype
             else File.Move(temporary, path);
         }
         public void Delete() { if (File.Exists(path)) File.Delete(path); }
+        public string Archive(CaptureRecoveryRecord record)
+        {
+            if (record?.archive == null || record.archive.archived_unix_ms <= 0 || record.capture_may_be_running)
+                throw new InvalidDataException("CAPTURE_ARCHIVE_NOT_VERIFIED");
+            if (record.capture_started && (record.archive.capture_source_receipt is not JObject receipt ||
+                (bool?)receipt["capture_preserved"] != true || (bool?)receipt["capture_stopped"] != true ||
+                (bool?)receipt["ownership_verified"] != true || (string)receipt["session_id"] != record.server_session_id ||
+                (long?)receipt["sniffer_t0_unix_ms"] != record.sniffer_t0_unix_ms))
+                throw new InvalidDataException("CAPTURE_ARCHIVE_SOURCE_UNCONFIRMED");
+            // Commit the complete original outbox before the same-directory rename.
+            // A crash leaves either the recoverable active file or its intact archive.
+            Save(record);
+            string archivedPath = path + ".archive-" + MultiRoomCaptureProtocol.Hash(record.client_session_id).Substring(0, 16) + "-" + Guid.NewGuid().ToString("N") + ".json";
+            File.Move(path, archivedPath);
+            return archivedPath;
+        }
+        public string[] ArchivedPaths() => Directory.Exists(Path.GetDirectoryName(path))
+            ? Directory.GetFiles(Path.GetDirectoryName(path), Path.GetFileName(path) + ".archive-*.json").OrderBy(p => p, StringComparer.Ordinal).ToArray()
+            : Array.Empty<string>();
         private static void Validate(CaptureRecoveryRecord r)
         {
             if (r == null || r.outbox_version != 1 || r.schema_version != 2 || r.manifest == null || r.pending == null || r.samples == null || r.events == null || r.receipts == null)

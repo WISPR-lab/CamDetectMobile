@@ -117,6 +117,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [TestCase("analysis_profile")]
         [TestCase("analysis_version")]
         [TestCase("checkpoint_timing_version")]
+        [TestCase("waiting_policy_version")]
         [TestCase("schedule_profile")]
         [TestCase("phase_intervals_seconds")]
         [TestCase("cooldown_seconds")]

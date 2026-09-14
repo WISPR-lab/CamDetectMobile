@@ -35,6 +35,7 @@ namespace CamDetect.MultiRoomPrototype
         public string compatible_server_head;
         public string compatible_server_fingerprint;
         public int checkpoint_timing_version;
+        public int waiting_policy_version;
     }
 
     /// <summary>Attested adaptive-study contract; the checkpoint smoke profile stays separate.</summary>
@@ -42,12 +43,13 @@ namespace CamDetect.MultiRoomPrototype
     {
         public const string AnalysisProfile = "adaptive_round_phase_v1";
         public const int AnalysisVersion = 2;
+        public const int WaitingPolicyVersion = 2;
         public const string ScheduleProfile = "adaptive-30-60-120-240-v1";
         public const int CooldownSeconds = 300;
         public const int ValidActionsPerRoi = 4;
         public const int EndPaddingSeconds = 10;
         public const int PostActionDelaySeconds = 10;
-        public const string BuildProfile = "stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10";
+        public const string BuildProfile = "stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10";
 
         public static void Apply(MultiRoomBuildIdentityData identity)
         {
@@ -58,6 +60,7 @@ namespace CamDetect.MultiRoomPrototype
             identity.analyzed_study = true;
             identity.analysis_profile = AnalysisProfile;
             identity.analysis_version = AnalysisVersion;
+            identity.waiting_policy_version = WaitingPolicyVersion;
             identity.checkpoint_timing_version = 1;
             identity.schedule_profile = ScheduleProfile;
             identity.phase_intervals_seconds = new[] { 30, 60, 120, 240 };
@@ -72,7 +75,7 @@ namespace CamDetect.MultiRoomPrototype
         {
             return identity != null && identity.mode == "Production" && identity.stage == "NfcAnalyzedStudy" &&
                 identity.checkpoints && identity.analyzed_study && identity.analysis_profile == AnalysisProfile &&
-                identity.analysis_version == AnalysisVersion && identity.checkpoint_timing_version == 1 && identity.schedule_profile == ScheduleProfile &&
+                identity.analysis_version == AnalysisVersion && identity.waiting_policy_version == WaitingPolicyVersion && identity.checkpoint_timing_version == 1 && identity.schedule_profile == ScheduleProfile &&
                 identity.phase_intervals_seconds != null && identity.phase_intervals_seconds.SequenceEqual(new[] { 30, 60, 120, 240 }) &&
                 identity.cooldown_seconds == CooldownSeconds && identity.valid_actions_per_roi == ValidActionsPerRoi &&
                 identity.end_padding_seconds == EndPaddingSeconds && identity.post_action_delay_seconds == PostActionDelaySeconds &&

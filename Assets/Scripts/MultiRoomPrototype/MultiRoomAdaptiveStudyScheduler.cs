@@ -11,6 +11,9 @@ namespace CamDetect.MultiRoomPrototype
     {
         public int RoundId { get; }
         public IReadOnlyList<string> TargetSpaceIds { get; }
+        public IReadOnlyList<string> SafeSpaceIds { get; }
+        public int WaitingPolicyVersion { get; }
+        // Historical policy only; new sessions never select a waiting node or route.
         public string WaitingSpaceId { get; }
         public IReadOnlyDictionary<string, IReadOnlyList<string>> Routes { get; }
 
@@ -35,7 +38,25 @@ namespace CamDetect.MultiRoomPrototype
             RoundId = roundId;
             TargetSpaceIds = Array.AsReadOnly(ordered);
             WaitingSpaceId = waitingSpaceId;
+            WaitingPolicyVersion = 1;
+            SafeSpaceIds = Array.AsReadOnly(new[] { waitingSpaceId });
             Routes = new System.Collections.ObjectModel.ReadOnlyDictionary<string, IReadOnlyList<string>>(detached);
+        }
+
+        public AdaptiveStudyRound(int roundId, IEnumerable<string> targets, IEnumerable<string> safeSpaceIds)
+        {
+            var ordered = targets?.OrderBy(id => id, StringComparer.Ordinal).ToArray();
+            var safe = safeSpaceIds?.OrderBy(id => id, StringComparer.Ordinal).ToArray();
+            if (roundId < 1 || ordered == null || ordered.Length == 0 || safe == null || safe.Length == 0 ||
+                ordered.Any(string.IsNullOrEmpty) || safe.Any(string.IsNullOrEmpty) ||
+                ordered.Distinct().Count() != ordered.Length || safe.Distinct().Count() != safe.Length || ordered.Intersect(safe).Any())
+                throw new ArgumentException("ADAPTIVE_ROUND_INVALID");
+            RoundId = roundId;
+            TargetSpaceIds = Array.AsReadOnly(ordered);
+            SafeSpaceIds = Array.AsReadOnly(safe);
+            WaitingPolicyVersion = 2;
+            Routes = new System.Collections.ObjectModel.ReadOnlyDictionary<string, IReadOnlyList<string>>(
+                new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal));
         }
     }
 
@@ -107,6 +128,8 @@ namespace CamDetect.MultiRoomPrototype
         public int IntervalSeconds { get; private set; } = DefaultIntervalSeconds;
         public double Deadline { get; private set; }
         public bool WaitingConfirmed { get; private set; }
+        public bool RetryRequired { get; private set; }
+        public bool UsesAssumedIdleCompliance => CurrentRound.WaitingPolicyVersion == 2;
         public string ActiveSpaceId { get; private set; }
         public string ErrorCode { get; private set; }
         public string AnalysisBlockReason { get; private set; }
@@ -170,12 +193,13 @@ namespace CamDetect.MultiRoomPrototype
                 State = AdaptiveStudyState.AwaitingAnalysis;
                 return;
             }
-            if (now >= Deadline && WaitingConfirmed) State = AdaptiveStudyState.Ready;
+            if (now >= Deadline && (UsesAssumedIdleCompliance ? !RetryRequired : WaitingConfirmed)) State = AdaptiveStudyState.Ready;
         }
 
         /// <summary>This is participant self-report, never inferred from a doorway tap.</summary>
         public bool ConfirmWaitingLocation(string spaceId, bool resetQuiet = false)
         {
+            if (UsesAssumedIdleCompliance) return false;
             Tick();
             if (State == AdaptiveStudyState.NotStarted || State == AdaptiveStudyState.Complete ||
                 State == AdaptiveStudyState.Interrupted || State == AdaptiveStudyState.Active || spaceId != CurrentRound.WaitingSpaceId)
@@ -189,6 +213,21 @@ namespace CamDetect.MultiRoomPrototype
             }
             WaitingConfirmed = true;
             Tick();
+            return true;
+        }
+
+        /// <summary>Explicit error reset, not an observed exit or a location report.
+        /// Its monotonic invocation time anchors the existing first-ROI/phase wait.
+        /// The recorder retains invalid activity through this reset boundary.</summary>
+        public bool RetryInvalidAction()
+        {
+            if (!UsesAssumedIdleCompliance || !RetryRequired || State != AdaptiveStudyState.Idle) return false;
+            double now = ReadClock();
+            if (State == AdaptiveStudyState.Interrupted) return false;
+            bool untested = CurrentSpaceId != null && !previousCompletion.ContainsKey(CurrentSpaceId);
+            Deadline = Math.Max(Deadline, now + (untested ? FirstRoiBaselineSeconds : IntervalSeconds));
+            WaitingReason = untested ? "first_roi_clean_baseline" : "invalid_action_quiet_interval";
+            RetryRequired = false;
             return true;
         }
 
@@ -304,6 +343,7 @@ namespace CamDetect.MultiRoomPrototype
                 WaitingReason = "first_roi_clean_baseline";
             }
             WaitingConfirmed = false;
+            RetryRequired = UsesAssumedIdleCompliance;
             State = AdaptiveStudyState.Idle;
         }
 
@@ -343,6 +383,7 @@ namespace CamDetect.MultiRoomPrototype
             Deadline = now + CooldownSeconds;
             WaitingReason = "inter_phase_cooldown";
             WaitingConfirmed = false;
+            RetryRequired = false;
             State = AdaptiveStudyState.Cooldown;
             return true;
         }
@@ -358,6 +399,7 @@ namespace CamDetect.MultiRoomPrototype
             Deadline = now + CooldownSeconds;
             WaitingReason = "initial_round_cooldown";
             WaitingConfirmed = false;
+            RetryRequired = false;
             State = AdaptiveStudyState.Cooldown;
         }
 
@@ -377,34 +419,31 @@ namespace CamDetect.MultiRoomPrototype
         private static bool FreshScan(double observedAt, double now) => Finite(observedAt) && observedAt <= now && now - observedAt <= MaximumScanAgeSeconds;
 
         /// <summary>
-        /// Graph coloring supplies rounds. Waiting is outside the complete active ROI
-        /// set, transit first then stable ID. Every route avoids all other active ROIs.
+        /// Graph coloring supplies fixed round target sets. The safe area is every
+        /// configured node outside that set, with no common waiting-node requirement.
+        /// Each ROI must have walkable access from some represented safe node without
+        /// crossing another ROI. No participant route or exact occupancy is inferred.
         /// Visibility alone is a conflict edge, not evidence of a traversable doorway.
         /// </summary>
         public static AdaptiveStudyRound[] BuildRounds(MultiRoomPrototypeState state)
         {
             if (state == null || state.TargetCount == 0 || state.TargetAreas.Any(a => a.Group < 1))
                 throw new ArgumentException("GRAPH_ROUNDS_REQUIRED");
+            var ids = new HashSet<string>(state.Areas.Select(a => a.Id), StringComparer.Ordinal);
+            if (ids.Count != state.Areas.Count || ids.Any(string.IsNullOrEmpty) || state.Connections.Any(c =>
+                c == null || c.FromId == c.ToId || !ids.Contains(c.FromId) || !ids.Contains(c.ToId)) ||
+                state.Connections.Select(c => string.CompareOrdinal(c.FromId, c.ToId) < 0 ? c.FromId + ":" + c.ToId : c.ToId + ":" + c.FromId).Distinct().Count() != state.Connections.Count)
+                throw new ArgumentException("GRAPH_CONNECTIONS_INVALID");
             var result = new List<AdaptiveStudyRound>();
             foreach (var group in state.TargetAreas.GroupBy(a => a.Group).OrderBy(g => g.Key))
             {
                 string[] targets = group.Select(a => a.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray();
-                AdaptiveStudyRound round = null;
-                foreach (var waiting in state.Areas.Where(a => !targets.Contains(a.Id)).OrderBy(a => a.IsTransit ? 0 : 1).ThenBy(a => a.Id, StringComparer.Ordinal))
-                {
-                    var routes = new Dictionary<string, string[]>(StringComparer.Ordinal);
-                    foreach (string target in targets)
-                    {
-                        string[] route = FindRoute(state, waiting.Id, target, targets);
-                        if (route == null) break;
-                        routes[target] = route;
-                    }
-                    if (routes.Count != targets.Length) continue;
-                    round = new AdaptiveStudyRound(group.Key, targets, waiting.Id, routes);
-                    break;
-                }
-                if (round == null) throw new ArgumentException("NO_SAFE_WAITING_ROUTE round=" + group.Key);
-                result.Add(round);
+                string[] safe = ids.Except(targets).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+                if (safe.Length == 0) throw new ArgumentException("NO_REPRESENTED_SAFE_AREA round=" + group.Key);
+                foreach (string target in targets)
+                    if (!safe.Any(start => FindRoute(state, start, target, targets) != null))
+                        throw new ArgumentException("NO_SAFE_AREA_ACCESS space=" + target);
+                result.Add(new AdaptiveStudyRound(group.Key, targets, safe));
             }
             return result.ToArray();
         }
@@ -418,7 +457,7 @@ namespace CamDetect.MultiRoomPrototype
             {
                 string[] path = queue.Dequeue();
                 string end = path[path.Length - 1];
-                foreach (string next in state.Connections.Where(c => (c.DoorOrOpenBoundary || c.RequiredPassThrough) &&
+                foreach (string next in state.Connections.Where(c => c.DoorOrOpenBoundary &&
                     (c.FromId == end || c.ToId == end)).Select(c => c.FromId == end ? c.ToId : c.FromId).OrderBy(id => id, StringComparer.Ordinal))
                 {
                     if (next != target && activeTargets.Contains(next) || !seen.Add(next)) continue;

@@ -479,18 +479,19 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [Test]
-        public void FutureRoundTargetCanBeWaitingWithoutReindexingOrChangingManifestRole()
+        public void FutureRoundTargetIsSafeAreaWithoutReindexingOrChangingManifestRole()
         {
             var state = new MultiRoomPrototypeState(); state.ConfigureSpaces(2);
             state.Areas[0].IsRoi = state.Areas[1].IsRoi = true;
             state.Areas[0].Group = 1; state.Areas[1].Group = 2;
             state.Connections[0].DoorOrOpenBoundary = true;
             AdaptiveStudyRound[] rounds = MultiRoomAdaptiveStudyScheduler.BuildRounds(state);
-            Assert.AreEqual("space_02", rounds[0].WaitingSpaceId);
-            Assert.AreEqual("space_01", rounds[1].WaitingSpaceId);
+            CollectionAssert.AreEqual(new[] { "space_02" }, rounds[0].SafeSpaceIds);
+            CollectionAssert.AreEqual(new[] { "space_01" }, rounds[1].SafeSpaceIds);
             Assert.AreEqual(2, state.TargetCount);
             Assert.IsTrue(state.Areas.All(a => a.IsRoi && !a.IsTransit));
-            CollectionAssert.AreEqual(new[] { "space_02", "space_01" }, rounds[0].Routes["space_01"]);
+            Assert.IsNull(rounds[0].WaitingSpaceId);
+            Assert.IsEmpty(rounds[0].Routes);
         }
 
         [Test]
@@ -505,8 +506,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.Throws<ArgumentException>(() => MultiRoomAdaptiveStudyScheduler.BuildRounds(state));
             state.Connections.First(c => c.Connects("space_03", "space_02")).DoorOrOpenBoundary = true;
             AdaptiveStudyRound round = MultiRoomAdaptiveStudyScheduler.BuildRounds(state).Single();
-            Assert.AreEqual("space_03", round.WaitingSpaceId);
-            Assert.IsFalse(round.Routes["space_02"].Contains("space_01"));
+            CollectionAssert.AreEqual(new[] { "space_03" }, round.SafeSpaceIds);
+            Assert.IsEmpty(round.Routes);
             Assert.AreEqual(2, round.TargetSpaceIds.Count);
         }
 
@@ -524,6 +525,101 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             var state = new MultiRoomPrototypeState(); state.ConfigureSpaces(1);
             state.Areas[0].IsRoi = true; state.Areas[0].Group = 1;
+            Assert.Throws<ArgumentException>(() => MultiRoomAdaptiveStudyScheduler.BuildRounds(state));
+        }
+
+        [Test]
+        public void NewPolicyInitialCooldownAndAcceptedExitNeedNoLocationConfirmation()
+        {
+            var h = new Harness(new AdaptiveStudyRound(1, new[] { "roi" }, new[] { "safe" }));
+            Assert.AreEqual(300, h.Scheduler.Deadline);
+            h.Now = 299.99; h.Scheduler.Tick();
+            Assert.AreEqual(AdaptiveStudyState.Cooldown, h.Scheduler.State);
+            h.Now = 300; h.Scheduler.Tick();
+            Assert.AreEqual(AdaptiveStudyState.Ready, h.Scheduler.State);
+            Assert.IsFalse(h.Scheduler.WaitingConfirmed);
+            Assert.IsFalse(h.Scheduler.ConfirmWaitingLocation("safe"), "New policy must never invoke the historical self-report command.");
+            Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+            h.Now = 302.5;
+            Assert.IsTrue(h.Scheduler.TryCompleteAction("roi", 302, out var action));
+            Assert.IsNull(h.Scheduler.ActiveSpaceId);
+            Assert.AreEqual(AdaptiveStudyState.Idle, h.Scheduler.State);
+            Assert.AreEqual(302, action.CompletedAt, "Observed exit, not callback time, is the deadline anchor.");
+            Assert.AreEqual(332, h.Scheduler.Deadline);
+            h.Now = 331.99; h.Scheduler.Tick(); Assert.AreEqual(AdaptiveStudyState.Idle, h.Scheduler.State);
+            h.Now = 332; h.Scheduler.Tick(); Assert.AreEqual(AdaptiveStudyState.Ready, h.Scheduler.State);
+            Assert.AreEqual(2, h.Scheduler.RepetitionIndex);
+        }
+
+        [Test]
+        public void NewPolicyInvalidAttemptRequiresExplicitResetButNeverLocationReport()
+        {
+            var h = new Harness(new AdaptiveStudyRound(1, new[] { "roi" }, new[] { "safe" }));
+            h.Now = 300; h.Scheduler.Tick();
+            h.Scheduler.InvalidateAction("wrong_registered_tag");
+            h.Now = 500; h.Scheduler.Tick();
+            Assert.AreEqual(AdaptiveStudyState.Idle, h.Scheduler.State);
+            Assert.IsTrue(h.Scheduler.RetryRequired);
+            Assert.IsFalse(h.Scheduler.ConfirmWaitingLocation("safe", true));
+            Assert.IsTrue(h.Scheduler.RetryInvalidAction());
+            Assert.AreEqual(590, h.Scheduler.Deadline);
+            Assert.AreEqual(0, h.Scheduler.CompletedActions.Count);
+            h.Now = 590; h.Scheduler.Tick(); Assert.AreEqual(AdaptiveStudyState.Ready, h.Scheduler.State);
+            Assert.IsFalse(h.Scheduler.WaitingConfirmed);
+        }
+
+        [Test]
+        public void NewPolicyWrongDuplicateAndStaleExitsDoNotCloseActiveAction()
+        {
+            var h = new Harness(new AdaptiveStudyRound(1, new[] { "roi" }, new[] { "safe" }));
+            h.Now = 300; Assert.IsTrue(h.Scheduler.TryBeginAction("roi", 300));
+            Assert.IsFalse(h.Scheduler.TryCompleteAction("roi", 300, out _));
+            h.Now = 303;
+            Assert.IsFalse(h.Scheduler.TryCompleteAction("safe", 303, out _));
+            Assert.IsFalse(h.Scheduler.TryCompleteAction("roi", 301, out _));
+            Assert.AreEqual(AdaptiveStudyState.Active, h.Scheduler.State);
+            Assert.AreEqual(0, h.Scheduler.CompletedActions.Count);
+            Assert.IsTrue(h.Scheduler.TryCompleteAction("roi", 303, out _));
+            Assert.IsFalse(h.Scheduler.TryCompleteAction("roi", 303, out _));
+            Assert.AreEqual(1, h.Scheduler.CompletedActions.Count);
+        }
+
+        [Test]
+        public void FixedRoundSafeAreaDoesNotGainResolvedRoi()
+        {
+            var h = new Harness(new AdaptiveStudyRound(1, new[] { "a", "b" }, new[] { "safe", "future" }));
+            AdaptiveCompletedAction fourth = null;
+            for (int i = 0; i < 4; i++) fourth = h.Complete();
+            var result = h.Register(fourth); result.TbdCount = 0;
+            Assert.IsTrue(h.Scheduler.ApplyResult(result));
+            CollectionAssert.AreEqual(new[] { "a", "b" }, h.Scheduler.CurrentRound.TargetSpaceIds);
+            CollectionAssert.AreEqual(new[] { "future", "safe" }, h.Scheduler.CurrentRound.SafeSpaceIds);
+            CollectionAssert.AreEqual(new[] { "b" }, h.Scheduler.UnresolvedSpaceIds);
+            Assert.AreEqual(fourth.CompletedAt + 90, h.Scheduler.Deadline);
+        }
+
+        [Test]
+        public void SeparateSafeComponentsNeedNoCommonWaitingNode()
+        {
+            var state = new MultiRoomPrototypeState(); state.ConfigureSpaces(4);
+            state.Areas[0].IsRoi = state.Areas[1].IsRoi = true;
+            state.Areas[0].Group = state.Areas[1].Group = 1;
+            state.Connections.First(c => c.Connects("space_01", "space_03")).DoorOrOpenBoundary = true;
+            state.Connections.First(c => c.Connects("space_02", "space_04")).DoorOrOpenBoundary = true;
+            var round = MultiRoomAdaptiveStudyScheduler.BuildRounds(state).Single();
+            CollectionAssert.AreEqual(new[] { "space_03", "space_04" }, round.SafeSpaceIds);
+            Assert.IsNull(round.WaitingSpaceId);
+        }
+
+        [Test]
+        public void InvalidOrDuplicateTopologyIsRejected()
+        {
+            var state = new MultiRoomPrototypeState(); state.ConfigureSpaces(2);
+            state.Areas[0].IsRoi = true; state.Areas[0].Group = 1;
+            state.Connections[0].DoorOrOpenBoundary = true;
+            state.Connections.Add(new PrototypeConnection("space_02", "space_01", true));
+            Assert.Throws<ArgumentException>(() => MultiRoomAdaptiveStudyScheduler.BuildRounds(state));
+            state.Connections.RemoveAt(1); state.Connections[0].ToId = "unconfigured";
             Assert.Throws<ArgumentException>(() => MultiRoomAdaptiveStudyScheduler.BuildRounds(state));
         }
     }

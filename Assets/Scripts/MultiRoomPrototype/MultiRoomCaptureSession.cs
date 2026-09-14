@@ -54,6 +54,7 @@ namespace CamDetect.MultiRoomPrototype
         public MultiRoomActionVectorRecorder Vectors { get; } = new();
         public CapturePhase Phase { get; private set; }
         public string ErrorCode { get; private set; } = "";
+        public bool CaptureStartFailed { get; private set; }
         public bool HasRecovery => loadFailed || record != null;
         public bool IsActive => Phase == CapturePhase.Active;
         public bool CaptureMayBeRunning => (loadFailed && !SafetyCaptureStopped) || record?.capture_may_be_running == true;
@@ -81,7 +82,9 @@ namespace CamDetect.MultiRoomPrototype
             this.transport = transport; this.outbox = outbox; this.clock = clock; this.utc = utc;
             try { record = outbox.Load(); Phase = record == null ? CapturePhase.Idle : CapturePhase.RecoveringServer;
                 recovering = inspectionOnly = record != null;
-                if (record != null) { round = record.round_index; repetition = record.repetition_index; action = record.action_index; retry = record.retry_index; } }
+                if (record != null) { round = record.round_index; repetition = record.repetition_index; action = record.action_index; retry = record.retry_index;
+                    CaptureStartFailed = !record.capture_started && record.abort_reason == "capture_error" && !string.IsNullOrEmpty(record.server_session_id);
+                    if (CaptureStartFailed) ErrorCode = "CAPTURE_START_FAILED"; } }
             catch (Exception) { loadFailed = metadataUnreadable = true; Phase = CapturePhase.Recovery; ErrorCode = "OUTBOX_UNREADABLE"; }
         }
         public bool TryStart(MultiRoomPrototypeState state, int repetitions, string buildId, string commit = "editor", JObject study = null)
@@ -104,7 +107,7 @@ namespace CamDetect.MultiRoomPrototype
                 manifest = JObject.Parse(request.Json)["body"].ToObject<CreateManifest>();
                 record = new CaptureRecoveryRecord { build_id = buildId, client_session_id = clientId, manifest = manifest,
                     channel_map_hash = MultiRoomProtocolV2Validation.ChannelMapHash(JArray.FromObject(manifest.channel_map)) };
-                ErrorCode = ""; stopConfirmed = false; recovering = false; consumedSamples = 0;
+                ErrorCode = ""; CaptureStartFailed = false; stopConfirmed = false; recovering = false; consumedSamples = 0;
                 completedSessionId = null; completedActions = checkpointCount = uploadedActionSampleCount = acknowledgedChunks = 0; eventCount = 0;
                 round = repetition = action = 1; retry = 0; expected = detected = null;
                 SetPhase(CapturePhase.CheckingServer);
@@ -128,10 +131,14 @@ namespace CamDetect.MultiRoomPrototype
             phaseEndDelay = phaseEndSeconds; postActionDelay = postActionSeconds;
         }
         public void Finish(bool stopped) => Guard(() => FinishCore(stopped));
-        public void Interrupt(string reason) => Guard(() => InterruptCore(reason));
+        public void Interrupt(string reason)
+        {
+            if (Phase == CapturePhase.Archiving) { ArchiveFailed("CAPTURE_ARCHIVE_INTERRUPTED"); return; }
+            Guard(() => InterruptCore(reason));
+        }
         private void Guard(Action operation)
         {
-            if (loadFailed) return;
+            if (loadFailed || Phase == CapturePhase.Archived || Phase == CapturePhase.Archiving) return;
             try { operation(); }
             catch (Exception) { PreserveFailure("OUTBOX_OR_CAPTURE_INVALID"); }
         }
@@ -239,7 +246,8 @@ namespace CamDetect.MultiRoomPrototype
             { record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc(); record.checkpoint_tail_pending = false; }
             else if (abort || string.IsNullOrEmpty(record.terminal_intent))
             { record.terminal_intent = "aborted"; record.abort_reason = "operator_aborted"; record.terminal_unix_ms = utc(); }
-            inspectionOnly = false; recovering = true; stopConfirmed = false; remoteState = null; ErrorCode = "";
+            inspectionOnly = false; recovering = true; stopConfirmed = false; remoteState = null;
+            ErrorCode = CaptureStartFailed ? "CAPTURE_START_FAILED" : "";
             generation++; inFlight = null; transport.Cancel();
             try { Save(); SetPhase(CapturePhase.RecoveringServer); return true; }
             catch (Exception) { SetPhase(CapturePhase.Recovery); return false; }
@@ -269,8 +277,10 @@ namespace CamDetect.MultiRoomPrototype
                 case CapturePhase.RecoveringServer:
                     Send(CaptureWireRequest.Control("server_info", utc()), body =>
                     {
-                        if (IsAnalyzedStudy && recovering && !inspectionOnly && record.pending.Any(p => MultiRoomAnalyzedProtocol.IsAnalysisOperation(p.operation)) && !MultiRoomAnalyzedProtocol.Supports(body))
+                        if (IsAnalyzedStudy && recovering && !inspectionOnly && record.pending.Any(p => MultiRoomAnalyzedProtocol.IsAnalysisOperation(p.operation)) && !MultiRoomAnalyzedProtocol.Supports(body, requireCurrentWaitingPolicy: (int?)record.manifest.study?["waiting_policy_version"] == MultiRoomProtocolV2Validation.CurrentWaitingPolicyVersion))
                         { PreserveFailure("ANALYZED_STUDY_REQUIRED"); return; }
+                        if (!recovering && IsAnalyzedStudy && !MultiRoomAnalyzedProtocol.Supports(body))
+                        { FailBeforeCreate("WAITING_POLICY_UNSUPPORTED"); return; }
                         if (!MultiRoomCaptureProtocol.SupportsV2(body.ToString()) || (!recovering && (!MultiRoomCaptureProtocol.SupportsCheckpoints(body) || !MultiRoomCaptureProtocol.SupportsCaptureWithoutAnalysis(body.ToString()) || (IsAnalyzedStudy ? !MultiRoomAnalyzedProtocol.Supports(body) : !MultiRoomCaptureProtocol.IsCaptureOnly(body.ToString())))) || (int?)body["multiroom_max_spaces"] < record.manifest.spaces.Length || (string)body["service"] != "CamDetectRfcommDebug" ||
                             (string)body["uuid"] != "8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21" ||
                             (string)body["protocol"] != "uint32_be_json_len + uint32_be_binary_len + json + binary")
@@ -300,6 +310,7 @@ namespace CamDetect.MultiRoomPrototype
                         if (!IsCaptureHealthy(body) || body["sniffer_t0_unix_ms"]?.Type != JTokenType.Integer || (long)body["sniffer_t0_unix_ms"] <= 0)
                         { StartupCaptureFailure(); return; }
                         record.capture_started = true; record.sniffer_t0_unix_ms = (long)body["sniffer_t0_unix_ms"];
+                        record.capture_id = (string)body["capture_id"];
                         record.client_t0_unix_ms = utc(); recordingStart = clock(); nextHealthCheck = clock() + HealthIntervalSeconds; consumedSamples = 0;
                         Vectors.Freeze(record.manifest.channel_map.Select(c => new PrototypeArea(c.space_id, c.space_id)), IsAnalyzedStudy ? recordingStart : clock());
                         CollectSamples(); ObserveCore("connection_ready"); ObserveCore("registration_completed"); ObserveCore("session_started"); ObserveCore("capture_started");
@@ -308,16 +319,10 @@ namespace CamDetect.MultiRoomPrototype
                 case CapturePhase.Active:
                 case CapturePhase.Synchronizing:
                     if (IsActive && clock() >= nextHealthCheck)
-                    {
-                        nextHealthCheck = clock() + HealthIntervalSeconds;
-                        double sentClock = clock(); long sentUtc = utc();
-                        Send(CaptureWireRequest.Control("sniffer.status", sentUtc), body =>
-                        {
-                            if (!IsCaptureHealthy(body)) { Interrupt("capture_backend_failed"); return; }
-                            CalibrateCheckpointClock(body, sentClock, sentUtc);
-                        });
-                    }
+                        SendCaptureHealthObservation();
                     else if (record.pending.Count > 0) SendPending();
+                    else if (IsActive && IsAnalyzedStudy && clock() >= nextStudyClockRetry)
+                        SendCaptureHealthObservation(timingRetry: true);
                     else if (IsCompleting && scheduledCheckpoints.Count == 0) CompleteNormalStop(false);
                     else if (IsActive && IsAnalyzedStudy && record.pending_analyses.Count > 0) PollStudyAnalysis();
                     else if (Phase == CapturePhase.Synchronizing)
@@ -448,9 +453,9 @@ namespace CamDetect.MultiRoomPrototype
                 record.pending.RemoveAt(0); Save();
             });
         }
-        private void CalibrateCheckpointClock(JObject body, double sentClock, long sentUtc)
+        private void CalibrateCheckpointClock(JObject body, double sentClock, long sentUtc, string requestId)
         {
-            if (IsAnalyzedStudy) { ObserveStudyClock(body, sentClock, sentUtc); return; }
+            if (IsAnalyzedStudy) { ObserveStudyClock(body, sentClock, sentUtc, requestId); return; }
             // A cumulative session must retain one time axis across every checkpoint.
             // Later health polls still run; local wall-clock continuity is checked on every tick.
             if (record.clock_sync != null) return;
@@ -580,6 +585,8 @@ namespace CamDetect.MultiRoomPrototype
         }
         private void StartupCaptureFailure()
         {
+            CaptureStartFailed = true; ErrorCode = "CAPTURE_START_FAILED";
+            Diagnostic?.Invoke("startup_failed code=CAPTURE_START_FAILED session_id=" + record.server_session_id);
             record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc();
             Save(); BeginSafeStop(false);
         }
@@ -587,6 +594,8 @@ namespace CamDetect.MultiRoomPrototype
         { ErrorCode = error; record = null; SetPhase(CapturePhase.Failed); }
         private void PreserveFailure(string error)
         {
+            if (Phase == CapturePhase.Archived) return;
+            if (Phase == CapturePhase.Archiving) { ArchiveFailed(error); return; }
             ErrorCode = error;
             if (loadFailed) { generation++; inFlight = null; transport.Cancel(); if (!safetyBusy) SetPhase(CapturePhase.Recovery); return; }
             if (record == null) { SetPhase(CapturePhase.Failed); return; }

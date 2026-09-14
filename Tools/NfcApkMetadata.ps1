@@ -69,19 +69,19 @@ function Assert-NfcLocalApk {
 }
 
 function Get-NfcAnalyzedBuildProfile {
-    return 'stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10'
+    return 'stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10'
 }
 
 function Assert-NfcAnalyzedBuildProfile {
     param($Expected)
-    $fields = @('mode', 'stage', 'checkpoints', 'analyzed_study', 'analysis_profile', 'analysis_version', 'checkpoint_timing_version', 'schedule_profile', 'phase_intervals_seconds', 'cooldown_seconds', 'valid_actions_per_roi', 'end_padding_seconds', 'post_action_delay_seconds', 'build_profile')
+    $fields = @('mode', 'stage', 'checkpoints', 'analyzed_study', 'analysis_profile', 'analysis_version', 'checkpoint_timing_version', 'waiting_policy_version', 'schedule_profile', 'phase_intervals_seconds', 'cooldown_seconds', 'valid_actions_per_roi', 'end_padding_seconds', 'post_action_delay_seconds', 'build_profile')
     foreach ($field in $fields) {
         if ($Expected.PSObject.Properties.Name -notcontains $field) { throw "Analyzed study identity is missing $field." }
     }
     if ($Expected.mode -cne 'Production' -or $Expected.stage -cne 'NfcAnalyzedStudy' -or
         $Expected.checkpoints -isnot [bool] -or !$Expected.checkpoints -or
         $Expected.analyzed_study -isnot [bool] -or !$Expected.analyzed_study -or
-        $Expected.analysis_profile -cne 'adaptive_round_phase_v1' -or $Expected.analysis_version -ne 2 -or $Expected.checkpoint_timing_version -ne 1 -or
+        $Expected.analysis_profile -cne 'adaptive_round_phase_v1' -or $Expected.analysis_version -ne 2 -or $Expected.checkpoint_timing_version -ne 1 -or $Expected.waiting_policy_version -ne 2 -or
         $Expected.schedule_profile -cne 'adaptive-30-60-120-240-v1' -or
         ($Expected.phase_intervals_seconds -join ',') -cne '30,60,120,240' -or
         $Expected.cooldown_seconds -ne 300 -or $Expected.valid_actions_per_roi -ne 4 -or

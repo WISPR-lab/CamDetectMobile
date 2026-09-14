@@ -8,7 +8,9 @@ namespace CamDetect.MultiRoomPrototype
     public static class MultiRoomAnalyzedProtocol
     {
         public static bool IsAnalysisOperation(string op) => op == "multiroom.session.analyze" || op == "multiroom.session.results";
-        public static bool Supports(JObject body) => (bool?)body["analyzed_study"] == true && (bool?)body["capture_only"] == false &&
+        public static bool Supports(JObject body, bool requireCurrentWaitingPolicy = true) => (bool?)body["analyzed_study"] == true && (bool?)body["capture_only"] == false &&
+            (!requireCurrentWaitingPolicy || body["multiroom_waiting_policy_versions"] is JArray waitingVersions &&
+                waitingVersions.Any(x => (int?)x == MultiRoomProtocolV2Validation.CurrentWaitingPolicyVersion)) &&
             body["multiroom_study_profiles"] is JArray profiles && profiles.Any(x => (string)x == MultiRoomProtocolV2Validation.StudyProfile) &&
             body["multiroom_analysis_versions"] is JArray versions && versions.Any(x => (int?)x == MultiRoomProtocolV2Validation.CurrentAnalysisVersion) &&
             body["multiroom_checkpoint_timing_versions"] is JArray timingVersions && timingVersions.Any(x => (int?)x == StudyTimingVersion) &&
@@ -32,6 +34,8 @@ namespace CamDetect.MultiRoomPrototype
         {
             checkpointId = null; sampleEndIndex = -1;
             if (!IsActive || !IsAnalyzedStudy || IsCompleting || record.clock_sync == null) return false;
+            if (!JToken.DeepEquals(record.manifest.study["waiting_policy_version"], context?["waiting_policy_version"]))
+                throw new InvalidOperationException("WAITING_POLICY_SCOPE_MISMATCH");
             if (!EnsureSamplingContinuity() || !EnsureStudyTimingUsable()) return false;
             CollectSamples();
             int end = CompletedSampleEndIndex;
@@ -75,7 +79,15 @@ namespace CamDetect.MultiRoomPrototype
             if (!IsAnalyzedStudy || (string)body["session_id"] != record.server_session_id ||
                 (string)body["analysis_id"] != (string)sent["analysis_id"] || (int?)body["analysis_version"] != (int?)sent["analysis_version"])
                 throw new InvalidOperationException("ANALYSIS_SCOPE_MISMATCH");
+            if (!JToken.DeepEquals(record.manifest.study["waiting_policy_version"], body["waiting_policy_version"]))
+                throw new InvalidOperationException("WAITING_POLICY_SCOPE_MISMATCH");
             var expected = record.pending_analyses.Single(x => (string)x["analysis_id"] == (string)body["analysis_id"]);
+            if (record.manifest.study["waiting_policy_version"] != null)
+            {
+                if (expected["waiting_policy_sha256"] == null) expected["waiting_policy_sha256"] = body["waiting_policy_sha256"]?.DeepClone();
+                if (body["waiting_policy_sha256"] == null || !JToken.DeepEquals(expected["waiting_policy_sha256"], body["waiting_policy_sha256"]))
+                    throw new InvalidOperationException("WAITING_POLICY_SCOPE_MISMATCH");
+            }
             foreach (string field in new[] { "checkpoint_id", "sample_end_index", "round_id", "phase_index" })
                 if (!JToken.DeepEquals(body[field], expected[field])) throw new InvalidOperationException("ANALYSIS_SCOPE_MISMATCH");
             var eligible = ((JArray)expected["eligible_space_ids"]).Select(x => (string)x).ToArray();

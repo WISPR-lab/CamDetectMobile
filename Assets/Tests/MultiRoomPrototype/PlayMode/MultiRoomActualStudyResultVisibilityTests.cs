@@ -1,0 +1,171 @@
+using System.Collections;
+using System.Linq;
+using System.Reflection;
+using CamDetect.MultiRoom.ProtocolV2;
+using Newtonsoft.Json.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+namespace CamDetect.MultiRoomPrototype.Tests
+{
+    public sealed partial class MultiRoomActualAnalyzedStudyButtonsTests
+    {
+        private JObject ResultReply(CaptureWireRequest request, bool tbd)
+        {
+            var sent = JObject.Parse(request.Json)["body"];
+            string analysisId = (string)sent["analysis_id"];
+            var analysis = wire.Inner.Requests.Last(r => r.Operation == "multiroom.session.analyze" &&
+                (string)JObject.Parse(r.Json)["body"]["analysis_id"] == analysisId);
+            var analysisBody = JObject.Parse(analysis.Json)["body"];
+            var checkpoint = JObject.Parse(wire.Inner.Checkpoints[(string)analysisBody["checkpoint_id"]].Json)["body"];
+            var context = checkpoint["study_context"];
+            var body = new JObject { ["schema_version"] = 2, ["session_id"] = CaptureFakeTransport.SessionId,
+                ["analysis_id"] = analysisId, ["checkpoint_id"] = checkpoint["checkpoint_id"], ["analysis_version"] = 2,
+                ["state"] = request.Operation == "multiroom.session.analyze" ? "queued" : "completed",
+                ["round_id"] = context["round_id"], ["phase_index"] = context["phase_index"],
+                ["sample_end_index"] = checkpoint["sample_end_index"], ["spaces"] = new JArray(),
+                ["waiting_policy_version"] = 2, ["waiting_policy_sha256"] = new string('a', 64),
+                ["analysis_profile"] = MultiRoomProtocolV2Validation.StudyProfile,
+                ["implemented_classifiers"] = new JArray("ClfSpike"), ["placeholder_classifiers"] = new JArray("ClfSeq"),
+                ["diagnostics"] = new JObject { ["capture_frames"] = 100, ["eligible_data_frames"] = 80,
+                    ["parsed_device_series"] = 4, ["rejection_reasons"] = new JArray() } };
+            if ((string)body["state"] != "completed") return body;
+            foreach (var eligible in (JArray)context["eligible_spaces"])
+            {
+                var space = new JObject();
+                foreach (string field in new[] { "session_id", "round_id", "phase_index", "checkpoint_id", "sample_end_index", "analysis_version", "waiting_policy_version", "waiting_policy_sha256" })
+                    space[field] = body[field].DeepClone();
+                space["space_id"] = eligible["space_id"]; space["data_quality"] = "valid";
+                space["resolved"] = !tbd; space["tbd_count"] = tbd ? 2 : 0;
+                space["device_count"] = 4; space["devices_truncated"] = false;
+                space["devices"] = new JArray(
+                    new JObject { ["device_id"] = "AA:00:00:00:00:01", ["monitoring"] = true, ["data_quality"] = "valid" },
+                    new JObject { ["device_id"] = "AA:00:00:00:00:02", ["monitoring"] = false, ["data_quality"] = "valid" },
+                    new JObject { ["device_id"] = "AA:00:00:00:00:03", ["monitoring"] = tbd ? new JValue("TBD") : new JValue(false), ["data_quality"] = "valid" },
+                    new JObject { ["device_id"] = "AA:00:00:00:00:04", ["monitoring"] = tbd ? new JValue("TBD") : new JValue(false), ["data_quality"] = "valid" });
+                ((JArray)body["spaces"]).Add(space);
+            }
+            return body;
+        }
+
+        private IEnumerator CompleteResultPhase(string uid)
+        {
+            for (int repetition = 0; repetition < 4; repetition++)
+            {
+                AdvanceToDeadline(); yield return new WaitForSeconds(1.1f);
+                AckReader(); yield return null; Scan(uid); yield return null;
+                Advance(2); yield return new WaitForSeconds(1.1f); Scan(uid); yield return null;
+            }
+            Advance(11);
+            for (int index = 0; index < 30; index++) { coordinator.CaptureSession.Tick(); coordinator.TickAdaptiveForTests(); yield return null; }
+            coordinator.RefreshPresentation(); yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator ActualPhaseResultShowsMonitoringAndTbdMacsAboveGraphAndRetainsThemAfterStop()
+        {
+            wire.AnalysisReply = request => ResultReply(request, true);
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
+            yield return CompleteResultPhase("040001");
+            Assert.AreEqual(2, coordinator.AdaptiveStudy.PhaseIndex);
+            Assert.AreEqual(AdaptiveStudyState.Cooldown, coordinator.AdaptiveStudy.State);
+            var readiness = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
+            Assert.AreEqual("Phase results: TBD devices remain", readiness.Element("title").Text.text);
+            string summary = readiness.Element("body").Text.text;
+            StringAssert.Contains("AA:00:00:00:00:01 — Monitoring", summary);
+            StringAssert.Contains("AA:00:00:00:00:02 — Not monitoring", summary);
+            StringAssert.Contains("AA:00:00:00:00:03 — TBD", summary);
+            StringAssert.Contains("AA:00:00:00:00:04 — TBD", summary);
+            StringAssert.Contains("4 observed devices; 2 TBD", summary);
+            StringAssert.Contains("phase 1 / cp_0001", summary);
+            StringAssert.Contains("Continue the scheduled actions and timing phases", summary);
+            StringAssert.Contains("safe area", summary);
+            Canvas.ForceUpdateCanvases(); LayoutRebuilder.ForceRebuildLayoutImmediate(readiness.Content);
+            var bodyText = readiness.Element("body").Text; bodyText.ForceMeshUpdate();
+            Assert.IsFalse(bodyText.isTextTruncated, "All four MACs and waiting instructions must fit above the graph.");
+            var bodyCorners = new Vector3[4]; var graphCorners = new Vector3[4];
+            bodyText.rectTransform.GetWorldCorners(bodyCorners);
+            ((RectTransform)presenter.SpaceGraph.transform).GetWorldCorners(graphCorners);
+            Assert.GreaterOrEqual(bodyCorners[0].y, graphCorners[1].y, "Phase feedback must appear before the graph.");
+            Assert.AreEqual(0, Count("sniffer.stop"));
+            yield return StopStudy();
+            string completed = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete).Element("body").Text.text;
+            StringAssert.Contains("AA:00:00:00:00:03 — TBD", completed);
+            StringAssert.Contains("Recorded data was retained", completed);
+            StringAssert.DoesNotContain("Continue the scheduled actions", completed);
+            var completionScreen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete);
+            Canvas.ForceUpdateCanvases(); LayoutRebuilder.ForceRebuildLayoutImmediate(completionScreen.Content);
+            completionScreen.Element("body").Text.ForceMeshUpdate();
+            Assert.IsFalse(completionScreen.Element("body").Text.isTextTruncated);
+
+            // Supply a fresh session service, as after loading an empty outbox.
+            // Exercise the public Start command with this coordinator's retained
+            // result view; the terminal page does not offer a restart button.
+            wire = new StudyCaptureTransport(() => 1000000L + (long)(now * 1000));
+            Invoke(provider, "ConfigureHardwareForTests", wire, new CaptureMemoryOutbox(),
+                (System.Func<double>)(() => now), (System.Func<long>)(() => 1000000L + (long)(now * 1000)));
+            coordinator.ConfigureAnalyzedStudy(provider);
+            Assert.IsNotEmpty(coordinator.StudyResultsSummary);
+            Assert.IsTrue(coordinator.TryStartPreviewSession(out string startError), startError);
+            yield return AwaitPhase(CapturePhase.Active);
+            Assert.IsEmpty(coordinator.StudyResultsSummary); Assert.IsNull(coordinator.StudyResultTitle);
+            StringAssert.DoesNotContain("AA:00:00:00:00", presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("body").Text.text);
+            yield return StopStudy();
+        }
+
+        [UnityTest]
+        public IEnumerator ActualZeroTbdFinishesOnlyCoveredRoomThenCompletesAfterAllTargets()
+        {
+            wire.AnalysisReply = request => ResultReply(request, false);
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
+            yield return CompleteResultPhase("040001");
+            Assert.AreEqual(2, coordinator.AdaptiveStudy.CurrentRound.RoundId);
+            Assert.AreEqual(0, coordinator.AdaptiveStudy.CompletedForSpace("space_02"));
+            Assert.AreEqual(0, Count("sniffer.stop")); Assert.IsTrue(coordinator.CaptureSession.IsActive);
+            var readiness = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
+            Assert.AreEqual("Phase results: target resolved", readiness.Element("title").Text.text);
+            StringAssert.Contains("Continue until every target room has been tested", readiness.Element("body").Text.text);
+            yield return CompleteResultPhase("040002"); yield return AwaitPhase(CapturePhase.Completed);
+            Assert.AreEqual(AdaptiveStudyState.Complete, coordinator.AdaptiveStudy.State);
+            Assert.AreEqual(8, coordinator.AdaptiveStudy.CompletedActions.Count);
+            Assert.AreEqual(1, Count("sniffer.stop")); Assert.AreEqual(1, Count("multiroom.session.finalize"));
+            string completed = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete).Element("body").Text.text;
+            StringAssert.Contains("cp_0001", completed); StringAssert.Contains("cp_0002", completed);
+            StringAssert.Contains("AA:00:00:00:00:01 — Monitoring", completed);
+        }
+
+        [UnityTest]
+        public IEnumerator ActualStaleForeignAndAlreadyAppliedResultsCannotReplaceVisibleMacs()
+        {
+            JObject accepted = null;
+            wire.AnalysisReply = request => { var body = ResultReply(request, true); if ((string)body["state"] == "completed") accepted = (JObject)body.DeepClone(); return body; };
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
+            yield return CompleteResultPhase("040001");
+            Assert.IsNotNull(accepted); string original = coordinator.StudyResultsSummary;
+            foreach (string field in new[] { "stale", "session_id", "checkpoint_id", "sample_end_index", "round_id", "phase_index", "analysis_version", "space_id", "already_applied" })
+            {
+                var rejected = (JObject)accepted.DeepClone(); var space = rejected["spaces"][0];
+                space["devices"][0]["device_id"] = "UNTRUSTED_DEVICE";
+                if (field == "stale") space[field] = true;
+                else if (field != "already_applied") space[field] = space[field].Type == JTokenType.Integer ? new JValue((int)space[field] + 1) : new JValue("foreign_scope");
+                typeof(MultiRoomFlowControllerCore).GetMethod("HandleStudyAnalysis", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(coordinator, new object[] { rejected });
+                Assert.AreEqual(original, coordinator.StudyResultsSummary, field);
+            }
+            StringAssert.DoesNotContain("UNTRUSTED_DEVICE", coordinator.StudyResultsSummary);
+            yield return StopStudy();
+        }
+
+        [UnityTest]
+        public IEnumerator ActualForeignWireScopeNeverDisplaysDeviceClaims()
+        {
+            wire.AnalysisReply = request => { var body = ResultReply(request, true); if ((string)body["state"] == "completed") body["checkpoint_id"] = "foreign_checkpoint"; return body; };
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
+            yield return CompleteResultPhase("040001"); yield return AwaitPhase(CapturePhase.Aborted);
+            Assert.IsEmpty(coordinator.StudyResultsSummary); Assert.IsNull(coordinator.StudyResultTitle);
+            Assert.IsFalse(wire.Inner.Running);
+            StringAssert.DoesNotContain("AA:00:00:00:00", presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete).Element("body").Text.text);
+        }
+    }
+}

@@ -12,7 +12,7 @@ $script:passed = 0
 $script:base = [ordered]@{
     build_id = '20260909T010203Z-abcdef01'; git_commit = '310e2fb'
     scene = 'Assets/Scenes/MultiRoomStudy.unity'; mode = 'Production'; stage = 'NfcAnalyzedStudy'
-    checkpoints = $true; analyzed_study = $true; analysis_profile = 'adaptive_round_phase_v1'; analysis_version = 2; checkpoint_timing_version = 1
+    checkpoints = $true; analyzed_study = $true; analysis_profile = 'adaptive_round_phase_v1'; analysis_version = 2; checkpoint_timing_version = 1; waiting_policy_version = 2
     schedule_profile = 'adaptive-30-60-120-240-v1'; phase_intervals_seconds = @(30,60,120,240)
     cooldown_seconds = 300; valid_actions_per_roi = 4; end_padding_seconds = 10; post_action_delay_seconds = 10
     build_profile = (Get-NfcAnalyzedBuildProfile)
@@ -65,7 +65,7 @@ function Reset-Scenario {
     }
     Save-Identity
     $script:recipe = [ordered]@{schema_version=1;build_id=$script:metadata.build_id;source_fingerprint=$script:metadata.source_fingerprint}
-    foreach ($field in @('scene','mode','stage','analysis_profile','analysis_version','application_id','version_name','version_code')) {
+    foreach ($field in @('scene','mode','stage','analysis_profile','analysis_version','waiting_policy_version','application_id','version_name','version_code')) {
         $script:recipe[$field] = $script:metadata.$field
     }
     Save-Bound 'build_recipe' $script:recipe
@@ -104,4 +104,3 @@ function Expect-Failure {
     if (!$failed) { throw "Expected a failure matching $Pattern" }
     $script:passed++
 }
-

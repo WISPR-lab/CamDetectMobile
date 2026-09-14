@@ -9,7 +9,10 @@ namespace CamDetect.MultiRoom.ProtocolV2
     {
         private static void ValidateAnalysis(JObject b)
         {
-            Obj(b, "schema_version session_id analysis_id checkpoint_id analysis_version state round_id phase_index sample_end_index spaces diagnostics", "analysis_profile implemented_classifiers placeholder_classifiers");
+            Obj(b, "schema_version session_id analysis_id checkpoint_id analysis_version state round_id phase_index sample_end_index spaces diagnostics", "analysis_profile implemented_classifiers placeholder_classifiers waiting_policy_version waiting_policy_sha256");
+            if (b["waiting_policy_version"] != null)
+            { Int(b["waiting_policy_version"], CurrentWaitingPolicyVersion, CurrentWaitingPolicyVersion); Hash(b["waiting_policy_sha256"]); }
+            else Require(b["waiting_policy_sha256"] == null, "Waiting provenance requires an explicit policy version");
             if (b["analysis_profile"] != null) Require((string)b["analysis_profile"] == StudyProfile, "Invalid analysis profile");
             Id(b["analysis_id"]); Id(b["checkpoint_id"]); Id(b["round_id"]);
             long version = Int(b["analysis_version"], 1, CurrentAnalysisVersion);
@@ -27,11 +30,13 @@ namespace CamDetect.MultiRoom.ProtocolV2
             var seen = new HashSet<string>();
             foreach (var space in (JArray)b["spaces"])
             {
-                Obj(space, "session_id space_id round_id phase_index checkpoint_id sample_end_index analysis_version data_quality resolved tbd_count devices device_count devices_truncated", "rejection_reasons stale");
+                Obj(space, "session_id space_id round_id phase_index checkpoint_id sample_end_index analysis_version data_quality resolved tbd_count devices device_count devices_truncated", "rejection_reasons stale waiting_policy_version waiting_policy_sha256");
                 if (space["stale"] != null) Require(space["stale"].Type == JTokenType.Boolean, "Invalid stale flag");
                 if (space["rejection_reasons"] != null) Require(space["rejection_reasons"] is JArray rejected && rejected.Count <= 100, "Invalid rejection reasons");
                 foreach (string key in new[] { "session_id", "round_id", "phase_index", "checkpoint_id", "sample_end_index", "analysis_version" })
                     Require(JToken.DeepEquals(space[key], b[key]), "Analysis result scope mismatch");
+                foreach (string key in new[] { "waiting_policy_version", "waiting_policy_sha256" })
+                    Require(JToken.DeepEquals(space[key], b[key]), "Waiting policy result scope mismatch");
                 Id(space["space_id"]); Require(seen.Add((string)space["space_id"]), "Duplicate result space");
                 string quality = Str(space["data_quality"]);
                 Require(new[] { "valid", "no_eligible_traffic", "insufficient_action_history", "missing_required_windows", "timing_invalid", "analysis_error" }.Contains(quality) ||

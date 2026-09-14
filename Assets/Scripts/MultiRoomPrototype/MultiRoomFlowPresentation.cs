@@ -54,7 +54,7 @@ namespace CamDetect.MultiRoomPrototype
         {
             pendingSpaceCount = state.Areas.Count;
             actionMethodService = coordinator.ActionMethodService;
-            IndexSerializedScreens(); WireSerializedControls();
+            IndexSerializedScreens(); WireSerializedControls(); WireGraphControls();
             coordinator.PreflightChanged += HandlePreflightChanged;
             coordinator.DeviceChanged += RefreshNfcView;
             ApplyResponsiveLayout(); BindCurrentScreen();
@@ -196,6 +196,7 @@ namespace CamDetect.MultiRoomPrototype
             if (coordinator.UsesProductionNfc) BindNfcDeviceView();
             if (coordinator.UsesCaptureSession) BindCaptureView();
             if (coordinator.IsNfcAnalyzedStudy) BindAnalyzedStudyView();
+            BindSpaceGraph();
 
             Canvas.ForceUpdateCanvases();
             foreach (MultiRoomPrototypeScreenView view in screens)
@@ -223,6 +224,8 @@ namespace CamDetect.MultiRoomPrototype
             if (responsiveLayout != null)
                 responsiveLayout.SetHeaderSuppressed(welcome);
             header.BackButton.gameObject.SetActive(!welcome && !live);
+            // Recovery temporarily disables Back. Restore it for a fresh archived session.
+            header.BackButton.interactable = true;
 
             LayoutElement stepLayout = header.StepText.GetComponent<LayoutElement>();
             if (stepLayout != null)
@@ -494,6 +497,12 @@ namespace CamDetect.MultiRoomPrototype
         private void BindConnections()
         {
             PrototypeConnection connection = state.CurrentConnection;
+            if (coordinator.IsNfcAnalyzedStudy)
+            {
+                foreach (string id in new[] { "boundary", "passThrough", "visible" }) SetTarget(PrototypeScreen.Connections, id, !state.GraphReviewVisible);
+                if (TryElement(PrototypeScreen.Connections, "pair", out var pairElement) && pairElement.Target != null)
+                    pairElement.Target.transform.parent.gameObject.SetActive(!state.GraphReviewVisible);
+            }
             SetText(PrototypeScreen.Connections, "title", state.GraphReviewVisible
                 ? "Review the connection graph"
                 : "How are these spaces connected?");
@@ -512,7 +521,9 @@ namespace CamDetect.MultiRoomPrototype
 
             PrototypeArea from = state.FindArea(connection.FromId);
             PrototypeArea to = state.FindArea(connection.ToId);
-            SetText(PrototypeScreen.Connections, "pair", $"FROM\n{from?.Name ?? "Missing space"}\n\nTO\n{to?.Name ?? "Missing space"}");
+            SetText(PrototypeScreen.Connections, "pair", coordinator.IsNfcAnalyzedStudy
+                ? $"{from?.Name ?? "Missing space"}\n\u2014\n{to?.Name ?? "Missing space"}\nUndirected relationship"
+                : $"FROM\n{from?.Name ?? "Missing space"}\n\nTO\n{to?.Name ?? "Missing space"}");
             SetText(PrototypeScreen.Connections, "detail", state.GraphReviewVisible
                 ? BuildConnectionReview()
                 : $"Pair {state.ConnectionIndex + 1} of {state.Connections.Count}");

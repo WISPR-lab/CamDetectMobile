@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using System.Reflection;
 using CamDetect.MultiRoom.ProtocolV2;
 using Newtonsoft.Json.Linq;
@@ -15,7 +16,7 @@ using UnityEngine.UI;
 namespace CamDetect.MultiRoomPrototype.Tests
 {
     /// <summary>Real authored buttons/coordinator/services; only wire, native reader and clock boundaries are fake.</summary>
-    public sealed class MultiRoomActualAnalyzedStudyButtonsTests
+    public sealed partial class MultiRoomActualAnalyzedStudyButtonsTests
     {
         private MultiRoomStudyCoordinator coordinator;
         private MultiRoomPrototypeController presenter;
@@ -68,8 +69,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
             presenter.State.ConfigureSpaces(3);
             presenter.State.Areas[0].IsRoi = presenter.State.Areas[1].IsRoi = true;
             presenter.State.Areas[2].IsTransit = true;
-            // Conflict makes the two targets separate graph rounds; each can use
-            // the other as waiting. The explicit hall remains a preferred route.
+            // Clearly synthetic automated layout. Conflicts split the targets
+            // into rounds; every other configured node is in that round's safe set.
             foreach (PrototypeConnection edge in presenter.State.Connections) edge.DoorOrOpenBoundary = true;
             coordinator.Nfc.Registry.Synchronize(presenter.State.Areas.Select(a => a.Id));
             coordinator.Nfc.Registry.Assign("space_01", "040001");
@@ -114,18 +115,120 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(1, Count("multiroom.session.create"));
             Assert.AreEqual(1, Count("sniffer.start"));
             Assert.AreEqual("adaptive_round_phase_v1", (string)wire.Inner.Manifest["study"]["profile"]);
+            Assert.AreEqual(2, (int)wire.Inner.Manifest["study"]["waiting_policy_version"]);
+            Assert.IsNotNull(wire.Inner.Manifest["study"]["connections"]);
+            foreach (var round in (JArray)wire.Inner.Manifest["study"]["rounds"])
+            {
+                Assert.IsNull(round["waiting_space_id"]);
+                Assert.IsNull(round["return_routes"]);
+                Assert.AreEqual(3, ((JArray)round["target_space_ids"]).Count + ((JArray)round["safe_space_ids"]).Count);
+            }
+            string fixture = Path.GetFullPath(Path.Combine(Application.dataPath, "../../.graph-waiting-20260913/fixtures/actual-client-create.json"));
+            Directory.CreateDirectory(Path.GetDirectoryName(fixture));
+            File.WriteAllText(fixture, wire.Inner.Requests.Single(r => r.Operation == "multiroom.session.create").Json);
             Assert.IsFalse(coordinator.Nfc.ReaderEnabled);
             yield return StopStudy();
         }
 
         [UnityTest]
-        public IEnumerator ActualWaitingConfirmationAndNavigationCannotBypassMonotonicCooldown()
+        public IEnumerator ActualCaptureStartupFailureExplainsCauseWithoutBeginningStudy()
+        {
+            wire.Inner.FailStart = true;
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Aborted);
+            Assert.AreEqual(PrototypeScreen.Complete, presenter.State.Screen);
+            Assert.IsNull(coordinator.AdaptiveStudy); Assert.IsFalse(coordinator.DeviceRunning);
+            Assert.IsFalse(coordinator.Nfc.ReaderEnabled); Assert.IsFalse(wire.Inner.Running);
+            Assert.AreEqual("CAPTURE_START_FAILED", coordinator.CaptureSession.ErrorCode);
+            Assert.AreEqual(1, Count("multiroom.session.create")); Assert.AreEqual(1, Count("sniffer.start"));
+            Assert.AreEqual(1, Count("sniffer.stop")); Assert.AreEqual(1, Count("multiroom.session.abort"));
+            Assert.AreEqual(0, Count("multiroom.session.upload_action")); Assert.AreEqual(0, Count("multiroom.session.checkpoint"));
+            var screen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete);
+            Assert.AreEqual("CAPTURE START FAILED", screen.Element("eyebrow").Text.text);
+            Assert.AreEqual("Capture could not start", screen.Element("title").Text.text);
+            StringAssert.Contains("No study actions began.", screen.Element("body").Text.text);
+            StringAssert.Contains("CAPTURE_START_FAILED", screen.Element("body").Text.text);
+            StringAssert.DoesNotContain("Recorded data was retained", screen.Element("body").Text.text);
+        }
+
+        [UnityTest]
+        public IEnumerator ActualCaptureStartupRecoveryKeepsCauseAndStopUncertaintyVisible()
+        {
+            wire.Inner.FailStart = true; wire.Inner.DropOperation = "sniffer.stop";
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Recovery);
+            Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
+            Assert.IsTrue(coordinator.CaptureSession.CaptureStartFailed);
+            var screen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
+            StringAssert.Contains("Capture startup failed before any study actions began.", screen.Element("body").Text.text);
+            StringAssert.Contains("CAPTURE_STOP_UNCONFIRMED", screen.Element("detail").Text.text);
+            Assert.IsNull(coordinator.AdaptiveStudy); Assert.IsFalse(coordinator.Nfc.ReaderEnabled);
+            coordinator.ResumeCaptureSynchronization(); yield return AwaitPhase(CapturePhase.Aborted);
+            Assert.AreEqual("Capture could not start", presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete).Element("title").Text.text);
+            Assert.AreEqual(1, Count("sniffer.start"));
+        }
+
+        [UnityTest]
+        public IEnumerator ActualStoppedStudyRetainsExistingInterruptedCopy()
+        {
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
+            yield return StopStudy();
+            Assert.IsFalse(coordinator.CaptureSession.CaptureStartFailed);
+            var screen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete);
+            Assert.AreEqual("Study interrupted", screen.Element("title").Text.text);
+            StringAssert.Contains("Recorded data was retained.", screen.Element("body").Text.text);
+            StringAssert.DoesNotContain("CAPTURE_START_FAILED", screen.Element("body").Text.text);
+        }
+
+        [UnityTest]
+        public IEnumerator ActualWaitingScreenRequiresInitialTimingAndStopsAfterGrace()
+        {
+            wire.Inner.ClockTimestamp = false;
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
+            double deadline = coordinator.AdaptiveStudy.Deadline;
+            AssertNoWaitingConfirmation();
+            Advance(10); yield return null;
+            Assert.AreEqual(deadline, coordinator.AdaptiveStudy.Deadline);
+            Assert.IsFalse(coordinator.CaptureSession.StudyTimingReady);
+            Assert.IsFalse(coordinator.Nfc.ReaderEnabled);
+            StringAssert.Contains("Checking timing\u2014please keep waiting.",
+                presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("body").Text.text);
+            coordinator.NavigateTo(PrototypeScreen.ActionReady);
+            Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
+            Advance(6); yield return null;
+            Assert.IsFalse(coordinator.CaptureSession.IsActive);
+            Assert.IsFalse(wire.Inner.Running);
+            Assert.IsFalse(coordinator.Nfc.ReaderEnabled);
+            Assert.AreEqual(0, coordinator.DeviceCompletedActions);
+        }
+
+        [UnityTest]
+        public IEnumerator ActualCooldownRejectsPoorObservationWithoutRestartingWait()
+        {
+            int[] outbound = { 187, 80, 108 }, inbound = { 0, 4, 500 };
+            int observations = 0;
+            wire.BeforeRunningStatusRequest = () => { if (observations < outbound.Length) now += outbound[observations] / 1000.0; };
+            wire.BeforeRunningStatusResponse = () => { if (observations < inbound.Length) now += inbound[observations] / 1000.0; observations++; };
+            var logs = new List<string>(); coordinator.CaptureSession.Diagnostic += logs.Add;
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
+            double deadline = coordinator.AdaptiveStudy.Deadline;
+            AssertNoWaitingConfirmation();
+            AdvanceTo(deadline - 1); yield return null;
+            Assert.IsTrue(logs.Any(s => s.Contains("reason=clock_observation_rejected")));
+            Assert.IsTrue(coordinator.CaptureSession.IsActive, coordinator.CaptureSession.ErrorCode);
+            Assert.AreEqual(deadline, coordinator.AdaptiveStudy.Deadline);
+            Assert.AreEqual(AdaptiveStudyState.Cooldown, coordinator.AdaptiveStudy.State);
+            Assert.IsFalse(coordinator.Nfc.ReaderEnabled);
+            AdvanceTo(deadline); yield return null;
+            Assert.AreEqual(PrototypeScreen.ActionReady, presenter.State.Screen);
+            Assert.IsTrue(coordinator.CaptureSession.StudyTimingReady);
+            yield return StopStudy();
+        }
+
+        [UnityTest]
+        public IEnumerator ActualAutomaticCooldownAndNavigationCannotBypassMonotonicDeadline()
         {
             Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
             double deadline = coordinator.AdaptiveStudy.Deadline;
-            Assert.IsTrue(presenter.Footer.PrimaryButton.interactable);
-            Click(presenter.Footer.PrimaryButton); yield return null;
-            Assert.IsTrue(coordinator.AdaptiveStudy.WaitingConfirmed);
+            AssertNoWaitingConfirmation();
             Assert.AreEqual(deadline, coordinator.AdaptiveStudy.Deadline);
             coordinator.NavigateTo(PrototypeScreen.ActionReady); coordinator.RefreshPresentation();
             Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
@@ -143,7 +246,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [UnityTest]
-        public IEnumerator ActualWaitingConfirmationSurvivesAsymmetricStatusLatencyThroughCooldown()
+        public IEnumerator ActualAutomaticCooldownSurvivesAsymmetricStatusLatency()
         {
             // Reproduce the lab's 366/55/325 ms status RTTs with synthetic
             // request/response asymmetry and clocks that advance together.
@@ -163,8 +266,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(1, Count("sniffer.start"));
             double deadline = coordinator.AdaptiveStudy.Deadline;
 
-            Click(presenter.Footer.PrimaryButton); yield return null;
-            Assert.IsTrue(coordinator.AdaptiveStudy.WaitingConfirmed);
+            AssertNoWaitingConfirmation();
             Assert.AreEqual(deadline, coordinator.AdaptiveStudy.Deadline);
             AdvanceTo(deadline - 1); yield return null;
             Assert.GreaterOrEqual(observations, 3, "Every delayed status response must be processed.");
@@ -172,6 +274,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(AdaptiveStudyState.Cooldown, coordinator.AdaptiveStudy.State);
             Assert.IsFalse(coordinator.Nfc.ReaderEnabled);
             CollectionAssert.AreEqual(new[] { 0, 0 }, coordinator.Vectors.Vector);
+            AssertNoWaitingConfirmation();
             Assert.AreEqual(0, coordinator.DeviceCompletedActions);
             Assert.AreEqual(0, Count("sniffer.stop"));
             Assert.AreEqual(0, Count("multiroom.session.abort"));
@@ -189,7 +292,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         public IEnumerator RealNfcEntryExitRecordsOnlyRoiAndAdvancesOneRepetitionThenWaits()
         {
             Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
-            Click(presenter.Footer.PrimaryButton); Advance(300); yield return null;
+            Advance(300); yield return null;
             AckReader(); yield return null;
             Assert.IsTrue(coordinator.Nfc.ReaderEnabled);
             Scan("040001"); yield return null;
@@ -208,11 +311,13 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsTrue(coordinator.Vectors.Samples.Any(sample => sample.Vector[0] == 1));
             Assert.IsTrue(coordinator.Vectors.Samples.All(sample => sample.Vector[1] == 0));
             double deadline = coordinator.AdaptiveStudy.Deadline;
-            Click(presenter.Footer.PrimaryButton); Advance(29);
+            Advance(29);
             Assert.AreEqual(AdaptiveStudyState.Idle, coordinator.AdaptiveStudy.State);
             Assert.AreEqual(deadline, coordinator.AdaptiveStudy.Deadline);
             Advance(1);
             Assert.AreEqual(AdaptiveStudyState.Ready, coordinator.AdaptiveStudy.State);
+            var eventRequests = wire.Inner.Requests.Where(r => r.Operation == "multiroom.session.append_events");
+            Assert.IsFalse(eventRequests.Any(r => r.Json.Contains("self_report") || r.Json.Contains("safe_location_verified") || r.Json.Contains("user_arrived_at")));
             yield return StopStudy();
         }
 
@@ -220,13 +325,13 @@ namespace CamDetect.MultiRoomPrototype.Tests
         public IEnumerator WrongTargetAndMistakeKeepChannelsZeroAndDoNotIncrementValidCount()
         {
             Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
-            Click(presenter.Footer.PrimaryButton); Advance(300); yield return null; AckReader(); yield return null;
+            Advance(300); yield return null; AckReader(); yield return null;
             Scan("040002"); yield return null;
             Assert.AreEqual(AdaptiveStudyState.Idle, coordinator.AdaptiveStudy.State);
             Assert.AreEqual(0, coordinator.AdaptiveStudy.CompletedActions.Count);
             CollectionAssert.AreEqual(new[] { 0, 0 }, coordinator.Vectors.Vector);
             Assert.AreEqual("space_01", coordinator.AdaptiveStudy.CurrentSpaceId);
-            coordinator.ConfirmStudyWaitingLocation();
+            coordinator.RetryStudyAction();
             AdvanceToDeadline(); Advance(1); yield return null; AckReader(); yield return null;
             Scan("040001"); yield return null;
             Assert.AreEqual(AdaptiveStudyState.Active, coordinator.AdaptiveStudy.State, "The mistake must invalidate an accepted entry.");
@@ -264,10 +369,26 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [UnityTest]
+        public IEnumerator MissingWaitingPolicyCapabilityBlocksSerializedParticipantPath()
+        {
+            preflight.AdvertiseWaitingPolicy = false;
+            coordinator.NavigateTo(PrototypeScreen.Connection); coordinator.RefreshPresentation(); yield return null;
+            Click(presenter.Screens.Single(s => s.Screen == PrototypeScreen.Connection).Element("runTest").Button);
+            double until = Time.realtimeSinceStartupAsDouble + 3;
+            while (coordinator.IsPreflightRunning && Time.realtimeSinceStartupAsDouble < until) yield return null;
+            Assert.IsFalse(coordinator.CanContinueFromConnection);
+            StringAssert.Contains("waiting policy 2", coordinator.LatestPreflight.ParticipantMessage);
+            Assert.AreEqual("WAITING_POLICY_UNSUPPORTED", coordinator.LatestPreflight.DiagnosticMessage);
+            Assert.IsFalse(presenter.Footer.PrimaryButton.interactable);
+            Assert.AreEqual(0, Count("multiroom.session.create"));
+            Assert.AreEqual(0, Count("sniffer.start"));
+        }
+
+        [UnityTest]
         public IEnumerator DelayedNativeCallbackCannotStartAnAdaptiveAction()
         {
             Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
-            Click(presenter.Footer.PrimaryButton); Advance(300); yield return null; AckReader(); yield return null;
+            Advance(300); yield return null; AckReader(); yield return null;
             Scan("040001", -2000); yield return null;
             Assert.AreEqual(0, coordinator.AdaptiveStudy.CompletedActions.Count);
             Assert.IsNull(coordinator.AdaptiveStudy.ActiveSpaceId);
@@ -279,11 +400,10 @@ namespace CamDetect.MultiRoomPrototype.Tests
         public IEnumerator AcceptedNativeDeliveryDelaysPreserveObservedActionBins()
         {
             Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
-            Click(presenter.Footer.PrimaryButton); Advance(300); yield return null;
+            Advance(300); yield return null;
             double zero = coordinator.Vectors.Samples[0].Timestamp;
             foreach (int delayMs in new[] { 0, 200, 990 })
             {
-                if (!coordinator.AdaptiveStudy.WaitingConfirmed) coordinator.ConfirmStudyWaitingLocation();
                 AdvanceToDeadline(); yield return new WaitForSeconds(1.1f); AckReader(); yield return null;
                 double entry = zero + Math.Ceiling(now - zero) + .850;
                 AdvanceTo(entry + delayMs / 1000.0);
@@ -312,28 +432,39 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [UnityTest]
-        public IEnumerator RejectedNativeTimingRetainsUncertainWindowUntilWaitingReturn()
+        public IEnumerator RejectedNativeTimingRetainsUncertainWindowUntilExplicitRetry()
         {
             Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
-            Click(presenter.Footer.PrimaryButton); Advance(300); yield return null; AckReader(); yield return null;
+            Advance(300); yield return null; AckReader(); yield return null;
             double zero = coordinator.Vectors.Samples[0].Timestamp;
             double observed = zero + Math.Ceiling(now - zero) + .850;
             AdvanceTo(observed + 1.2); Scan("040001", -1200); yield return null;
             Assert.AreEqual(0, coordinator.AdaptiveStudy.CompletedActions.Count);
-            Assert.IsFalse(coordinator.AdaptiveStudy.WaitingConfirmed);
+            Assert.IsTrue(coordinator.StudyRetryRequired);
             Assert.IsTrue(coordinator.Vectors.Samples.All(s => s.Vector.All(value => value == 0)), "Rejected timing cannot rewrite published zeros.");
             int first = (int)Math.Floor(observed - zero) + 1;
             var field = typeof(MultiRoomFlowControllerCore).GetField("uncertainStudyStart", BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.AreEqual(first, (int)field.GetValue(coordinator));
-            coordinator.ConfirmStudyWaitingLocation();
+            coordinator.RetryStudyAction();
             var invalid = (JArray)typeof(MultiRoomFlowControllerCore).GetField("invalidStudyWindows", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(coordinator);
             Assert.AreEqual(first, (int)invalid.Last["sample_start_index"]);
             Assert.Greater((int)invalid.Last["sample_end_index"], first);
-            Assert.GreaterOrEqual(coordinator.AdaptiveStudy.RemainingSeconds, 90);
+            Assert.GreaterOrEqual(coordinator.AdaptiveStudy.RemainingSeconds, 90 - 1e-6,
+                "Allow only floating-point representation error, far below the native millisecond clock resolution.");
             yield return StopStudy();
         }
 
         private int Count(string operation) => wire.Inner.Requests.Count(r => r.Operation == operation);
+        private void AssertNoWaitingConfirmation()
+        {
+            foreach (var button in Behaviours().OfType<Button>().Where(b => b.gameObject.activeInHierarchy))
+            {
+                string label = string.Join(" ", button.GetComponentsInChildren<TMPro.TMP_Text>(true).Select(t => t.text));
+                Assert.IsFalse(label.IndexOf("self-report", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    label.IndexOf("I am in", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    label.IndexOf("Confirm waiting", StringComparison.OrdinalIgnoreCase) >= 0, label);
+            }
+        }
         private void Advance(int seconds)
         {
             for (int i = 0; i < seconds; i++)
@@ -387,6 +518,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             info["multiroom_study_profiles"] = new JArray("adaptive_round_phase_v1");
             info["multiroom_analysis_versions"] = new JArray(MultiRoomProtocolV2Validation.CurrentAnalysisVersion);
             info["multiroom_checkpoint_timing_versions"] = new JArray(1);
+            info["multiroom_waiting_policy_versions"] = new JArray(2);
             ((JArray)info["capabilities"]).Add("multiroom.session.analyze");
             ((JArray)info["capabilities"]).Add("multiroom.session.results");
             return info;
@@ -395,11 +527,19 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             public readonly CaptureFakeTransport Inner;
             public Action BeforeRunningStatusRequest, BeforeRunningStatusResponse;
+            public Func<CaptureWireRequest, JObject> AnalysisReply;
             public StudyCaptureTransport(Func<long> utc) { Inner = new CaptureFakeTransport { CaptureOnly = false, Utc = utc }; }
             public void Cancel() => Inner.Cancel();
             public void SendCleanup(CaptureWireRequest request, Action<string> response) => Inner.SendCleanup(request, response);
             public void Send(CaptureWireRequest request, Action<string> response)
             {
+                if (MultiRoomAnalyzedProtocol.IsAnalysisOperation(request.Operation) && AnalysisReply != null)
+                {
+                    Inner.Requests.Add(request);
+                    response(new JObject { ["id"] = request.Id, ["op"] = request.Operation, ["ok"] = true,
+                        ["status"] = 200, ["error"] = null, ["body"] = AnalysisReply(request) }.ToString());
+                    return;
+                }
                 bool runningStatus = request.Operation == "sniffer.status" && Inner.Running;
                 if (runningStatus) BeforeRunningStatusRequest?.Invoke();
                 Inner.Send(request, json =>
@@ -413,6 +553,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         private sealed class StudyPreflightTransport : IMultiRoomPreflightTransport
         {
             public bool AdvertiseStudy = true;
+            public bool AdvertiseWaitingPolicy = true;
             public bool Configured => true;
             public bool HasBluetoothSupport => true;
             public bool HasRequiredPermissions => true;
@@ -420,7 +561,13 @@ namespace CamDetect.MultiRoomPrototype.Tests
             public event Action<string> Disconnected { add { } remove { } }
             public IEnumerator EnsureConnected(Action<bool, string> completed) { yield return null; completed(true, "fixture"); }
             public IEnumerator ServerInfo(Action<string> created, Action<MultiRoomPreflightReply> completed) => Reply("server_info",
-                (AdvertiseStudy ? StudyInfo() : new CaptureFakeTransport().Info()).ToString(), created, completed);
+                Info().ToString(), created, completed);
+            private JObject Info()
+            {
+                var info = AdvertiseStudy ? StudyInfo() : new CaptureFakeTransport().Info();
+                if (!AdvertiseWaitingPolicy) info.Remove("multiroom_waiting_policy_versions");
+                return info;
+            }
             public IEnumerator SnifferStatus(Action<string> created, Action<MultiRoomPreflightReply> completed) => Reply("sniffer.status", "{\"status\":\"stopped\"}", created, completed);
             private static IEnumerator Reply(string operation, string json, Action<string> created, Action<MultiRoomPreflightReply> completed)
             { string id = Guid.NewGuid().ToString("N"); created(id); yield return null; completed(new MultiRoomPreflightReply(true, json, id, operation)); }

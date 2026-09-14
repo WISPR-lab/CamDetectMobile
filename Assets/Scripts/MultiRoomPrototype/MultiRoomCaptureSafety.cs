@@ -14,7 +14,7 @@ namespace CamDetect.MultiRoomPrototype
         public bool SafetyCaptureStopped { get; private set; }
         public bool CanStopSafely => loadFailed && !safetyBusy;
         public string SafetyRecoveryMessage => SafetyCaptureStopped
-            ? metadataUnreadable ? "Capture stopped; session recovery metadata is unreadable." : "Capture stopped; recovery data retained after storage failure."
+            ? metadataUnreadable ? "Capture stopped; session recovery metadata is unreadable." : "Capture stopped; interrupted experiment data retained."
             : "Capture stop is unconfirmed. Recovery evidence is retained.";
 
         private static bool IsCaptureHealthy(JObject body) => (string)body["status"] == "running" &&
@@ -89,7 +89,7 @@ namespace CamDetect.MultiRoomPrototype
         {
             if (record == null || record.terminal_sent || loadFailed) return;
             record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc();
-            ErrorCode = "CAPTURE_BACKEND_FAILED";
+            ErrorCode = CaptureStartFailed ? "CAPTURE_START_FAILED" : "CAPTURE_BACKEND_FAILED";
         }
         private void SafetyStopped()
         {
@@ -107,7 +107,8 @@ namespace CamDetect.MultiRoomPrototype
         private void SafetySend(string operation, Action<JObject> completed)
         {
             int current = safetyGeneration;
-            var request = CaptureWireRequest.Control(operation, utc());
+            var request = CaptureWireRequest.Control(operation, utc(), operation == "sniffer.stop" && !string.IsNullOrEmpty(record?.capture_id)
+                ? new JObject { ["expected_capture_id"] = record.capture_id } : null);
             safetyDeadline = clock() + CleanupTimeoutSeconds;
             Diagnostic?.Invoke("cleanup_send op=" + operation + " request_id=" + request.Id);
             try

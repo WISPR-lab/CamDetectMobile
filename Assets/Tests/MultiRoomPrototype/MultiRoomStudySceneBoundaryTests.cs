@@ -334,7 +334,19 @@ namespace CamDetect.MultiRoomPrototype.Tests
             UiSemanticSnapshot expected = CaptureDriftProneUiSemantics(prototype, "MultiRoomPrototype");
 
             Scene study = EditorSceneManager.OpenScene(StudyScenePath, OpenSceneMode.Single);
-            UiSemanticSnapshot actual = CaptureDriftProneUiSemantics(study, "MultiRoomStudy");
+            GameObject studyRoot = study.GetRootGameObjects().Single(candidate => candidate.name == "MultiRoomStudy");
+            var presenter = studyRoot.GetComponentsInChildren<MultiRoomPrototypeController>(true).Single();
+            var graphs = studyRoot.GetComponentsInChildren<MultiRoomSpaceGraphView>(true);
+            Assert.AreEqual(1, graphs.Length, "The authorized additive graph must remain one reusable view.");
+            Assert.AreSame(graphs[0], presenter.SpaceGraph, "The graph must have its actual serialized presenter binding.");
+            Transform graphRoot = graphs[0].transform;
+            Assert.AreSame(presenter.Screens.Single(screen => screen.Screen == PrototypeScreen.Connections).Content,
+                graphRoot.parent, "The authored graph belongs to connection review; runtime placement is presentation-only.");
+            Assert.AreEqual(graphRoot.parent.childCount - 1, graphRoot.GetSiblingIndex(),
+                "Append the new graph so every original Version A sibling address remains unchanged.");
+            // Exclude only this explicitly bound additive subtree. All legacy addresses, sizes
+            // and TMP wrapping values below remain checked exactly against the accepted scene.
+            UiSemanticSnapshot actual = CaptureDriftProneUiSemantics(study, "MultiRoomStudy", graphRoot);
 
             CollectionAssert.AreEquivalent(
                 expected.SizeDeltas.Keys,
@@ -357,12 +369,13 @@ namespace CamDetect.MultiRoomPrototype.Tests
             }
         }
 
-        private static UiSemanticSnapshot CaptureDriftProneUiSemantics(Scene scene, string rootName)
+        private static UiSemanticSnapshot CaptureDriftProneUiSemantics(Scene scene, string rootName, Transform excludedGraph = null)
         {
             GameObject root = scene.GetRootGameObjects().Single(candidate => candidate.name == rootName);
             var sizeDeltas = new Dictionary<string, Vector2>(StringComparer.Ordinal);
             foreach (RectTransform rect in root.GetComponentsInChildren<RectTransform>(true))
             {
+                if (excludedGraph != null && (rect.transform == excludedGraph || rect.transform.IsChildOf(excludedGraph))) continue;
                 var serialized = new SerializedObject(rect);
                 serialized.Update();
                 SerializedProperty property = RequiredProperty(serialized, "m_SizeDelta");
@@ -374,6 +387,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             var wordWrapping = new Dictionary<string, bool>(StringComparer.Ordinal);
             foreach (TMP_Text text in root.GetComponentsInChildren<TMP_Text>(true))
             {
+                if (excludedGraph != null && text.transform.IsChildOf(excludedGraph)) continue;
                 TMP_Text[] peers = text.GetComponents<TMP_Text>();
                 int componentIndex = Array.IndexOf(peers, text);
                 Assert.GreaterOrEqual(componentIndex, 0, GetHierarchyPath(text.transform));

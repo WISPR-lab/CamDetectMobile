@@ -11,7 +11,7 @@ $script:passed++
 
 $invalid = [ordered]@{
     mode = 'Mock'; stage = 'NfcSessionCaptureValidation'; checkpoints = $false; analyzed_study = $false
-    analysis_profile = 'legacy'; analysis_version = 1; checkpoint_timing_version = 0; schedule_profile = 'fixed-smoke'
+    analysis_profile = 'legacy'; analysis_version = 1; checkpoint_timing_version = 0; waiting_policy_version = 1; schedule_profile = 'fixed-smoke'
     phase_intervals_seconds = @(30,60,120,240,300); cooldown_seconds = 30; valid_actions_per_roi = 1
     end_padding_seconds = 0; post_action_delay_seconds = 20; build_profile = 'stage=NfcDeviceValidation'
 }

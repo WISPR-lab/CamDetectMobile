@@ -18,6 +18,99 @@ namespace CamDetect.MultiRoom.ProtocolV2Tests
         private static CreateManifest Manifest() => Body("create_request.json").ToObject<CreateManifest>();
         private static float[][] Samples() => new[] { new[] { 0f, 0f }, new[] { 1f, 0f }, new[] { 1f, 0f }, new[] { 0f, 0f }, new[] { 0f, 1f }, new[] { 0f, 0f } };
 
+        private static CreateManifest WaitingPolicyManifest(bool legacy = false)
+        {
+            var manifest = Manifest();
+            manifest.schedule = new Schedule { round_count = 2, repetitions_per_target = 4 };
+            manifest.study = new JObject { ["profile"] = "adaptive_round_phase_v1", ["initial_interval_seconds"] = 30,
+                ["actions_per_phase"] = 4, ["max_interval_seconds"] = 300, ["cooldown_seconds"] = 300,
+                ["end_padding_seconds"] = 10, ["post_action_delay_seconds"] = 10,
+                ["rounds"] = new JArray(new JObject { ["round_id"] = "round_01", ["target_space_ids"] = new JArray("space_01") },
+                    new JObject { ["round_id"] = "round_02", ["target_space_ids"] = new JArray("space_02") }) };
+            var rounds = (JArray)manifest.study["rounds"];
+            if (legacy)
+                foreach (var round in rounds)
+                {
+                    round["waiting_space_id"] = "space_03";
+                    round["return_routes"] = new JObject { [(string)round["target_space_ids"][0]] = new JArray("space_03", (string)round["target_space_ids"][0]) };
+                }
+            else
+            {
+                manifest.study["waiting_policy_version"] = 2;
+                manifest.study["connections"] = new JArray(new JObject { ["from_space_id"] = "space_01", ["to_space_id"] = "space_02",
+                    ["door_or_open_boundary"] = true, ["required_pass_through"] = false, ["visible_from_each_other"] = true });
+                rounds[0]["safe_space_ids"] = new JArray("space_02", "space_03");
+                rounds[1]["safe_space_ids"] = new JArray("space_01", "space_03");
+            }
+            return manifest;
+        }
+
+        [Test]
+        public void WaitingPolicyTwoSerializesRealCreateRequestWithoutAssignedWaitingNode()
+        {
+            var manifest = WaitingPolicyManifest();
+            string hashBefore = MultiRoomProtocolV2Validation.ChannelMapHash(JArray.FromObject(manifest.channel_map));
+            var request = MultiRoomProtocolV2Requests.Create(manifest, null, "synthetic_waiting_policy_create", 0);
+            var body = JObject.Parse(request.Json)["body"];
+            Assert.AreEqual(2, (int)body["study"]["waiting_policy_version"]);
+            Assert.IsNull(body["study"]["rounds"][0]["waiting_space_id"]);
+            Assert.IsNull(body["study"]["rounds"][0]["return_routes"]);
+            Assert.AreEqual(hashBefore, MultiRoomProtocolV2Validation.ChannelMapHash((JArray)body["channel_map"]));
+            string evidence = Path.Combine(Application.dataPath, "../Logs/WaitingPolicyReview");
+            Directory.CreateDirectory(evidence);
+            File.WriteAllText(Path.Combine(evidence, "client-create-request.json"), request.Json);
+        }
+
+        [Test]
+        public void LegacyWaitingContractRemainsByteIdenticalOnReplay()
+        {
+            var manifest = WaitingPolicyManifest(true);
+            var request = MultiRoomProtocolV2Requests.Create(manifest, null, "historical", 0);
+            var body = (JObject)JObject.Parse(request.Json)["body"];
+            var replay = MultiRoomProtocolV2Requests.FromBody("multiroom.session.create", body, null, "historical", 0);
+            Assert.AreEqual(request.Json, replay.Json);
+            Assert.IsNull(body["study"]["waiting_policy_version"]);
+            Assert.AreEqual("space_03", (string)body["study"]["rounds"][0]["waiting_space_id"]);
+        }
+
+        [TestCase("waiting_space_id")]
+        [TestCase("return_routes")]
+        [TestCase("arbitrary_field")]
+        public void NewPolicyDoesNotAcceptHistoricalOrUnknownRoundFields(string field)
+        {
+            var manifest = WaitingPolicyManifest(); manifest.study["rounds"][0][field] = "space_03";
+            Assert.Throws<ArgumentException>(() => MultiRoomProtocolV2Requests.Create(manifest, null, "create", 0));
+        }
+
+        [TestCase("missing_version")]
+        [TestCase("version_one")]
+        [TestCase("future_version")]
+        [TestCase("missing_connections")]
+        [TestCase("all_targets_safe")]
+        [TestCase("missing_safe_node")]
+        [TestCase("visibility_only")]
+        [TestCase("duplicate_edge")]
+        [TestCase("unknown_endpoint")]
+        [TestCase("non_boolean_relation")]
+        public void NewPolicyRejectsUnnegotiatedVersionsAndInvalidRoundTopology(string change)
+        {
+            var manifest = WaitingPolicyManifest(); var study = manifest.study;
+            switch (change)
+            {
+                case "missing_version": study.Remove("waiting_policy_version"); break;
+                case "version_one": study["waiting_policy_version"] = 1; break;
+                case "future_version": study["waiting_policy_version"] = 3; break;
+                case "missing_connections": study.Remove("connections"); break;
+                case "all_targets_safe": ((JArray)study["rounds"][0]["safe_space_ids"]).Add("space_01"); break;
+                case "missing_safe_node": ((JArray)study["rounds"][0]["safe_space_ids"]).RemoveAt(1); break;
+                case "visibility_only": study["connections"][0]["door_or_open_boundary"] = false; break;
+                case "duplicate_edge": ((JArray)study["connections"]).Add(study["connections"][0].DeepClone()); break;
+                case "unknown_endpoint": study["connections"][0]["to_space_id"] = "unknown"; break;
+                case "non_boolean_relation": study["connections"][0]["door_or_open_boundary"] = "true"; break;
+            }
+            Assert.Throws<ArgumentException>(() => MultiRoomProtocolV2Requests.Create(manifest, null, "create", 0));
+        }
+
         [Test] public void CapabilityAdvertisementAcceptsV2()
         { var caps = MultiRoomProtocolV2Capabilities.ParseServerInfo(Fixture("server_info.json").ToString()); Assert.IsTrue(caps.Supported); Assert.AreEqual(20, caps.MaxSpaces); }
         [Test] public void CheckpointRequestIsAdditiveVersionedAndHasNoBinary()
