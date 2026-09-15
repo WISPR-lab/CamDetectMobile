@@ -108,7 +108,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(1, MultiRoomBuildIdentity.Current.interruption_policy_version);
             StringAssert.Contains("interruption_policy_version=1", MultiRoomBuildIdentity.Current.build_profile);
             Assert.AreEqual(MultiRoomAdaptiveStudyScheduler.CooldownTimingPolicy, MultiRoomBuildIdentity.Current.cooldown_timing_policy);
-            Assert.AreEqual("roi_tbd_only_v1", MultiRoomBuildIdentity.Current.incremental_selection_policy);
+            Assert.AreEqual("roi_tbd_only_v2", MultiRoomBuildIdentity.Current.incremental_selection_policy);
             StringAssert.Contains("cooldown_timing_policy=" + MultiRoomAdaptiveStudyScheduler.CooldownTimingPolicy, MultiRoomBuildIdentity.Current.build_profile);
             CollectionAssert.AreEqual(new[] { 30, 60, 120, 240 }, MultiRoomBuildIdentity.Current.phase_intervals_seconds);
             MultiRoomBuildIdentity.Current.phase_intervals_seconds[0] = 34;
@@ -161,6 +161,18 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsFalse(MultiRoomAnalyzedStudyBuildProfile.Matches(restored));
             Assert.IsTrue(string.IsNullOrEmpty(restored.cooldown_timing_policy));
             StringAssert.DoesNotContain("cooldown_timing_policy", restored.build_profile);
+        }
+
+        [Test] public void HistoricalCandidatePolicyNeverAttestsAsTheNewDependencyPolicy()
+        {
+            var identity = new MultiRoomBuildIdentityData();
+            MultiRoomAnalyzedStudyBuildProfile.Apply(identity);
+            identity.incremental_selection_policy = "roi_tbd_only_v1";
+            identity.build_profile = identity.build_profile.Replace("roi_tbd_only_v2", "roi_tbd_only_v1");
+            string original = JsonUtility.ToJson(identity);
+            var restored = JsonUtility.FromJson<MultiRoomBuildIdentityData>(original);
+            Assert.IsFalse(MultiRoomAnalyzedStudyBuildProfile.Matches(restored));
+            Assert.AreEqual(original, JsonUtility.ToJson(restored));
         }
 
         [Test] public void CheckpointIdentityNeverAttestsAnalyzedStudy()

@@ -71,13 +71,19 @@ namespace CamDetect.MultiRoomPrototype.Tests
                     round_trip_ms = 20, server_unix_ms = t0 + 3990, client_sample_zero_elapsed_ms = 4000 },
                 clock_observation = new CheckpointClockSync { client_send_unix_ms = selected - 20, client_receive_unix_ms = selected,
                     round_trip_ms = 20, server_unix_ms = selected - 10, client_sample_zero_elapsed_ms = selected - t0 } }, null, "checkpoint_request", selected);
+            var availability = MultiRoomProtocolV2Requests.FromBody("multiroom.session.checkpoint_state", new JObject {
+                ["schema_version"] = 2, ["session_id"] = sid, ["checkpoint_id"] = "cp_0001", ["revision"] = 1,
+                ["checkpoint_state"] = "acknowledged", ["round_id"] = "round_01", ["space_id"] = "space_01",
+                ["valid_action_count"] = 4, ["sample_end_index"] = count - 1,
+                ["incremental_selection_policy"] = MultiRoomProtocolV2Validation.IncrementalSelectionPolicy,
+                ["reason"] = JValue.CreateNull() }, null, "availability_request", selected, manifest: JObject.FromObject(manifest));
             var analysisBody = new JObject { ["schema_version"] = 2, ["session_id"] = sid, ["analysis_id"] = "an_cp_0001_v2",
                 ["checkpoint_id"] = "cp_0001", ["analysis_version"] = 2, ["network_metric"] = manifest.network_metric,
                 ["incremental_selection_policy"] = MultiRoomProtocolV2Validation.IncrementalSelectionPolicy };
             var analyze = MultiRoomProtocolV2Requests.FromBody("multiroom.session.analyze", analysisBody, null, "analyze_request", selected);
             analysisBody.Remove("checkpoint_id");
             var results = MultiRoomProtocolV2Requests.FromBody("multiroom.session.results", analysisBody, null, "results_request", selected);
-            var requests = new[] { create, upload, checkpoint, analyze, results };
+            var requests = new[] { create, upload, checkpoint, availability, analyze, results };
             var bundle = new JObject { ["requests"] = new JObject(requests.Select(r => new JProperty(r.Operation.Substring("multiroom.session.".Length), r.Json))),
                 ["binary"] = Convert.ToBase64String(upload.Binary) };
             JObject replies;
@@ -98,6 +104,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
             finally { File.Delete(input); }
             var queued = MultiRoomProtocolV2Responses.Parse(replies["queued"].ToString(), analyze.Operation, analyze.Id).Body;
             Assert.AreEqual("queued", (string)queued["state"]);
+            var available = MultiRoomProtocolV2Responses.Parse(replies["checkpoint_state"].ToString(), availability.Operation, availability.Id).Body;
+            Assert.AreEqual("acknowledged", (string)available["checkpoint_state"]);
             var completed = MultiRoomProtocolV2Responses.Parse(replies["completed"].ToString(), results.Operation, results.Id).Body;
             MultiRoomProtocolV2Validation.RequireNetworkMetric(completed, manifest.network_metric);
             MultiRoomProtocolV2Validation.RequireIncrementalSelectionPolicy(completed, MultiRoomProtocolV2Validation.IncrementalSelectionPolicy);
@@ -110,7 +118,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsTrue(schedule.ApplyResult(new AdaptiveStudyResult { SessionId = sid, SpaceId = (string)result["space_id"], RoundId = 1,
                 PhaseIndex = (int)result["phase_index"], CheckpointId = (string)result["checkpoint_id"], SampleEndIndex = (int)result["sample_end_index"],
                 AnalysisVersion = "2", Succeeded = true, Quality = (string)result["data_quality"], ObservedDeviceCount = (int)result["device_count"],
-                TbdCount = (int)result["tbd_count"], UnresolvedDeviceCount = (int)result["unresolved_device_count"], Resolved = (bool)result["resolved"] }));
+                TbdCount = (int)result["tbd_count"], UnresolvedDeviceCount = (int)result["unresolved_device_count"], Resolved = (bool)result["resolved"],
+                CohortAssessmentValid = (bool)result["cohort_assessment_valid"] }));
             Assert.AreEqual(AdaptiveStudyState.Active, schedule.State); Assert.IsTrue(schedule.GetProgress("space_01").RetirementPending);
             now += 4; Assert.IsTrue(schedule.TryCompleteAction("space_01", now, out var finalAction)); schedule.Tick();
             Assert.AreEqual(5, finalAction.CompletedAt - finalAction.StartedAt, .001);

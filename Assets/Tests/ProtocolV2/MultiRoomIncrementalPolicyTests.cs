@@ -13,7 +13,7 @@ namespace CamDetect.MultiRoom.ProtocolV2.Tests
         {
             var response = JObject.Parse(File.ReadAllText(Path.Combine(Application.dataPath,
                 "Tests/Fixtures/MultiRoomProtocolV2/completed_byte_analysis_response.json")));
-            var body = response["body"]; body["incremental_selection_policy"] = MultiRoomProtocolV2Validation.IncrementalSelectionPolicy;
+            var body = response["body"]; body["incremental_selection_policy"] = MultiRoomProtocolV2Validation.HistoricalIncrementalSelectionPolicy;
             foreach (var space in (JArray)body["spaces"])
             {
                 space["incremental_selection_policy"] = body["incremental_selection_policy"];
@@ -77,16 +77,16 @@ namespace CamDetect.MultiRoom.ProtocolV2.Tests
         {
             var response = Fixture(); response["body"]["state"] = "queued"; response["body"]["spaces"] = new JArray();
             var body = Parse(response);
-            Assert.DoesNotThrow(() => MultiRoomProtocolV2Validation.RequireIncrementalSelectionPolicy(body, MultiRoomProtocolV2Validation.IncrementalSelectionPolicy));
+            Assert.DoesNotThrow(() => MultiRoomProtocolV2Validation.RequireIncrementalSelectionPolicy(body, MultiRoomProtocolV2Validation.HistoricalIncrementalSelectionPolicy));
             Assert.Throws<ArgumentException>(() => MultiRoomProtocolV2Validation.RequireIncrementalSelectionPolicy(body, null));
         }
         [Test] public void RequestsPreservePolicyAndRejectUnknownSelection()
         {
             var body = new JObject { ["schema_version"] = 2, ["session_id"] = "session", ["analysis_id"] = "an_cp_1",
                 ["checkpoint_id"] = "cp_1", ["analysis_version"] = 2, ["network_metric"] = MultiRoomProtocolV2Validation.ByteVolumeMetric,
-                ["incremental_selection_policy"] = MultiRoomProtocolV2Validation.IncrementalSelectionPolicy };
+                ["incremental_selection_policy"] = MultiRoomProtocolV2Validation.HistoricalIncrementalSelectionPolicy };
             var request = MultiRoomProtocolV2Requests.FromBody("multiroom.session.analyze", body, null, "request", 1000);
-            Assert.AreEqual(MultiRoomProtocolV2Validation.IncrementalSelectionPolicy, (string)JObject.Parse(request.Json)["body"]["incremental_selection_policy"]);
+            Assert.AreEqual(MultiRoomProtocolV2Validation.HistoricalIncrementalSelectionPolicy, (string)JObject.Parse(request.Json)["body"]["incremental_selection_policy"]);
             body["incremental_selection_policy"] = "all_devices";
             Assert.Throws<ArgumentException>(() => MultiRoomProtocolV2Requests.FromBody("multiroom.session.analyze", body, null, "request", 1000));
         }

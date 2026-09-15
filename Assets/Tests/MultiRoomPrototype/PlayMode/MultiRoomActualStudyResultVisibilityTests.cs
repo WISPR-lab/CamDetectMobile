@@ -35,7 +35,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 ["implemented_classifiers"] = new JArray("ClfSpike"), ["placeholder_classifiers"] = new JArray("ClfSeq"),
                 ["diagnostics"] = new JObject { ["capture_frames"] = 100, ["eligible_data_frames"] = 80,
                     ["parsed_device_series"] = 4, ["rejection_reasons"] = new JArray() } };
-            if ((string)body["state"] != "completed") return body;
+            if ((string)body["state"] != "completed") { CaptureFakeTransport.AddCohortAnalysisMetadata(body); return body; }
             foreach (var eligible in (JArray)context["eligible_spaces"])
             {
                 var space = new JObject();
@@ -56,6 +56,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 foreach (var device in (JArray)space["devices"]) device["assessed"] = true;
                 ((JArray)body["spaces"]).Add(space);
             }
+            CaptureFakeTransport.AddCohortAnalysisMetadata(body);
             return body;
         }
 
@@ -73,7 +74,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [UnityTest]
-        public IEnumerator ActualDeferredCheckpointKeepsRecordingShowsNonmodalInstructionsAndRecordsUnresolvedContinuation()
+        public IEnumerator ActualInitialCheckpointDefinitiveFailureStopsEntireStudyAndPreservesIntent()
         {
             wire.Intercept = request => {
                 if (request.Operation != "multiroom.session.checkpoint") return null;
@@ -99,25 +100,21 @@ namespace CamDetect.MultiRoomPrototype.Tests
             string immutableRequest = original.request.json;
             int health = Count("sniffer.status");
             Advance(31); yield return null; coordinator.RefreshPresentation();
-            Assert.IsTrue(coordinator.CaptureSession.IsActive);
-            Assert.IsTrue(wire.Inner.Running); Assert.AreEqual(0, Count("sniffer.stop"));
+            Assert.IsFalse(coordinator.CaptureSession.IsActive);
+            Assert.IsFalse(wire.Inner.Running); Assert.AreEqual(1, Count("sniffer.stop"));
             Assert.Greater(Count("sniffer.status"), health);
-            Assert.AreEqual(2, coordinator.AdaptiveStudy.PhaseIndex);
-            Assert.AreEqual(60, coordinator.AdaptiveStudy.IntervalSeconds);
+            Assert.AreEqual(AdaptiveStudyState.Interrupted, coordinator.AdaptiveStudy.State);
             Assert.AreEqual(4, coordinator.AdaptiveStudy.CompletedActions.Count);
-            Assert.AreEqual("Wait in the safe area", readiness.Element("title").Text.text);
-            string feedback = readiness.Element("body").Text.text;
-            StringAssert.Contains("The target remains unresolved.", feedback);
-            StringAssert.DoesNotContain("TBD", feedback);
+            Assert.AreEqual("CHECKPOINT_BASELINE_UNAVAILABLE", coordinator.CaptureSession.ErrorCode);
+            Assert.AreEqual("space_01", (string)coordinator.CaptureSession.Interruption.original.diagnostics["space_id"]);
+            Assert.AreEqual(4, (int)coordinator.CaptureSession.Interruption.original.diagnostics["valid_action_count"]);
             var retained = captureDisk.Load();
             Assert.AreEqual(immutableRequest, retained.checkpoint_intents.Single().request.json);
             Assert.AreEqual("deferred", retained.checkpoint_intents.Single().state);
-            var observations = retained.events.Select(e => JObject.FromObject(e))
-                .Concat(retained.pending.Where(p => p.operation == "multiroom.session.append_events").SelectMany(p => (JArray)JObject.Parse(p.json)["body"]["events"]))
-                .Concat(wire.Inner.Batches.Values.SelectMany(p => (JArray)JObject.Parse(p.Json)["body"]["events"]));
-            Assert.IsTrue(observations.Any(e => (string)e["details"]["reason"] == "continuation_without_result" &&
-                (bool?)e["details"]["study"]?["checkpoint_deferred"] == true));
-            coordinator.StopPreviewSession(); yield return AwaitPhase(CapturePhase.Recovery);
+            Assert.AreEqual("deferred", (string)JObject.Parse(retained.checkpoint_intents.Single().availability_pending.json)["body"]["checkpoint_state"]);
+            int requestCount = wire.Inner.Requests.Count;
+            Advance(10); yield return null;
+            Assert.IsFalse(wire.Inner.Requests.Skip(requestCount).Any(r => r.Operation.StartsWith("multiroom.session.")));
             Assert.IsFalse(wire.Inner.Running); Assert.AreEqual(0, Count("multiroom.session.finalize"));
             Assert.IsNotNull(captureDisk.Load());
         }

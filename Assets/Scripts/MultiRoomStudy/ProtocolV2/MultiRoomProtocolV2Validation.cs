@@ -35,7 +35,7 @@ namespace CamDetect.MultiRoom.ProtocolV2
             ValidateNetworkIdentity(body);
             Require((string)body["network_metric"] == expectedMetric, "Network metric differs from the frozen session");
         }
-        public static readonly string[] Operations = { "multiroom.session.create", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.status", "multiroom.session.finalize", "multiroom.session.abort", "multiroom.session.checkpoint", "multiroom.session.analyze", "multiroom.session.results" };
+        public static readonly string[] Operations = { "multiroom.session.create", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.status", "multiroom.session.finalize", "multiroom.session.abort", "multiroom.session.checkpoint", "multiroom.session.checkpoint_state", "multiroom.session.analyze", "multiroom.session.results" };
         private static readonly string[] Methods = { "nfc_tag", "qr_code", "ar_button" };
         private static readonly string[] EventTypes = "connection_ready connection_lost registration_completed action_window_opened action_started action_finished wrong_registered_tag unknown_tag duplicate_scan_ignored mistake_reported action_reset transit_started transit_finished device_test_stopped session_started capture_started capture_stopped session_completed".Split(' ');
         internal static void Require(bool valid, string message) { if (!valid) throw new ArgumentException(message); }
@@ -143,6 +143,7 @@ namespace CamDetect.MultiRoom.ProtocolV2
             }
             Id(b["session_id"]);
             if (name == "status") { Obj(b, "schema_version session_id"); return b; }
+            if (name == "checkpoint_state") { ValidateCheckpointState(b, manifest); return b; }
             if (name == "analyze" || name == "results")
             {
                 Obj(b, "schema_version session_id analysis_id analysis_version" + (name == "analyze" ? " checkpoint_id" : ""), "network_metric incremental_selection_policy");
@@ -151,6 +152,8 @@ namespace CamDetect.MultiRoom.ProtocolV2
                 if (manifest != null) RequireIncrementalSelectionPolicy(b, (string)manifest["study"]?["incremental_selection_policy"]);
                 // Version 1 remains readable/replayable; new sessions negotiate version 2.
                 Id(b["analysis_id"]); Int(b["analysis_version"], 1, CurrentAnalysisVersion);
+                if ((string)b["incremental_selection_policy"] == IncrementalSelectionPolicy)
+                    Int(b["analysis_version"], CurrentAnalysisVersion, CurrentAnalysisVersion);
                 if (name == "analyze") Id(b["checkpoint_id"]);
                 return b;
             }

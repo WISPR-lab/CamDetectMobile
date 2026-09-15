@@ -338,6 +338,7 @@ namespace CamDetect.MultiRoomPrototype
                 case CapturePhase.Synchronizing:
                     if (IsActive && clock() >= nextHealthCheck)
                         SendCaptureHealthObservation();
+                    else if (SendCheckpointAvailability()) { }
                     else if (record.pending.Count > 0) SendPending();
                     else if (IsActive && IsAnalyzedStudy && clock() >= nextStudyClockRetry)
                         SendCaptureHealthObservation(timingRetry: true);
@@ -419,6 +420,7 @@ namespace CamDetect.MultiRoomPrototype
                     if (!ok)
                     {
                         if (HandleCheckpointNotReady(request, json)) return;
+                        if (StopForInitialCheckpointFailure(request, envelope)) return;
                         string status = envelope["status"]?.Type == JTokenType.Integer ? envelope["status"].ToString() : "invalid";
                         Diagnostic?.Invoke("reject op=" + request.Operation + " request_id=" + request.Id +
                             " status=" + status + " reason=" + SafeServerReason(envelope["error"]));
@@ -492,6 +494,7 @@ namespace CamDetect.MultiRoomPrototype
                 else if (MultiRoomAnalyzedProtocol.IsAnalysisOperation(request.Operation))
                 {
                     ValidateAnalysisScope(sent, body);
+                    if (StopForUnavailableAnalysisBaseline(body, request)) return;
                     record.pending_analyses.Single(x => (string)x["analysis_id"] == (string)body["analysis_id"])["state"] = body["state"].DeepClone();
                 }
                 else

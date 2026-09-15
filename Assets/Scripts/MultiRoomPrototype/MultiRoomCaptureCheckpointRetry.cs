@@ -30,12 +30,14 @@ namespace CamDetect.MultiRoomPrototype
             string id = (string)body["checkpoint_id"];
             if (record.checkpoint_intents.Any(x => x.checkpoint_id == id)) throw new InvalidOperationException("CHECKPOINT_INTENT_DUPLICATE");
             long selected = utc();
-            record.checkpoint_intents.Add(new CaptureCheckpointIntent {
+            var intent = new CaptureCheckpointIntent {
                 request = CapturePending.From(request), checkpoint_id = id,
                 required_sample_end_index = (int)body["sample_end_index"], required_event_sequence = record.next_event_sequence - 1,
                 selected_unix_ms = selected, not_before_unix_ms = selected + (long)(SnapshotGraceSeconds * 1000),
                 next_attempt_unix_ms = selected + (long)(SnapshotGraceSeconds * 1000)
-            });
+            };
+            QueueCheckpointAvailability(intent, "preparation_pending");
+            record.checkpoint_intents.Add(intent);
         }
 
         private bool CheckpointPrefixAcknowledged(CaptureCheckpointIntent intent)
@@ -57,11 +59,15 @@ namespace CamDetect.MultiRoomPrototype
             // Only a proven NOT_READY reply enables budget-based deferral.
             // Expire other intents even while one checkpoint occupies the lane.
             foreach (var intent in record.checkpoint_intents.Where(x => x.state == "backoff" && x.diagnostics != null && utc() >= x.retry_deadline_unix_ms).ToArray())
+            {
                 DeferCheckpoint(intent);
+                if (Interrupted) return;
+            }
             if (checkpointInFlight != null)
             {
                 var active = record.checkpoint_intents.Single(x => x.request.id == checkpointInFlight.Id);
                 if (active.state == "in_flight" && active.diagnostics != null && utc() >= active.retry_deadline_unix_ms) DeferCheckpoint(active);
+                if (Interrupted) return;
                 // Keep correlation for this one uncertain build. Deferring does
                 // not create a concurrent retry, and Stop still cancels it.
                 if (checkpointInFlight != null && clock() >= checkpointRequestDeadline)
@@ -84,7 +90,7 @@ namespace CamDetect.MultiRoomPrototype
                 if (record.pending.Count != queued) Save();
             }
             var next = record.checkpoint_intents.FirstOrDefault(x => x.state != "deferred" && x.state != "acknowledged" &&
-                utc() >= x.not_before_unix_ms && utc() >= x.next_attempt_unix_ms && CheckpointPrefixAcknowledged(x));
+                utc() >= x.not_before_unix_ms && utc() >= x.next_attempt_unix_ms && CheckpointPrefixAcknowledged(x) && CheckpointAvailabilityAcknowledged(x));
             if (next == null) return;
             if (next.first_attempt_unix_ms == 0)
             {
@@ -95,6 +101,10 @@ namespace CamDetect.MultiRoomPrototype
             var request = next.request.Request((string)record.manifest.study?["profile"]);
             Send(request, body =>
             {
+                // A terminal local deferral is immutable control evidence. A
+                // late successful build receipt is retained in the submitted
+                // request ledger, but cannot revive this abandoned intent.
+                if (UsesCheckpointAvailability && next.state == "deferred") return;
                 var sent = (JObject)JObject.Parse(request.Json)["body"];
                 AcknowledgeCheckpoint(sent, body);
                 next.state = "acknowledged"; Save();
@@ -128,8 +138,12 @@ namespace CamDetect.MultiRoomPrototype
         private void DeferCheckpoint(CaptureCheckpointIntent intent)
         {
             if (intent.state == "deferred") return;
-            intent.state = "deferred"; intent.next_attempt_unix_ms = 0; Save();
+            intent.state = "deferred"; intent.next_attempt_unix_ms = 0;
+            QueueCheckpointAvailability(intent, "deferred", "CHECKPOINT_NOT_READY");
+            Save();
             Diagnostic?.Invoke("[MultiRoomCheckpoint] id=" + intent.checkpoint_id + " state=deferred attempts=" + intent.attempt_count);
+            if (UsesCheckpointAvailability && IsInitialCheckpoint(intent))
+                StopForUnavailableBaseline(intent, null, "CHECKPOINT_NOT_READY");
             CheckpointDeferred?.Invoke(intent.checkpoint_id); Changed?.Invoke();
         }
 

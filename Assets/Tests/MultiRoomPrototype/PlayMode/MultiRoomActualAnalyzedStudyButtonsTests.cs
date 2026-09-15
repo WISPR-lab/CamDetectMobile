@@ -537,6 +537,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             info["multiroom_incremental_selection_policies"] = new JArray(MultiRoomProtocolV2Validation.IncrementalSelectionPolicy);
             ((JArray)info["capabilities"]).Add("multiroom.session.analyze");
             ((JArray)info["capabilities"]).Add("multiroom.session.results");
+            ((JArray)info["capabilities"]).Add("multiroom.session.checkpoint_state");
             return info;
         }
         private sealed class StudyCaptureTransport : IMultiRoomCaptureTransport

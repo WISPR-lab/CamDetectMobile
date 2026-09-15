@@ -54,6 +54,7 @@ def run(bundle):
         store.execute('upload_action', body('upload_action'), base64.b64decode(bundle['binary']))
         with patch.object(checkpoints.network, 'snapshot_capture', snapshot), patch.object(checkpoints.network, 'build_network_signal', network):
             checkpoint = store.execute('checkpoint', body('checkpoint'))
+        availability = analysis.handle(store, 'checkpoint_state', body('checkpoint_state'), b'')
         queue = analysis.AnalysisQueue(store)
         try:
             queued = queue.request('analyze', body('analyze'))
@@ -67,6 +68,7 @@ def run(bundle):
         finally:
             queue.pool.shutdown(wait=True)
         return dict(create=envelope('create', created), checkpoint=envelope('checkpoint', checkpoint),
+            checkpoint_state=envelope('checkpoint_state', availability),
             queued=envelope('analyze', queued), completed=envelope('results', completed))
 
 

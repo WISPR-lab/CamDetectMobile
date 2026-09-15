@@ -80,7 +80,7 @@ namespace CamDetect.MultiRoomPrototype
                 bool startupFailed = capture?.CaptureStartFailed == true;
                 SetText(state.Screen, "eyebrow", startupFailed ? "CAPTURE START FAILED" : complete ? "STUDY SESSION COMPLETE" : "STUDY SESSION STOPPED");
                 SetText(state.Screen, "title", startupFailed ? "Capture could not start" : complete ? "Multi-room study completed" : "Study interrupted");
-                string completionBody = startupFailed ? CaptureStartFailureMessage : complete ? "Capture and actions were stored. Received analysis results are shown below; pending or unresolved outcomes remain unresolved." :
+                string completionBody = startupFailed ? CaptureStartFailureMessage : complete ? "Capture and actions were stored. Assessment completion applies to each ROI's eligible phase-1 cohort; it does not establish absence of cameras. Pending or unresolved outcomes remain unresolved." :
                     "Recorded data was retained. An interrupted session is not a completed study.";
                 SetAnalyzedStudyBody(completionBody + (string.IsNullOrEmpty(coordinator.StudyResultsSummary) ? "" : "\n\n" + coordinator.StudyResultsSummary));
                 SetText(state.Screen, "detail", $"Session: {capture?.ServerSessionId}\nCompleted valid actions: {capture?.CompletedActions}\nCheckpoints: {capture?.CheckpointCount}\n" +

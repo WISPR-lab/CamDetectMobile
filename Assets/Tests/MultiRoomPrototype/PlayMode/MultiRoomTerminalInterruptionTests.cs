@@ -127,6 +127,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                         responseBody["multiroom_incremental_selection_policies"] = new JArray(MultiRoomProtocolV2Validation.IncrementalSelectionPolicy);
                         ((JArray)responseBody["capabilities"]).Add("multiroom.session.analyze");
                         ((JArray)responseBody["capabilities"]).Add("multiroom.session.results");
+                        ((JArray)responseBody["capabilities"]).Add("multiroom.session.checkpoint_state");
                     }
                 }
                 return packet.ToString();

@@ -4,7 +4,7 @@
 Reset-Scenario
 $result = Inspect
 if ($result.local_apk_identity -cne 'verified' -or $result.stage -cne 'NfcAnalyzedStudy' -or $result.interruption_policy_version -ne 1 -or !$result.accepted_receipt -or
-    $result.cooldown_timing_policy -cne 'per_roi_tail_boundary_nonblocking_v1' -or $result.incremental_selection_policy -cne 'roi_tbd_only_v1' -or
+    $result.cooldown_timing_policy -cne 'per_roi_tail_boundary_nonblocking_v1' -or $result.incremental_selection_policy -cne 'roi_tbd_only_v2' -or
     $result.installed -or $result.runtime_boot_attested -or $result.physical_validation) {
     throw 'Local inspection must attest only accepted local metadata and never claim deployment or physical validation.'
 }
@@ -29,7 +29,7 @@ Reset-Scenario; $script:metadata.PSObject.Properties.Remove('analysis_version');
 Expect-Failure { Inspect } 'missing analysis_version'
 Reset-Scenario; $script:metadata.PSObject.Properties.Remove('incremental_selection_policy'); Save-Sidecar
 Expect-Failure { Inspect } 'missing incremental_selection_policy'
-foreach ($invalidSelection in @($true, 1, @('roi_tbd_only_v1'))) {
+foreach ($invalidSelection in @($true, 1, @('roi_tbd_only_v2'), 'roi_tbd_only_v1')) {
     Reset-Scenario; $script:metadata.incremental_selection_policy=$invalidSelection; Save-Sidecar
     Expect-Failure { Inspect } 'exact adaptive timing profile'
 }

@@ -13,7 +13,7 @@ function Reset-InstallFixture {
         ' scene=MultiRoomStudy mode=Production stage=NfcAnalyzedStudy command_sink=MultiRoomStudyCoordinator' +
         ' connection_service=MultiRoomProductionConnectionService nfc_service=MultiRoomNfcServiceProvider input=AndroidNfcTagInput' +
         ' bridge_count=1 checkpoints=true session_service=MultiRoomProductionSessionService analyzed_study=True' +
-        ' analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 interruption_policy_version=1 cooldown_timing_policy=per_roi_tail_boundary_nonblocking_v1 incremental_selection_policy=roi_tbd_only_v1 source_fingerprint=' + $script:metadata.source_fingerprint +
+        ' analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 interruption_policy_version=1 cooldown_timing_policy=per_roi_tail_boundary_nonblocking_v1 incremental_selection_policy=roi_tbd_only_v2 source_fingerprint=' + $script:metadata.source_fingerprint +
         ' compatible_server_fingerprint=' + $script:metadata.compatible_server_fingerprint + ' runtime_integrity=passed'
 }
 function Invoke-NfcAdb {
@@ -54,7 +54,7 @@ function Expect-NoDeviceFailure {
 Reset-InstallFixture
 $result=Install-Fixture
 if ($result.overall_attestation -cne 'PASS' -or !$result.accepted_build_receipt -or $result.analysis_version -ne 2 -or $result.interruption_policy_version -ne 1 -or
-    $result.cooldown_timing_policy -cne 'per_roi_tail_boundary_nonblocking_v1' -or $result.incremental_selection_policy -cne 'roi_tbd_only_v1' -or
+    $result.cooldown_timing_policy -cne 'per_roi_tail_boundary_nonblocking_v1' -or $result.incremental_selection_policy -cne 'roi_tbd_only_v2' -or
     $result.source_fingerprint -cne $script:metadata.source_fingerprint -or $result.compatible_server_fingerprint -cne $script:metadata.compatible_server_fingerprint -or
     $result.server_policy_negotiation_tested -or $result.physical_nfc_tested -or $result.real_rfcomm_response_tested) {
     throw 'Analyzed attestation must retain exact accepted identity and leave hardware/server negotiation tests unclaimed.'
@@ -80,6 +80,8 @@ Reset-InstallFixture; $script:metadata.analysis_version=1; Save-Sidecar
 Expect-NoDeviceFailure { Install-Fixture } 'exact adaptive timing profile'
 Reset-InstallFixture; $script:metadata.incremental_selection_policy='all_devices'; Save-Sidecar
 Expect-NoDeviceFailure { Install-Fixture } 'exact adaptive timing profile'
+Reset-InstallFixture; $script:metadata.incremental_selection_policy='roi_tbd_only_v1'; Save-Sidecar
+Expect-NoDeviceFailure { Install-Fixture } 'exact adaptive timing profile'
 Reset-InstallFixture; $script:metadata.PSObject.Properties.Remove('incremental_selection_policy'); Save-Sidecar
 Expect-NoDeviceFailure { Install-Fixture } 'missing incremental_selection_policy'
 Reset-InstallFixture; $script:metadata.interruption_policy_version=0; Save-Sidecar
@@ -100,7 +102,7 @@ foreach ($replacement in @(
     @('analyzed_study=True','analyzed_study=False'),
     @('analysis_profile=adaptive_round_phase_v1','analysis_profile=legacy'),
     @('analysis_version=2','analysis_version=1'),
-    @('incremental_selection_policy=roi_tbd_only_v1','incremental_selection_policy=all_devices'),
+    @('incremental_selection_policy=roi_tbd_only_v2','incremental_selection_policy=all_devices'),
     @('interruption_policy_version=1','interruption_policy_version=0'),
     @('cooldown_timing_policy=per_roi_tail_boundary_nonblocking_v1','cooldown_timing_policy=result_arrival_restart'),
     @(('source_fingerprint='+('1'*64)),('source_fingerprint='+('f'*64))),

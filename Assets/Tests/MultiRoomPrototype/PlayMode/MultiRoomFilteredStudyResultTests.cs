@@ -110,13 +110,14 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [UnityTest]
-        public IEnumerator FailedAnalysisWithoutSpacesKeepsScopedFailureVisibleAfterTimingElapses()
+        public IEnumerator InitialFailedAssessmentWithoutSpacesTerminatesBeforeAnotherAction()
         {
             bool fail = false;
             wire.AnalysisReply = request => {
                 var body = ResultReply(request, false);
                 if ((string)body["state"] == "completed")
-                { body["state"] = fail ? "failed" : "running"; body["spaces"] = new JArray(); }
+                { body["state"] = fail ? "failed" : "running"; body["spaces"] = new JArray();
+                    body["failure_code"] = fail ? "CHECKPOINT_BASELINE_UNAVAILABLE" : null; }
                 return body;
             };
             Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
@@ -127,50 +128,48 @@ namespace CamDetect.MultiRoomPrototype.Tests
             StringAssert.Contains("space2 (space_02): Not yet analyzed", coordinator.StudyResultsWaitingSummary);
             fail = true; Advance(3);
             for (int index = 0; index < 30; index++) { coordinator.CaptureSession.Tick(); coordinator.TickAdaptiveForTests(); yield return null; }
-            Advance(27); yield return null; coordinator.TickAdaptiveForTests(); coordinator.RefreshPresentation();
-            Assert.IsFalse(coordinator.CaptureSession.HasPendingStudyAnalysis);
-            Assert.IsTrue(coordinator.CaptureSession.TryGetStudyAnalysisFailure("space_01", "round_01", 1, out string checkpoint));
-            Assert.AreEqual("cp_0001", checkpoint);
-            Assert.IsFalse(coordinator.CaptureSession.TryGetStudyAnalysisFailure("space_02", "round_01", 1, out _));
-            Assert.IsFalse(coordinator.CaptureSession.TryGetStudyAnalysisFailure("space_01", "round_02", 1, out _));
-            Assert.IsTrue(coordinator.CaptureSession.TryGetStudyAnalysisFailure("space_01", "round_01", 2, out _), "An old-phase failure remains visible while scheduling continues.");
-            Assert.AreEqual("More evidence needed", coordinator.StudyAnalysisStatus);
-            string bodyText = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("body").Text.text;
-            StringAssert.Contains("space1 (space_01)", bodyText);
-            StringAssert.Contains("Analysis unavailable for cp_0001", bodyText);
-            StringAssert.DoesNotContain("Finishing analysis", bodyText);
-            StringAssert.DoesNotContain("space1 (space_01): Not yet analyzed", bodyText);
-            Assert.AreEqual(AdaptiveStudyState.Cooldown, coordinator.AdaptiveStudy.State);
-            Advance(310); yield return null; coordinator.TickAdaptiveForTests();
-            Assert.AreEqual(AdaptiveStudyState.Ready, coordinator.AdaptiveStudy.State);
-            Assert.AreEqual(0, Count("sniffer.stop")); Assert.IsFalse(coordinator.CaptureSession.Interrupted);
+            Assert.IsTrue(coordinator.CaptureSession.Interrupted);
+            Assert.AreEqual("CHECKPOINT_BASELINE_UNAVAILABLE", coordinator.CaptureSession.ErrorCode);
+            Assert.AreEqual(AdaptiveStudyState.Interrupted, coordinator.AdaptiveStudy.State);
+            Assert.AreEqual(4, coordinator.AdaptiveStudy.CompletedActions.Count);
+            Assert.AreEqual(1, Count("sniffer.stop")); Assert.IsFalse(wire.Inner.Running);
+            Assert.AreEqual("an_cp_0001_v2", (string)coordinator.CaptureSession.Interruption.original.diagnostics["dependency_response"]["analysis_id"]);
+            Assert.AreEqual(0, Count("multiroom.session.finalize"));
+            int requests = wire.Inner.Requests.Count; Advance(310); yield return null;
+            Assert.IsFalse(wire.Inner.Requests.Skip(requests).Any(r => r.Operation.StartsWith("multiroom.session.")));
+            Assert.AreEqual(4, coordinator.AdaptiveStudy.CompletedActions.Count);
         }
 
         [UnityTest]
-        public IEnumerator InsufficientEmptyResultStaysUnresolvedWithoutInventingTbdDevices()
+        public IEnumerator NoInputInitialAssessmentTerminatesWithoutInventingAnEmptyCohort()
         {
             wire.AnalysisReply = request => {
                 var body = ResultReply(request, false);
                 if ((string)body["state"] == "completed")
+                {
+                    body["state"] = "failed"; body["failure_code"] = "CHECKPOINT_BASELINE_UNAVAILABLE";
                     foreach (var space in (JArray)body["spaces"])
                     {
                         space["data_quality"] = "no_eligible_traffic"; space["resolved"] = false;
                         space["device_count"] = 0; space["devices"] = new JArray();
                         space["analyzed_device_count"] = space["carried_device_count"] = space["skipped_device_count"] = 0;
                         space["unassessed_device_count"] = space["unresolved_device_count"] = 0;
+                        space["cohort_assessment_valid"] = false; space["cohort_device_count"] = 0;
+                        space["excluded_device_count"] = 0; space["cohort_checkpoint_id"] = space["cohort_analysis_id"] = null;
+                        space["candidate_state_sha256"] = null; space["failure_code"] = "CHECKPOINT_BASELINE_UNAVAILABLE";
                     }
+                }
                 return body;
             };
             Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
             yield return CompleteResultPhase("040001");
-            Assert.AreEqual("More evidence needed", coordinator.StudyAnalysisStatus);
-            StringAssert.Contains("Unresolved: no_eligible_traffic", coordinator.StudyResultsSummary);
-            StringAssert.Contains("This result does not resolve the target.", coordinator.StudyResultsSummary);
-            StringAssert.Contains("0 observed devices; 0 TBD", coordinator.StudyResultsSummary);
-            Assert.AreEqual(1, coordinator.AdaptiveStudy.CurrentRound.RoundId);
-            Assert.AreEqual(AdaptiveStudyState.Cooldown, coordinator.AdaptiveStudy.State);
-            Assert.AreEqual(0, Count("sniffer.stop"));
-            Assert.IsFalse(coordinator.CaptureSession.Interrupted);
+            Assert.IsTrue(coordinator.CaptureSession.Interrupted);
+            Assert.AreEqual("CHECKPOINT_BASELINE_UNAVAILABLE", coordinator.CaptureSession.ErrorCode);
+            Assert.AreEqual(AdaptiveStudyState.Interrupted, coordinator.AdaptiveStudy.State);
+            Assert.IsFalse(coordinator.AdaptiveStudy.GetProgress("space_01").Retired);
+            Assert.AreEqual(1, Count("sniffer.stop")); Assert.IsFalse(wire.Inner.Running);
+            Assert.IsEmpty(RetainedStudyResults());
+            Assert.AreEqual(0, Count("multiroom.session.finalize"));
         }
 
         [UnityTest]
@@ -180,7 +179,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 var body = ResultReply(request, true);
                 if ((string)body["state"] == "completed")
                     foreach (var space in (JArray)body["spaces"])
-                    { space["device_count"] = 200; space["tbd_count"] = 130; space["devices_truncated"] = true;
+                    { space["device_count"] = 200; space["cohort_device_count"] = 200; space["tbd_count"] = 130; space["devices_truncated"] = true;
                         space["analyzed_device_count"] = 200; space["unresolved_device_count"] = 130; }
                 return body;
             };
@@ -190,6 +189,34 @@ namespace CamDetect.MultiRoomPrototype.Tests
             StringAssert.Contains("additional Monitoring/TBD entries may be omitted", coordinator.StudyResultsSummary);
             Assert.AreEqual(130, (int)RetainedStudyResults()["space_01"]["tbd_count"]);
             Assert.AreEqual(2, coordinator.AdaptiveStudy.PhaseIndex);
+            Assert.AreEqual(0, Count("sniffer.stop"));
+        }
+
+        [UnityTest]
+        public IEnumerator AllExcludedInitialAssessmentCompletesOnlyItsCohortAndContinuesUntestedRoi()
+        {
+            wire.AnalysisReply = request => {
+                var body = ResultReply(request, false);
+                if ((string)body["state"] == "completed")
+                    foreach (var space in (JArray)body["spaces"])
+                    {
+                        space["cohort_device_count"] = 0; space["excluded_device_count"] = 4;
+                        foreach (var device in (JArray)space["devices"])
+                        { device["monitoring"] = false; device["data_quality"] = "invalid_statistics";
+                            device["eligible_candidate"] = false; device["exclusion_reason"] = "phase1_invalid"; }
+                    }
+                return body;
+            };
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
+            yield return CompleteResultPhase("040001");
+            Assert.IsFalse(coordinator.CaptureSession.Interrupted, coordinator.CaptureSession.ErrorCode);
+            Assert.IsTrue(coordinator.AdaptiveStudy.GetProgress("space_01").Retired);
+            Assert.AreEqual(2, coordinator.AdaptiveStudy.CurrentRound.RoundId);
+            Assert.AreEqual(0, coordinator.AdaptiveStudy.CompletedForSpace("space_02"));
+            StringAssert.Contains("0 eligible phase-1 devices; 4 excluded records retained", coordinator.StudyResultsSummary);
+            StringAssert.Contains("assessed phase-1 cohort is complete", coordinator.StudyResultsSummary);
+            StringAssert.DoesNotContain("**:**:**:**:", coordinator.StudyResultsSummary);
+            Assert.AreEqual(4, ((JArray)RetainedStudyResults()["space_01"]["devices"]).Count);
             Assert.AreEqual(0, Count("sniffer.stop"));
         }
     }

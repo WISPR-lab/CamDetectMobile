@@ -1,5 +1,6 @@
 using System.Collections;
 using System.IO;
+using CamDetect.MultiRoom.ProtocolV2;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEngine;
@@ -14,6 +15,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             var fixture = JObject.Parse(File.ReadAllText(Path.Combine(Application.dataPath,
                 "Tests/Fixtures/MultiRoomProtocolV2/completed_byte_analysis_response.json")));
+            Assert.DoesNotThrow(() => MultiRoomProtocolV2Responses.Parse(fixture.ToString(),
+                "multiroom.session.results", (string)fixture["id"]), "The unmodified historical response remains readable.");
             JObject received = null;
             wire.AnalysisReply = request => {
                 var scope = ResultReply(request, true);
@@ -31,10 +34,18 @@ namespace CamDetect.MultiRoomPrototype.Tests
                     space["predecessor_analysis_id"] = JValue.CreateNull();
                     space["analyzed_device_count"] = (int)space["device_count"];
                     space["carried_device_count"] = 0; space["skipped_device_count"] = 0; space["unassessed_device_count"] = 0;
-                    space["unresolved_device_count"] = 3;
+                    space["unresolved_device_count"] = 1;
                     foreach (var device in (JArray)space["devices"]) device["assessed"] = true;
                 }
                 body["incremental_selection_policy"] = scope["incremental_selection_policy"].DeepClone();
+                CaptureFakeTransport.AddCohortAnalysisMetadata(body);
+                foreach (var space in (JArray)body["spaces"])
+                {
+                    space["cohort_device_count"] = 4; space["excluded_device_count"] = 2;
+                    foreach (var device in (JArray)space["devices"])
+                        if ((string)device["data_quality"] != "valid")
+                        { device["eligible_candidate"] = false; device["exclusion_reason"] = "phase1_invalid"; }
+                }
                 return body;
             };
             Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
@@ -49,7 +60,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             StringAssert.Contains("This result does not resolve the target.", coordinator.StudyResultsSummary);
             StringAssert.Contains("6 observed devices; 1 TBD", coordinator.StudyResultsSummary);
             StringAssert.Contains("**:**:**:**:00:01 — TBD", coordinator.StudyResultsSummary);
-            StringAssert.Contains("Evidence unavailable for 2 additional device entries", coordinator.StudyResultsSummary);
+            StringAssert.Contains("4 eligible phase-1 devices; 2 excluded records retained", coordinator.StudyResultsSummary);
             StringAssert.DoesNotContain("**:**:**:**:00:02 — TBD", coordinator.StudyResultsSummary);
             StringAssert.DoesNotContain("**:**:**:**:00:06 — TBD", coordinator.StudyResultsSummary);
             Assert.AreEqual("More evidence needed", coordinator.StudyAnalysisStatus);

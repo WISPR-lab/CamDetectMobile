@@ -45,6 +45,31 @@ namespace CamDetect.MultiRoomPrototype.Tests
             b["sniffer_start_without_analysis"] = WithoutAnalysis; b["capture_only"] = CaptureOnly;
             return b;
         }
+        public static JObject CheckpointStateReply(JObject sent, string dependencyState = "pending")
+        {
+            var body = (JObject)sent.DeepClone();
+            body["dependency_state"] = dependencyState;
+            body["predecessor_checkpoint_id"] = null; body["predecessor_analysis_id"] = null;
+            body["failure_code"] = dependencyState == "baseline_unavailable" ? "CHECKPOINT_BASELINE_UNAVAILABLE" : null;
+            body["dependency_candidates"] = new JArray();
+            return body;
+        }
+        public static void AddCohortAnalysisMetadata(JObject body)
+        {
+            if ((string)body["incremental_selection_policy"] != "roi_tbd_only_v2") return;
+            body["failure_code"] = null;
+            foreach (var space in (JArray)body["spaces"])
+            {
+                space["predecessor_checkpoint_id"] = null; space["predecessor_candidate_state_sha256"] = null;
+                space["cohort_checkpoint_id"] = body["checkpoint_id"].DeepClone();
+                space["cohort_analysis_id"] = body["analysis_id"].DeepClone();
+                space["candidate_state_sha256"] = new string('c', 64); space["fallback_reason"] = null;
+                space["cohort_assessment_valid"] = true; space["cohort_device_count"] = space["device_count"].DeepClone();
+                space["excluded_device_count"] = 0; space["failure_code"] = null; space["dependency_candidates"] = new JArray();
+                foreach (var device in (JArray)space["devices"])
+                { device["eligible_candidate"] = true; device["exclusion_reason"] = null; }
+            }
+        }
         public void Cancel() { CancelCount++; }
         public void SendCleanup(CaptureWireRequest request, Action<string> response)
         { if (DeferCleanup) Cleanup.Enqueue(() => Send(request, response)); else Send(request, response); }
@@ -88,6 +113,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
                     result["duplicate_count"] = duplicate ? ((JArray)b["events"]).Count : 0;
                     result["last_sequence"] = b["events"].Last["sequence"].DeepClone(); result["idempotent_replay"] = duplicate; break;
                 case "multiroom.session.status": result = Status(); break;
+                case "multiroom.session.checkpoint_state":
+                    result = CheckpointStateReply(b); break;
                 case "multiroom.session.checkpoint":
                     string checkpoint = (string)b["checkpoint_id"];
                     if (Checkpoints.TryGetValue(checkpoint, out var prior)) Assert.AreEqual(prior.Json, r.Json, "Checkpoint retry must retain the original request.");

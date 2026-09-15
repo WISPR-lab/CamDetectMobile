@@ -76,7 +76,7 @@ function Assert-NfcLocalApk {
 }
 
 function Get-NfcAnalyzedBuildProfile {
-    return 'stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10 network_metric=wifi_data_frame_bytes_v1 checkpoint_retry_version=1 snapshot_grace=2 retry_budget=30 interruption_policy_version=1 cooldown_timing_policy=per_roi_tail_boundary_nonblocking_v1 incremental_selection_policy=roi_tbd_only_v1'
+    return 'stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10 network_metric=wifi_data_frame_bytes_v1 checkpoint_retry_version=1 snapshot_grace=2 retry_budget=30 interruption_policy_version=1 cooldown_timing_policy=per_roi_tail_boundary_nonblocking_v1 incremental_selection_policy=roi_tbd_only_v2'
 }
 
 function Assert-NfcAnalyzedBuildProfile {
@@ -93,7 +93,7 @@ function Assert-NfcAnalyzedBuildProfile {
         ($Expected.phase_intervals_seconds -join ',') -cne '30,60,120,240' -or
         $Expected.cooldown_seconds -ne 300 -or $Expected.valid_actions_per_roi -ne 4 -or
         $Expected.cooldown_timing_policy -isnot [string] -or $Expected.cooldown_timing_policy -cne 'per_roi_tail_boundary_nonblocking_v1' -or
-        $Expected.incremental_selection_policy -isnot [string] -or $Expected.incremental_selection_policy -cne 'roi_tbd_only_v1' -or
+        $Expected.incremental_selection_policy -isnot [string] -or $Expected.incremental_selection_policy -cne 'roi_tbd_only_v2' -or
         $Expected.end_padding_seconds -ne 10 -or $Expected.post_action_delay_seconds -ne 10 -or
         $Expected.network_metric -cne 'wifi_data_frame_bytes_v1' -or $Expected.network_units -cne 'bytes_per_bin' -or
         $Expected.network_length_definition -cne 'original_80211_frame_length_including_reported_fcs' -or

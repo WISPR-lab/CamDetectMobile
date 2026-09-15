@@ -9,6 +9,7 @@ namespace CamDetect.MultiRoomPrototype
     public static class MultiRoomAnalyzedProtocol
     {
         public static bool IsAnalysisOperation(string op) => op == "multiroom.session.analyze" || op == "multiroom.session.results";
+        public static bool IsStudyOperation(string op) => IsAnalysisOperation(op) || op == "multiroom.session.checkpoint_state";
         public static bool Supports(JObject body, bool requireCurrentWaitingPolicy = true, bool requireByteVolume = true, bool requireIncrementalPolicy = true) => (bool?)body["analyzed_study"] == true && (bool?)body["capture_only"] == false &&
             (!requireIncrementalPolicy || body["multiroom_incremental_selection_policies"] is JArray selectionPolicies &&
                 selectionPolicies.Any(x => (string)x == MultiRoomProtocolV2Validation.IncrementalSelectionPolicy)) &&
@@ -20,7 +21,8 @@ namespace CamDetect.MultiRoomPrototype
             body["multiroom_study_profiles"] is JArray profiles && profiles.Any(x => (string)x == MultiRoomProtocolV2Validation.StudyProfile) &&
             body["multiroom_analysis_versions"] is JArray versions && versions.Any(x => (int?)x == MultiRoomProtocolV2Validation.CurrentAnalysisVersion) &&
             body["multiroom_checkpoint_timing_versions"] is JArray timingVersions && timingVersions.Any(x => (int?)x == StudyTimingVersion) &&
-            body["capabilities"] is JArray ops && new[] { "multiroom.session.analyze", "multiroom.session.results" }.All(op => ops.Any(x => (string)x == op));
+            body["capabilities"] is JArray ops && new[] { "multiroom.session.analyze", "multiroom.session.results" }.All(op => ops.Any(x => (string)x == op)) &&
+            (!requireIncrementalPolicy || ops.Any(x => (string)x == "multiroom.session.checkpoint_state"));
         public static bool Supports(string body) { try { return Supports(JObject.Parse(body)); } catch (Exception) { return false; } }
         private const int StudyTimingVersion = 1;
     }
@@ -236,9 +238,11 @@ namespace CamDetect.MultiRoomPrototype
             if (record.manifest.network_metric != null) body["network_metric"] = record.manifest.network_metric;
             if (record.manifest.study["incremental_selection_policy"] != null)
                 body["incremental_selection_policy"] = record.manifest.study["incremental_selection_policy"].DeepClone();
-            Send(CaptureWireRequest.ForStudy(MultiRoomProtocolV2Requests.FromBody("multiroom.session.results", body, null, NewId(), utc()),
-                (string)record.manifest.study["profile"]), result => {
+            var pollRequest = CaptureWireRequest.ForStudy(MultiRoomProtocolV2Requests.FromBody("multiroom.session.results", body, null, NewId(), utc()),
+                (string)record.manifest.study["profile"]);
+            Send(pollRequest, result => {
                 ValidateAnalysisScope(body, result);
+                if (StopForUnavailableAnalysisBaseline(result, pollRequest)) return;
                 if (!EnsureStudyTimingUsable()) return;
                 string state = (string)result["state"];
                 if (state == "queued" || state == "running")

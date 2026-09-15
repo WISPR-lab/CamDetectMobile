@@ -302,7 +302,8 @@ namespace CamDetect.MultiRoomPrototype
                     SampleEndIndex = (int)item["sample_end_index"], AnalysisVersion = ((int)item["analysis_version"]).ToString(),
                     Quality = (string)item["data_quality"], Succeeded = (string)body["state"] == "completed",
                     ObservedDeviceCount = (int)item["device_count"], TbdCount = (int)item["tbd_count"],
-                    UnresolvedDeviceCount = (int?)item["unresolved_device_count"], Resolved = (bool?)item["resolved"] };
+                    UnresolvedDeviceCount = (int?)item["unresolved_device_count"], Resolved = (bool?)item["resolved"],
+                    CohortAssessmentValid = (bool?)item["cohort_assessment_valid"], CohortDeviceCount = (int?)item["cohort_device_count"] };
                 if (AdaptiveStudy.ApplyResult(result))
                 {
                     studyQuality = result.SpaceId + ": " + result.Quality +

@@ -86,6 +86,8 @@ namespace CamDetect.MultiRoomPrototype
         public bool Succeeded;
         public int? UnresolvedDeviceCount;
         public bool? Resolved;
+        public bool? CohortAssessmentValid;
+        public int? CohortDeviceCount;
     }
 
     /// <summary>Participant progress for one immutable target channel. Background
@@ -112,7 +114,8 @@ namespace CamDetect.MultiRoomPrototype
         // Scheduling disposition and latest evidence are separate: a late
         // unresolved result cannot rewind a round that has already finished.
         public bool Resolved => AnalysisQuality == "valid" && LastAcceptedDecision != null &&
-            LastAcceptedDecision.Succeeded && LastAcceptedDecision.ObservedDeviceCount > 0 &&
+            LastAcceptedDecision.Succeeded && (LastAcceptedDecision.CohortAssessmentValid == true ||
+                LastAcceptedDecision.CohortAssessmentValid == null && LastAcceptedDecision.ObservedDeviceCount > 0) &&
             LastAcceptedDecision.TbdCount == 0 && (LastAcceptedDecision.UnresolvedDeviceCount ?? LastAcceptedDecision.TbdCount) == 0 &&
             LastAcceptedDecision.Resolved != false;
         public bool RetirementPending { get; internal set; }
@@ -422,7 +425,9 @@ namespace CamDetect.MultiRoomPrototype
             // Registering new work or entering a new action cannot revoke it.
             roi.RetirementPending = false;
             int unresolved = result.UnresolvedDeviceCount ?? result.TbdCount;
-            bool validEvidence = result.Succeeded && result.Quality == "valid" && result.ObservedDeviceCount > 0 && result.TbdCount >= 0 &&
+            bool assessmentValid = result.CohortAssessmentValid == true ||
+                result.CohortAssessmentValid == null && result.ObservedDeviceCount > 0;
+            bool validEvidence = result.Succeeded && result.Quality == "valid" && assessmentValid && result.TbdCount >= 0 &&
                 result.TbdCount <= result.ObservedDeviceCount && unresolved >= result.TbdCount && unresolved <= result.ObservedDeviceCount &&
                 (expected.PhaseIndex != 1 || expected.RepetitionIndex >= ActionsPerPhase);
             bool resolving = validEvidence && result.TbdCount == 0 && unresolved == 0 && result.Resolved != false;
@@ -587,7 +592,8 @@ namespace CamDetect.MultiRoomPrototype
             SessionId = r.SessionId, SpaceId = r.SpaceId, CheckpointId = r.CheckpointId, AnalysisVersion = r.AnalysisVersion,
             Quality = r.Quality, RoundId = r.RoundId, PhaseIndex = r.PhaseIndex, SampleEndIndex = r.SampleEndIndex,
             ObservedDeviceCount = r.ObservedDeviceCount, TbdCount = r.TbdCount, Succeeded = r.Succeeded,
-            UnresolvedDeviceCount = r.UnresolvedDeviceCount, Resolved = r.Resolved
+            UnresolvedDeviceCount = r.UnresolvedDeviceCount, Resolved = r.Resolved,
+            CohortAssessmentValid = r.CohortAssessmentValid, CohortDeviceCount = r.CohortDeviceCount
         };
 
         private double ReadClock()

@@ -59,26 +59,36 @@ namespace CamDetect.MultiRoomPrototype
 
         private void RememberStudyResult(AdaptiveStudyResult result, JObject source)
         {
-            var devices = ((JArray)source["devices"]).Select(MultiRoomAnalysisDevice.Parse).ToArray();
+            bool cohortPolicy = (string)source["incremental_selection_policy"] == MultiRoomProtocolV2Validation.IncrementalSelectionPolicy;
+            var devices = ((JArray)source["devices"]).Select(device => MultiRoomAnalysisDevice.Parse(device,
+                source["incremental_selection_policy"] != null, cohortPolicy)).ToArray();
             scopedStudyResults[result.SpaceId] = (JObject)source.DeepClone();
             UpdateInterruptionSchedulerSnapshot();
-            bool valid = result.Succeeded && result.Quality == "valid" && result.ObservedDeviceCount > 0;
+            bool valid = result.Succeeded && result.Quality == "valid" &&
+                (cohortPolicy ? (bool?)source["cohort_assessment_valid"] == true : result.ObservedDeviceCount > 0);
             bool unresolved = result.TbdCount > 0 || (int?)source["unresolved_device_count"] > 0 || (bool?)source["resolved"] == false;
-            StudyResultTitle = valid ? unresolved ? "Phase results: unresolved evidence remains" : "Phase results: target resolved" : "Phase results need attention";
+            StudyResultTitle = valid ? unresolved ? "Phase results: unresolved evidence remains" :
+                cohortPolicy ? "Phase results: assessed cohort complete" : "Phase results: target resolved" : "Phase results need attention";
             StudyAnalysisStatus = valid ? "Results updated" : "More evidence needed";
             StudyResultNextStep = !valid ? "More evidence is needed; the scheduled actions continue within the study limits." : unresolved ?
                 "Continue the scheduled actions and timing phases." : "Continue until every target room has been tested.";
             bool truncated = (bool)source["devices_truncated"];
             int unassessed = (int?)source["unassessed_device_count"] ?? 0;
+            int cohortCount = (int?)source["cohort_device_count"] ?? 0;
+            int excludedCount = (int?)source["excluded_device_count"] ?? 0;
             // Resolve names at binding time, while retaining stable ROI grouping.
-            studyResultSummaries[result.SpaceId] = () => DescribeStudyResult(result, devices, valid, unresolved, truncated, unassessed);
+            studyResultSummaries[result.SpaceId] = () => DescribeStudyResult(result, devices, valid, unresolved, truncated,
+                unassessed, cohortPolicy, cohortCount, excludedCount);
             latestStudyResultSpaceId = result.SpaceId;
         }
 
-        private string DescribeStudyResult(AdaptiveStudyResult result, MultiRoomAnalysisDevice[] devices, bool valid, bool unresolved, bool truncated, int unassessed)
+        private string DescribeStudyResult(AdaptiveStudyResult result, MultiRoomAnalysisDevice[] devices, bool valid, bool unresolved,
+            bool truncated, int unassessed, bool cohortPolicy, int cohortCount, int excludedCount)
         {
             var lines = new List<string> { StudySpaceLabel(result.SpaceId) + " — phase " + result.PhaseIndex + " / " + result.CheckpointId,
                 result.ObservedDeviceCount + " observed devices; " + result.TbdCount + " TBD" };
+            if (cohortPolicy)
+                lines.Add(cohortCount + " eligible phase-1 devices; " + excludedCount + " excluded records retained.");
             if (!valid) lines.Add("Unresolved: " + PlainStudyText(result.Quality ?? "analysis_error"));
             foreach (var status in new[] { MultiRoomDeviceClassification.Monitoring, MultiRoomDeviceClassification.Tbd })
             {
@@ -93,12 +103,15 @@ namespace CamDetect.MultiRoomPrototype
             int unavailable = devices.Count(d => d.Classification == MultiRoomDeviceClassification.NotMonitoring && !d.HasValidEvidence);
             if (unavailable > 0)
                 lines.Add("Evidence unavailable for " + unavailable + " additional device entries; these are not conclusive Not-monitoring results.");
-            if (unassessed > 0) lines.Add(unassessed + " newly observed device entries are unassessed; no classification is claimed for them.");
+            if (cohortPolicy && excludedCount > 0)
+                lines.Add("Invalid phase-1 assessments and devices absent from that assessment are excluded from ongoing candidates. Their evidence remains stored.");
+            else if (unassessed > 0) lines.Add(unassessed + " newly observed device entries are unassessed; no classification is claimed for them.");
             if (!devices.Any(d => d.Classification == MultiRoomDeviceClassification.Monitoring || d.Classification == MultiRoomDeviceClassification.Tbd))
                 lines.Add("No Monitoring or TBD entries in the available details. This does not establish absence of devices or cameras.");
             if (truncated) lines.Add("Device details are incomplete; additional Monitoring/TBD entries may be omitted. Full results are stored on the detector.");
             if (!valid) lines.Add("This result does not resolve the target.");
-            else lines.Add(unresolved ? result.TbdCount > 0 ? "TBD devices remain unresolved." : "Additional evidence remains unresolved." : "This target is resolved.");
+            else lines.Add(unresolved ? result.TbdCount > 0 ? "TBD devices remain unresolved." : "Additional evidence remains unresolved." :
+                cohortPolicy ? "The assessed phase-1 cohort is complete. This does not establish absence of cameras." : "This target is resolved.");
             return string.Join("\n", lines);
         }
 

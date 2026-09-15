@@ -60,6 +60,7 @@ namespace CamDetect.MultiRoom.ProtocolV2
             {
                 case "multiroom.session.analyze":
                 case "multiroom.session.results": ValidateAnalysis(b); break;
+                case "multiroom.session.checkpoint_state": ValidateCheckpointStateResponse(b); break;
                 case "multiroom.session.create":
                     Obj(b, "schema_version session_id state channel_count channel_map_hash created_unix_ms", NetworkIdentityFields);
                     ValidateNetworkIdentity(b);

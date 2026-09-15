@@ -16,7 +16,7 @@ $script:base = [ordered]@{
     schedule_profile = 'adaptive-30-60-120-240-v1'; phase_intervals_seconds = @(30,60,120,240)
     cooldown_seconds = 300; valid_actions_per_roi = 4; end_padding_seconds = 10; post_action_delay_seconds = 10
     cooldown_timing_policy = 'per_roi_tail_boundary_nonblocking_v1'
-    incremental_selection_policy = 'roi_tbd_only_v1'
+    incremental_selection_policy = 'roi_tbd_only_v2'
     network_metric = 'wifi_data_frame_bytes_v1'; network_units = 'bytes_per_bin'; network_length_definition = 'original_80211_frame_length_including_reported_fcs'
     checkpoint_retry_version = 1; interruption_policy_version = 1; snapshot_grace_seconds = 2; checkpoint_retry_budget_seconds = 30
     build_profile = (Get-NfcAnalyzedBuildProfile)

@@ -39,6 +39,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 info["multiroom_incremental_selection_policies"] = new JArray(MultiRoomProtocolV2Validation.IncrementalSelectionPolicy);
                 ((JArray)info["capabilities"]).Add("multiroom.session.analyze");
                 ((JArray)info["capabilities"]).Add("multiroom.session.results");
+                ((JArray)info["capabilities"]).Add("multiroom.session.checkpoint_state");
                 ChangeInfo?.Invoke(info); return info;
             }
             public void Send(CaptureWireRequest request, Action<string> response)
@@ -104,6 +105,20 @@ namespace CamDetect.MultiRoomPrototype.Tests
                         ((JArray)body["spaces"]).Add(space);
                     }
                 }
+                if (original["incremental_selection_policy"] != null)
+                {
+                    body["incremental_selection_policy"] = original["incremental_selection_policy"].DeepClone();
+                    foreach (var item in (JArray)body["spaces"])
+                    {
+                        item["incremental_selection_policy"] = body["incremental_selection_policy"].DeepClone();
+                        item["predecessor_analysis_id"] = null;
+                        item["analyzed_device_count"] = item["device_count"].DeepClone(); item["carried_device_count"] = 0;
+                        item["skipped_device_count"] = 0; item["unassessed_device_count"] = 0;
+                        item["unresolved_device_count"] = item["tbd_count"].DeepClone();
+                        foreach (var device in (JArray)item["devices"]) device["assessed"] = true;
+                    }
+                    CaptureFakeTransport.AddCohortAnalysisMetadata(body);
+                }
                 if (request.Operation == "multiroom.session.results") ChangeResults?.Invoke(body);
                 Deliver(Envelope(request, body));
             }
@@ -118,9 +133,10 @@ namespace CamDetect.MultiRoomPrototype.Tests
         private MultiRoomCaptureSession session;
         private MultiRoomPrototypeState state;
         private double now;
+        private bool cohortPolicy;
         [SetUp] public void Setup()
         {
-            now = 0; wire = new StudyTransport(); disk = new CaptureMemoryOutbox();
+            now = 0; cohortPolicy = false; wire = new StudyTransport(); disk = new CaptureMemoryOutbox();
             wire.Capture.Utc = () => 1000000L + (long)(now * 1000);
             state = new MultiRoomPrototypeState(); state.Areas.Clear();
             state.Areas.Add(new PrototypeArea("space_01", "First", false, true) { IsRegistered = true, Group = 1 });
@@ -143,7 +159,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
         };
         private void Start(bool analyzed = true)
         {
-            Assert.IsTrue(session.TryStart(state, 4, "study-adapter-test", study: analyzed ? Study() : null)); Pump();
+            var study = analyzed ? Study() : null;
+            if (study != null && cohortPolicy) study["incremental_selection_policy"] = MultiRoomProtocolV2Validation.IncrementalSelectionPolicy;
+            Assert.IsTrue(session.TryStart(state, 4, "study-adapter-test", study: study)); Pump();
         }
         private JObject FourActionsAndTail(bool tail = true)
         {
@@ -161,10 +179,12 @@ namespace CamDetect.MultiRoomPrototype.Tests
             }
             Assert.IsEmpty(wire.Capture.Checkpoints, "The global smoke-test action ordinal must not schedule analyzed checkpoints.");
             if (tail) Advance(11);
-            return new JObject { ["round_id"] = "round_01", ["phase_index"] = 1, ["interval_seconds"] = 30,
+            var context = new JObject { ["round_id"] = "round_01", ["phase_index"] = 1, ["interval_seconds"] = 30,
                 ["round_start_sample_index"] = 0, ["phase_start_sample_index"] = 0, ["invalid_windows"] = new JArray(),
                 ["eligible_spaces"] = new JArray(new JObject { ["space_id"] = "space_01", ["repetition_index"] = 4,
                     ["global_action_id"] = 4, ["valid_action_count"] = 4, ["valid_windows"] = windows }) };
+            if (cohortPolicy) context["incremental_selection_policy"] = MultiRoomProtocolV2Validation.IncrementalSelectionPolicy;
+            return context;
         }
         private void QueueCheckpoint(JObject context)
         {

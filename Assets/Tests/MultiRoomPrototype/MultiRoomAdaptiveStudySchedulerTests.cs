@@ -57,6 +57,32 @@ namespace CamDetect.MultiRoomPrototype.Tests
         private static AdaptiveStudyRound Round(int id, params string[] targets) =>
             new AdaptiveStudyRound(id, targets, new[] { "safe" });
 
+        [TestCase(0)] [TestCase(5)]
+        public void CompletedAllExcludedAssessmentRetiresTheAssessedCohort(int archivedEvidenceCount)
+        {
+            var h = new Harness(Round(1, "roi")); var result = h.Register(h.Four());
+            result.ObservedDeviceCount = archivedEvidenceCount; result.TbdCount = 0;
+            result.UnresolvedDeviceCount = 0; result.Resolved = true;
+            result.CohortAssessmentValid = true; result.CohortDeviceCount = 0;
+            Assert.IsTrue(h.Scheduler.ApplyResult(result));
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").Retired);
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").Resolved);
+            Assert.AreEqual(4, h.Scheduler.CompletedActions.Count);
+        }
+
+        [Test]
+        public void TechnicalEmptyAssessmentCannotRetireByZeroCandidateCounts()
+        {
+            var h = new Harness(Round(1, "roi")); var result = h.Register(h.Four());
+            result.ObservedDeviceCount = 0; result.TbdCount = 0;
+            result.UnresolvedDeviceCount = 0; result.Resolved = false;
+            result.CohortAssessmentValid = false; result.CohortDeviceCount = 0;
+            Assert.IsTrue(h.Scheduler.ApplyResult(result));
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").Retired);
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").Resolved);
+            Assert.AreEqual(AdaptiveStudyState.Cooldown, h.Scheduler.State);
+        }
+
         [TestCase(0)]
         [TestCase(.99)]
         public void FourthObservedExitEntersNextPhaseAtTailBoundaryWithThreeHundredSeconds(double callbackLag)

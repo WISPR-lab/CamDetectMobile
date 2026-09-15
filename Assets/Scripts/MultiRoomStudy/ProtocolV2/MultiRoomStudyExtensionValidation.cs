@@ -11,11 +11,12 @@ namespace CamDetect.MultiRoom.ProtocolV2
         public const int CurrentAnalysisVersion = 2;
         public const int CheckpointTimingVersion = 1;
         public const int CurrentWaitingPolicyVersion = 2;
-        public const string IncrementalSelectionPolicy = "roi_tbd_only_v1";
+        public const string IncrementalSelectionPolicy = "roi_tbd_only_v2";
+        public const string HistoricalIncrementalSelectionPolicy = "roi_tbd_only_v1";
         internal static void ValidateIncrementalSelectionPolicy(JObject body)
         {
             if (body["incremental_selection_policy"] != null)
-                Require(Str(body["incremental_selection_policy"]) == IncrementalSelectionPolicy, "Unsupported incremental selection policy");
+                Require(new[] { IncrementalSelectionPolicy, HistoricalIncrementalSelectionPolicy }.Contains(Str(body["incremental_selection_policy"])), "Unsupported incremental selection policy");
         }
         public static void RequireIncrementalSelectionPolicy(JObject body, string expected)
         {
