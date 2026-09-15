@@ -123,7 +123,7 @@ namespace CamDetect.MultiRoomPrototype
             var request = CaptureWireRequest.Control("sniffer.status", sentUtc);
             Send(request, body =>
             {
-                if (!IsCaptureHealthy(body)) { Interrupt("capture_backend_failed"); return; }
+                if (!IsCaptureHealthy(body)) { LatchInterruption(Failure("CAPTURE_BACKEND_FAILED", "Capture backend is no longer healthy", request)); return; }
                 CalibrateCheckpointClock(body, sentClock, sentUtc, request.Id);
             });
         }
@@ -169,11 +169,7 @@ namespace CamDetect.MultiRoomPrototype
             // Do not route a late result through the ordinary edge sampler: its
             // callback may itself arrive after a sampling gap. Retain the last
             // observed rows and stop without manufacturing another sample.
-            Vectors.StopWithoutSampling(); CollectSamples();
-            record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc();
-            ObserveCore("action_reset", reason); QueueAll(); Save();
-            BeginSafeStop(false, resumeSynchronization: false);
-            ErrorCode = "STUDY_CLOCK_ALIGNMENT_FAILED";
+            LatchInterruption(Failure("STUDY_CLOCK_ALIGNMENT_FAILED", reason));
         }
 
         public bool TryApplyObservedNfcEdge(string spaceId, long observedUnixMs, out double observedAt, out int sampleIndex, out string reason)

@@ -35,14 +35,17 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [TestCase("launching")] [TestCase("stopping")]
         public void RecoveryStopsUncertainGatewayLaunchAndStopStates(string status)
         {
-            Start(); session = NewSession(); wire.StatusOverride = status; Pump();
-            Assert.IsTrue(session.Recover(false)); Pump(); Assert.AreEqual(CapturePhase.Aborted, session.Phase);
+            Start(); int sent = wire.Requests.Count; session = NewSession(); wire.StatusOverride = status; Pump();
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsTrue(session.Interrupted);
+            Assert.IsTrue(session.SafetyCaptureStopped); Assert.IsNotNull(disk.Json);
+            Assert.IsFalse(session.CanRecover, "Only preservation cleanup is permitted after restart.");
+            Assert.IsFalse(wire.Requests.Skip(sent).Any(r => r.Operation.StartsWith("multiroom.session.")));
             Assert.IsFalse(wire.Running); Assert.AreEqual(1, wire.Requests.Count(r => r.Operation == "sniffer.start"));
         }
         [Test] public void RestartCannotTrustLegacyUnverifiedStoppedStatus()
         {
             Start(); session = NewSession(); wire.StatusOverride = "stopped"; wire.OwnershipVerified = false; Pump();
-            Assert.IsTrue(session.CaptureMayBeRunning); Assert.IsTrue(session.Recover(false)); Pump();
+            Assert.IsTrue(session.CaptureMayBeRunning); Assert.IsTrue(session.RetryInterruptedPreservation()); Pump();
             Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsNotNull(disk.Json);
             Assert.IsFalse(wire.Requests.Any(r => r.Operation.EndsWith("finalize") || r.Operation.EndsWith("abort")));
         }
@@ -56,25 +59,32 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(1, wire.Requests.Count(r => r.Operation == "sniffer.stop"));
             Assert.IsFalse(wire.Requests.Any(r => r.Operation.EndsWith("finalize") || r.Operation.EndsWith("abort")));
         }
-        [TestCase(true)] [TestCase(false)] public void DelayedFinalOrNonterminalEdgeAbortsWithoutCompressedSamples(bool final)
+        [TestCase(true)] [TestCase(false)] public void DelayedFinalOrNonterminalEdgeInterruptsWithoutCompressedSamples(bool final)
         {
             Start(); session.SetActive("space1"); now = 1; session.Tick(); now = 5;
             if (final) session.Finish(false); else session.SetActive(null);
-            Pump(); Assert.AreEqual(CapturePhase.Aborted, session.Phase, session.ErrorCode);
+            Pump(); Assert.AreEqual(CapturePhase.Recovery, session.Phase, session.ErrorCode);
+            Assert.IsTrue(session.Interrupted); Assert.IsTrue(session.SafetyCaptureStopped); Assert.IsNotNull(disk.Json);
             Assert.AreEqual(2, session.Vectors.Samples.Count, "No guessed late row or compressed final sentinel.");
-            Assert.IsFalse(wire.Requests.Any(r => r.Operation.EndsWith("finalize")));
+            Assert.IsFalse(wire.Requests.Any(r => r.Operation.StartsWith("multiroom.session.") && !r.Operation.EndsWith("create")));
         }
         [Test] public void ActiveBackendDeathDetectedByBoundedHealthCheck()
         {
             Start(); session.SetActive("space1");
             for (int i = 1; i <= 4; i++) { now = i; session.Tick(); }
             wire.BackendFailed = true; now = 5; Pump();
-            Assert.AreEqual(CapturePhase.Aborted, session.Phase, session.ErrorCode);
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase, session.ErrorCode);
+            Assert.IsTrue(session.Interrupted); Assert.IsTrue(session.SafetyCaptureStopped); Assert.IsNotNull(disk.Json);
             CollectionAssert.AreEqual(new[] { 0, 0 }, session.Vectors.Vector);
-            Assert.IsFalse(wire.Requests.Any(r => r.Operation.EndsWith("finalize")));
+            Assert.IsFalse(wire.Requests.Any(r => r.Operation.StartsWith("multiroom.session.") && !r.Operation.EndsWith("create")));
         }
         [Test] public void BackendDeathImmediatelyBeforeFinalEdgeCannotFinalizeCompleted()
-        { Start(); wire.BackendFailed = true; session.Finish(false); Pump(); Assert.AreEqual(CapturePhase.Aborted, session.Phase); }
+        {
+            Start(); wire.BackendFailed = true; session.Finish(false); Pump();
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsTrue(session.Interrupted);
+            Assert.IsTrue(session.SafetyCaptureStopped); Assert.IsNotNull(disk.Json);
+            Assert.IsFalse(wire.Requests.Any(r => r.Operation.StartsWith("multiroom.session.") && !r.Operation.EndsWith("create")));
+        }
         [TestCase(true)] [TestCase(false)] public void CorruptOutboxCanStopCaptureWithoutInventingSessionAndPreservesBytes(bool ownershipVerified)
         {
             string path = Path.Combine(Application.temporaryCachePath, "corrupt-capture-" + Guid.NewGuid().ToString("N") + ".json");
@@ -91,15 +101,18 @@ namespace CamDetect.MultiRoomPrototype.Tests
             }
             finally { File.Delete(path); }
         }
-        [Test] public void AbruptProcessDeathReplaysPersistedPayloadWithoutGracefulInterruption()
+        [Test] public void AbruptProcessDeathRetainsPersistedPayloadWithoutReplayOrGracefulInterruption()
         {
             Start(); session.SetActive("space1"); now = 1; session.Tick();
             wire.HoldOperation = "multiroom.session.upload_action"; session.ActionCompleted(); Pump();
             string pending = disk.Load().pending[0].json;
             // Lose the entire old engine without Pause/Interrupt/OnDestroy or final zero.
-            session = NewSession(); Pump(); Assert.IsTrue(wire.Running); Assert.IsTrue(session.Recover(false)); Pump();
-            Assert.AreEqual(CapturePhase.Aborted, session.Phase, session.ErrorCode);
-            Assert.AreEqual(2, wire.Requests.Count(r => r.Json == pending));
+            int sent = wire.Requests.Count; session = NewSession(); Pump();
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase, session.ErrorCode); Assert.IsTrue(session.Interrupted);
+            Assert.IsTrue(session.SafetyCaptureStopped); Assert.IsFalse(session.CanRecover);
+            Assert.AreEqual(pending, disk.Load().pending[0].json);
+            Assert.AreEqual(1, wire.Requests.Count(r => r.Json == pending));
+            Assert.IsFalse(wire.Requests.Skip(sent).Any(r => r.Operation.StartsWith("multiroom.session.")));
             Assert.AreEqual(1, wire.Requests.Count(r => r.Operation == "sniffer.start")); Assert.IsFalse(wire.Running);
         }
     }

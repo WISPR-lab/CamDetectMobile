@@ -10,16 +10,16 @@ namespace CamDetect.MultiRoomPrototype
         private string archiveOriginalError, archiveFailureReason;
         public string LastArchivePath { get; private set; }
         public bool CanKeepUnfinishedAndStartNew => Phase == CapturePhase.Recovery && !loadFailed && record != null &&
-            !CaptureMayBeRunning && !safetyBusy && inFlight == null && checkpointInFlight == null && outbox is IArchivableCaptureOutbox;
+            !InterruptionPreservationFailed && !CaptureMayBeRunning && !safetyBusy && inFlight == null && checkpointInFlight == null && outbox is IArchivableCaptureOutbox;
 
         // This explicit choice performs no synchronization or cleanup. The server
         // independently verifies owned shutdown and pins the old capture source.
         public bool TryKeepUnfinishedAndStartNew(Action archived = null)
         {
             if (!CanKeepUnfinishedAndStartNew) return false;
-            archiveOriginalError ??= record.archive?.error_code ?? ErrorCode;
-            archiveFailureReason ??= record.archive?.failure_reason ?? (string)record.clock_diagnostics?["failure"] ??
-                (string)record.clock_diagnostics?["reason"] ?? record.abort_reason ?? "interrupted";
+            archiveOriginalError ??= Interruption?.original?.code ?? record.archive?.error_code ?? ErrorCode;
+            archiveFailureReason ??= Interruption?.original?.message ?? record.archive?.failure_reason ??
+                (string)record.clock_diagnostics?["failure"] ?? record.abort_reason ?? "Original cause unavailable";
             string originalError = archiveOriginalError;
             generation++; inFlight = null; checkpointInFlight = null; transport.Cancel();
             SetPhase(CapturePhase.Archiving);
@@ -36,6 +36,8 @@ namespace CamDetect.MultiRoomPrototype
                     Send(CaptureWireRequest.Control("sniffer.status", utc()), status =>
                     {
                         if (!IsCaptureStopped(status)) { ArchiveFailed("CAPTURE_ARCHIVE_STOP_UNCONFIRMED"); return; }
+                        if (!record.capture_started && record.capture_start_attempted)
+                        { ArchiveFailed("CAPTURE_START_EVIDENCE_UNCONFIRMED"); return; }
                         if (!record.capture_started) { ArchiveStoppedRecord(null, originalError, archived); return; }
                         string captureId = (string)status["capture_id"];
                         if (string.IsNullOrEmpty(captureId) || (!string.IsNullOrEmpty(record.capture_id) && record.capture_id != captureId))
@@ -63,12 +65,24 @@ namespace CamDetect.MultiRoomPrototype
         private static bool ArchiveHashValid(string hash) => hash?.Length == 64 && hash.All(c => "0123456789abcdef".Contains(c));
         private void ArchiveStoppedRecord(JObject receipt, string originalError, Action archived)
         {
+            if (InterruptionPreservationFailed) { ArchiveFailed("INTERRUPTION_PRESERVATION_FAILED"); return; }
             record.capture_may_be_running = false; stopConfirmed = SafetyCaptureStopped = true;
             if (receipt != null) record.capture_id = (string)receipt["capture_id"];
-            record.archive = new CaptureArchiveMetadata { archived_unix_ms = utc(), error_code = originalError,
+            record.archive = new CaptureArchiveMetadata { interruption_policy_version = InterruptionPolicyVersion, archived_unix_ms = utc(), error_code = originalError,
                 failure_reason = archiveFailureReason,
+                pending_request_count = record.pending.Count, checkpoint_intent_count = record.checkpoint_intents.Count,
+                buffered_sample_count = record.samples.Count, buffered_event_count = record.events.Count,
+                pending_payload_sha256 = MultiRoomCaptureProtocol.Hash(Newtonsoft.Json.JsonConvert.SerializeObject(record.pending)),
+                checkpoint_intents_sha256 = MultiRoomCaptureProtocol.Hash(Newtonsoft.Json.JsonConvert.SerializeObject(record.checkpoint_intents)),
                 capture_source_receipt = receipt == null ? null : (JObject)receipt.DeepClone() };
-            try { LastArchivePath = ((IArchivableCaptureOutbox)outbox).Archive(record); }
+            if (Interruption != null)
+            { Interruption.capture_stopped = true; Interruption.capture_receipt = receipt == null ? null : (JObject)receipt.DeepClone(); }
+            try
+            {
+                LastArchivePath = ((IArchivableCaptureOutbox)outbox).Archive(record);
+                if (Interruption != null)
+                { Interruption.archived = true; Interruption.archive_path = LastArchivePath; lastInterruption = Interruption; }
+            }
             catch (Exception) { ArchiveFailed("OUTBOX_ARCHIVE_FAILED"); return; }
             // The old object stays inert forever. Even delayed normal/cleanup
             // responses cannot touch the new object's state or active outbox.
@@ -80,7 +94,15 @@ namespace CamDetect.MultiRoomPrototype
         private void ArchiveFailed(string reason)
         {
             generation++; inFlight = null; checkpointInFlight = null; transport.Cancel();
-            ErrorCode = reason; SetPhase(CapturePhase.Recovery);
+            if (Interrupted)
+            {
+                AddInterruptionSecondary(reason);
+                Interruption.archived = false; Interruption.archive_path = null;
+                Interruption.preservation_failed = true; interruptionPersistenceFailed = true;
+                TryPersistInterruption();
+            }
+            else ErrorCode = reason;
+            SetPhase(CapturePhase.Recovery);
         }
         public MultiRoomCaptureSession CreateFreshSession()
         {

@@ -7,6 +7,7 @@ namespace CamDetect.MultiRoomPrototype
     {
         private void BindAnalyzedStudyView()
         {
+            if (coordinator.ShowingInterruptedExperiment) return;
             var capture = coordinator.CaptureSession; var study = coordinator.AdaptiveStudy;
             header.BadgeText.text = "MULTI-ROOM STUDY";
             const string classifiers = "Implemented classifier: ClfSpike. ClfSeq is not implemented (neutral placeholder). Analysis policy 2.";
@@ -22,6 +23,8 @@ namespace CamDetect.MultiRoomPrototype
                 SetText(state.Screen, "body", coordinator.AnalyzedStudySupported ? "Capture begins before the initial 300-second cooldown. Analysis feedback controls the timing phases for each round." : "Analyzed study support unavailable on detector.");
                 SetText(state.Screen, "detail", "Timing phases: 30 / 60 / 120 / 240 seconds\nFour valid actions per unresolved ROI per phase\nInitial and inter-phase cooldown: 300 seconds\nReview every round in the graph. Waiting compliance is instructed and assumed; exact location is not measured.");
                 Primary("Start study session", StartPreviewSession, coordinator.CanStartAnalyzedStudy);
+                if (coordinator.HasInterruptedExperimentDetails)
+                    Secondary("View interrupted experiment details", coordinator.ViewInterruptedExperimentDetails, true);
             }
             if (capture?.IsActive == true && study != null)
             {

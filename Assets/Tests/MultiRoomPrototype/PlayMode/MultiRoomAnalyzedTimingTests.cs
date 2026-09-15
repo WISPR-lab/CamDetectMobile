@@ -226,7 +226,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual("STUDY_CLOCK_ALIGNMENT_FAILED", session.ErrorCode);
         }
 
-        [Test] public void HistoricalVersionOneOutboxReplaysOriginalBytesAndClosesInterruptedCapture()
+        [Test] public void HistoricalVersionOneOutboxRetainsOriginalBytesAndStopsWithoutReplay()
         {
             var context = FourActionsAndTail(); wire.DropOperation = "multiroom.session.analyze";
             QueueCheckpoint(context); Pump(); Assert.AreEqual(CapturePhase.Recovery, session.Phase);
@@ -240,12 +240,13 @@ namespace CamDetect.MultiRoomPrototype.Tests
             string original = pending.json, originalId = pending.id;
             wire.Analyses.Clear(); wire.Analyses["an_cp_0001_v1"] = pending.Request(MultiRoomProtocolV2Validation.StudyProfile);
             disk.Save(retained);
-            session = NewSession(); Pump(); Assert.AreEqual(CapturePhase.Recovery, session.Phase);
+            int before = wire.Requests.Count; session = NewSession(); Pump(); Assert.AreEqual(CapturePhase.Recovery, session.Phase);
             Assert.IsTrue(session.Recover(false)); Pump();
-            var replay = wire.Requests.Last(r => r.Operation == "multiroom.session.analyze");
-            Assert.AreEqual(originalId, replay.Id); Assert.AreEqual(original, replay.Json);
-            Assert.AreEqual(CapturePhase.Aborted, session.Phase, session.ErrorCode);
-            Assert.IsFalse(wire.Capture.Running); Assert.IsNull(disk.Json);
+            var preserved = disk.Load().pending.Single(r => r.id == originalId);
+            Assert.AreEqual(original, preserved.json);
+            Assert.IsFalse(wire.Requests.Skip(before).Any(r => r.Operation.StartsWith("multiroom.session.")));
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase, session.ErrorCode); Assert.IsTrue(session.Interrupted);
+            Assert.IsFalse(wire.Capture.Running); Assert.IsNotNull(disk.Json);
             Assert.IsFalse(wire.Requests.Any(r => r.Operation == "multiroom.session.finalize"));
         }
 
@@ -263,11 +264,12 @@ namespace CamDetect.MultiRoomPrototype.Tests
             ((JObject)envelope["body"]).Remove("clock_observation"); pending.json = envelope.ToString(Formatting.None);
             string original = pending.json, originalId = pending.id;
             wire.Capture.Checkpoints["cp_0001"] = pending.Request(MultiRoomProtocolV2Validation.StudyProfile); disk.Save(retained);
-            session = NewSession(); Pump(); Assert.IsTrue(session.Recover(false)); Pump();
-            var replay = wire.Requests.Last(r => r.Operation == "multiroom.session.checkpoint");
-            Assert.AreEqual(originalId, replay.Id); Assert.AreEqual(original, replay.Json);
+            int before = wire.Requests.Count; session = NewSession(); Pump(); Assert.IsTrue(session.Recover(false)); Pump();
+            var preserved = disk.Load().pending.Single(r => r.id == originalId);
+            Assert.AreEqual(original, preserved.json);
+            Assert.IsFalse(wire.Requests.Skip(before).Any(r => r.Operation.StartsWith("multiroom.session.")));
             Assert.IsEmpty(wire.Analyses); Assert.IsFalse(wire.Requests.Any(r => r.Operation == "multiroom.session.analyze"));
-            Assert.AreEqual(CapturePhase.Aborted, session.Phase, session.ErrorCode); Assert.IsFalse(wire.Capture.Running); Assert.IsNull(disk.Json);
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase, session.ErrorCode); Assert.IsTrue(session.Interrupted); Assert.IsFalse(wire.Capture.Running); Assert.IsNotNull(disk.Json);
         }
     }
 }

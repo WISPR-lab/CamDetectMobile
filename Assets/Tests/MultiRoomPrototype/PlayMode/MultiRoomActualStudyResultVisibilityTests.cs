@@ -215,10 +215,12 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             wire.AnalysisReply = request => { var body = ResultReply(request, true); if ((string)body["state"] == "completed") body["checkpoint_id"] = "foreign_checkpoint"; return body; };
             Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
-            yield return CompleteResultPhase("040001"); yield return AwaitPhase(CapturePhase.Aborted);
+            yield return CompleteResultPhase("040001"); yield return AwaitPhase(CapturePhase.Recovery);
             Assert.IsEmpty(coordinator.StudyResultsSummary); Assert.IsNull(coordinator.StudyResultTitle);
             Assert.IsFalse(wire.Inner.Running);
-            StringAssert.DoesNotContain("AA:00:00:00:00", presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete).Element("body").Text.text);
+            Assert.IsTrue(coordinator.CaptureSession.Interrupted);
+            Assert.AreEqual(0, Count("multiroom.session.abort")); Assert.AreEqual(0, Count("multiroom.session.finalize"));
+            StringAssert.DoesNotContain("AA:00:00:00:00", presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("body").Text.text);
         }
     }
 }

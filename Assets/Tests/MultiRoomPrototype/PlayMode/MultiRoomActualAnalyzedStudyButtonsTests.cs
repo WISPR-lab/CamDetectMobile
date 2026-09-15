@@ -50,6 +50,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             now = Math.Ceiling(Time.realtimeSinceStartupAsDouble) + 1;
             wire = new StudyCaptureTransport(() => 1000000L + (long)(now * 1000));
             preflight = new StudyPreflightTransport();
+            native.FailStart = false;
             Invoke(connection, "ConfigureTransportForTests", preflight);
             Invoke(bridge, "ConfigureUidReaderForTests", native);
             captureDisk = new CaptureMemoryOutbox();
@@ -136,35 +137,44 @@ namespace CamDetect.MultiRoomPrototype.Tests
         public IEnumerator ActualCaptureStartupFailureExplainsCauseWithoutBeginningStudy()
         {
             wire.Inner.FailStart = true;
-            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Aborted);
-            Assert.AreEqual(PrototypeScreen.Complete, presenter.State.Screen);
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Recovery);
+            Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
             Assert.IsNull(coordinator.AdaptiveStudy); Assert.IsFalse(coordinator.DeviceRunning);
             Assert.IsFalse(coordinator.Nfc.ReaderEnabled); Assert.IsFalse(wire.Inner.Running);
             Assert.AreEqual("CAPTURE_START_FAILED", coordinator.CaptureSession.ErrorCode);
             Assert.AreEqual(1, Count("multiroom.session.create")); Assert.AreEqual(1, Count("sniffer.start"));
-            Assert.AreEqual(1, Count("sniffer.stop")); Assert.AreEqual(1, Count("multiroom.session.abort"));
+            Assert.IsTrue(coordinator.CaptureSession.InterruptedCaptureStopped);
+            Assert.AreEqual(0, Count("multiroom.session.abort")); Assert.AreEqual(0, Count("multiroom.session.finalize"));
             Assert.AreEqual(0, Count("multiroom.session.upload_action")); Assert.AreEqual(0, Count("multiroom.session.checkpoint"));
-            var screen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete);
-            Assert.AreEqual("CAPTURE START FAILED", screen.Element("eyebrow").Text.text);
-            Assert.AreEqual("Capture could not start", screen.Element("title").Text.text);
+            var screen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
+            Assert.AreEqual("Experiment interrupted", screen.Element("title").Text.text);
             StringAssert.Contains("No study actions began.", screen.Element("body").Text.text);
-            StringAssert.Contains("CAPTURE_START_FAILED", screen.Element("body").Text.text);
-            StringAssert.DoesNotContain("Recorded data was retained", screen.Element("body").Text.text);
+            StringAssert.Contains("CAPTURE_START_FAILED", screen.Element("detail").Text.text);
+            Assert.IsNotNull(captureDisk.Load(), "Nonarchivable test storage retains startup evidence.");
         }
 
         [UnityTest]
         public IEnumerator ActualCaptureStartupRecoveryKeepsCauseAndStopUncertaintyVisible()
         {
             wire.Inner.FailStart = true; wire.Inner.DropOperation = "sniffer.stop";
+            // Startup must first observe a stopped detector. Only the failed
+            // start leaves an uncertain launch that requires independent stop.
+            wire.Intercept = request => {
+                if (request.Operation == "sniffer.start") wire.Inner.StatusOverride = "launching";
+                return null;
+            };
             Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Recovery);
             Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
             Assert.IsTrue(coordinator.CaptureSession.CaptureStartFailed);
             var screen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
-            StringAssert.Contains("Capture startup failed before any study actions began.", screen.Element("body").Text.text);
+            StringAssert.Contains("No study actions began.", screen.Element("body").Text.text);
             StringAssert.Contains("CAPTURE_STOP_UNCONFIRMED", screen.Element("detail").Text.text);
             Assert.IsNull(coordinator.AdaptiveStudy); Assert.IsFalse(coordinator.Nfc.ReaderEnabled);
-            coordinator.ResumeCaptureSynchronization(); yield return AwaitPhase(CapturePhase.Aborted);
-            Assert.AreEqual("Capture could not start", presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete).Element("title").Text.text);
+            coordinator.ResumeCaptureSynchronization(); yield return AwaitPhase(CapturePhase.Recovery);
+            Assert.IsTrue(coordinator.CaptureSession.InterruptedCaptureStopped);
+            Assert.AreEqual("Experiment interrupted", screen.Element("title").Text.text);
+            Assert.AreEqual("CAPTURE_START_FAILED", coordinator.CaptureSession.Interruption.original.code);
+            Assert.AreEqual(0, Count("multiroom.session.abort")); Assert.AreEqual(0, Count("multiroom.session.upload_action"));
             Assert.AreEqual(1, Count("sniffer.start"));
         }
 
@@ -510,7 +520,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
             public bool Available => true;
             public bool Enabled => true;
             public string Operation;
-            public bool StartUidReader(string operation) { Operation = operation; return true; }
+            public bool FailStart;
+            public bool StartUidReader(string operation) { Operation = operation; return !FailStart; }
             public void StopUidReader() { }
         }
         private static JObject StudyInfo()

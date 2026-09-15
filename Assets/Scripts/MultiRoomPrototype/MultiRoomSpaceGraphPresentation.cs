@@ -50,6 +50,8 @@ namespace CamDetect.MultiRoomPrototype
         private void BindSpaceGraph()
         {
             if (Graph == null) return;
+            if (coordinator.ShowingInterruptedExperiment)
+            { Graph.gameObject.SetActive(false); graphPlacement = null; return; }
             // Also covers actual-scene tests switching the stage after serialized startup.
             if (coordinator.IsNfcAnalyzedStudy && !illustrativeGraphsHidden)
             {

@@ -7,6 +7,25 @@ namespace CamDetect.MultiRoomPrototype.Tests
     public sealed class MultiRoomPrototypeStateTests
     {
         [Test]
+        public void FreshExperimentClearsOldRunCountersWithoutChangingReviewedLayoutOrRegistration()
+        {
+            var state = new MultiRoomPrototypeState(); state.ConfigureSpaces(2);
+            state.Areas[0].IsRoi = true; state.Areas[1].IsTransit = true;
+            state.Areas[0].IsRegistered = true; state.Areas[0].TagId = "test-registration";
+            state.Connections[0].DoorOrOpenBoundary = true;
+            Assert.IsTrue(state.TryBuildGroups(out _));
+            state.StartSession(); state.SetDeviceValidationProgress("space_01", 4, 3, PrototypeScreen.ActionActive);
+            state.ReportMistake();
+            Assert.Greater(state.MistakeCount, 0);
+            state.ResetArchivedExperimentProgress();
+            Assert.AreEqual(0, state.MistakeCount); Assert.AreEqual(0, state.CompletedActionCount);
+            Assert.AreEqual(1, state.CurrentRepetition); Assert.IsFalse(state.ActionActive); Assert.IsFalse(state.SessionStarted);
+            Assert.IsTrue(state.Areas[0].IsRegistered); Assert.AreEqual("test-registration", state.Areas[0].TagId);
+            Assert.IsTrue(state.Areas[0].IsRoi); Assert.IsTrue(state.Areas[1].IsTransit);
+            Assert.IsTrue(state.Connections[0].DoorOrOpenBoundary); Assert.AreEqual(1, state.Areas[0].Group);
+        }
+
+        [Test]
         public void ConfigureSpacesOneCreatesOneUnregisteredDefault()
         {
             var state = new MultiRoomPrototypeState();

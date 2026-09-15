@@ -25,7 +25,7 @@ namespace CamDetect.MultiRoomPrototype
         public bool CaptureCheckpointsSupported => (productionConnectionService as IMultiRoomPreflightDiagnostics)?.Evidence.CheckpointsSupported == true;
         public bool CaptureWithoutAnalysisSupported => (productionConnectionService as IMultiRoomPreflightDiagnostics)?.Evidence.CaptureWithoutAnalysisSupported == true;
         public bool CaptureOnly => (productionConnectionService as IMultiRoomPreflightDiagnostics)?.Evidence.CaptureOnly == true;
-        public bool CanStartCapture => IsNfcCaptureValidation && CanStartNfcTest && CaptureV2Supported && CaptureCheckpointsSupported && CaptureWithoutAnalysisSupported && CaptureOnly && !state.ActionActive && CaptureSession != null && !CaptureSession.HasRecovery;
+        public bool CanStartCapture => IsNfcCaptureValidation && CanStartNfcTest && CaptureV2Supported && CaptureCheckpointsSupported && CaptureWithoutAnalysisSupported && CaptureOnly && !state.ActionActive && CaptureSession != null && !CaptureSession.HasRecovery && !CaptureSession.Interrupted;
         public string DetectedNfcSpaceId => IsNfcCaptureValidation && state.Screen == PrototypeScreen.WrongTag ? captureDetectedSpace : nfc?.Machine.DetectedId;
 
         public void ConfigureCaptureValidation(MonoBehaviour service, int repetitions = MultiRoomProductionStudySchedule.DefaultActionsPerTarget)
@@ -40,12 +40,13 @@ namespace CamDetect.MultiRoomPrototype
         {
             if (!UsesCaptureSession) return;
             if (captureSession != null)
-            { captureSession.Changed -= HandleCaptureState; captureSession.StudyAnalysisReceived -= HandleStudyAnalysis; }
+            { captureSession.Changed -= HandleCaptureState; captureSession.StudyAnalysisReceived -= HandleStudyAnalysis; captureSession.CheckpointDeferred -= HandleStudyCheckpointDeferred; }
             if (!(sessionService is IMultiRoomCaptureSessionService service)) { configurationError = "Missing production capture session service."; return; }
             captureSession = service.Session;
             captureSession.Changed += HandleCaptureState;
             if (IsNfcAnalyzedStudy) BindAnalyzedCapture();
-            if (captureSession.HasRecovery) state.Screen = PrototypeScreen.Readiness;
+            if (captureSession.Interrupted) HandleInterruptedCaptureState();
+            else if (captureSession.HasRecovery) state.Screen = PrototypeScreen.Readiness;
         }
         private bool StartCaptureValidation(out string error)
         {
@@ -64,6 +65,7 @@ namespace CamDetect.MultiRoomPrototype
         }
         private void HandleCaptureState()
         {
+            if (captureSession?.Interrupted == true) { HandleInterruptedCaptureState(); return; }
             if (IsNfcAnalyzedStudy) { HandleAnalyzedCaptureState(); return; }
             if (!IsNfcCaptureValidation) return;
             if (captureSession.IsActive && checkpointAdvancePending && captureSession.CheckpointPending)
@@ -92,12 +94,15 @@ namespace CamDetect.MultiRoomPrototype
             CaptureContext();
         }
         private void CaptureContext()
-        { captureSession?.SetContext(state.CurrentRound, state.CurrentRepetition, deviceAction + 1, state.MistakeCount, state.ActiveArea?.Id, nfc?.Machine.DetectedId); }
+        {
+            captureSession?.SetContext(state.CurrentRound, state.CurrentRepetition, deviceAction + 1, state.MistakeCount, state.ActiveArea?.Id, nfc?.Machine.DetectedId);
+            UpdateInterruptionSchedulerSnapshot();
+        }
         private bool HandleCaptureNfc(string result)
         {
             // Stale action callbacks during startup, checkpoint waits, or cleanup
             // must never fall through into the local device-validation completion path.
-            if (!deviceRunning || captureSession == null) return result == "action_started" || result == "action_finished";
+            if (!deviceRunning || captureSession == null || captureSession.Interrupted) return result == "action_started" || result == "action_finished";
             CaptureContext();
             if (result == "action_started")
             {
@@ -151,15 +156,19 @@ namespace CamDetect.MultiRoomPrototype
         private void StopCaptureValidation()
         {
             if (captureSession == null) return;
+            if (captureSession.Interrupted) { RetryInterruptedExperimentPreservation(); return; }
             if (captureSession.IsActive)
             { CaptureContext(); CancelNfcOperation(); deviceRunning = false; state.ActionActive = false; captureSession.Finish(true); }
             else if (captureSession.Phase == CapturePhase.Recovery) captureSession.Recover(true);
         }
         public void StopCaptureSafely() { captureSession?.StopCaptureSafely(); RefreshPresentation(); }
-        public void ResumeCaptureSynchronization() { captureSession?.Recover(false); RefreshPresentation(); }
-        public void AbortCaptureRecovery() { captureSession?.Recover(true); RefreshPresentation(); }
+        public void ResumeCaptureSynchronization()
+        { if (captureSession?.Interrupted == true) RetryInterruptedExperimentPreservation(); else captureSession?.Recover(false); RefreshPresentation(); }
+        public void AbortCaptureRecovery()
+        { if (captureSession?.Interrupted == true) RetryInterruptedExperimentPreservation(); else captureSession?.Recover(true); RefreshPresentation(); }
         public void KeepUnfinishedExperimentAndStartNew()
         {
+            if (captureSession?.Interrupted == true) { StartNewExperimentAfterInterruption(); return; }
             captureSession?.TryKeepUnfinishedAndStartNew(() =>
             {
                 CancelNfcOperation(); deviceRunning = false; state.ActionActive = false;
@@ -173,6 +182,7 @@ namespace CamDetect.MultiRoomPrototype
         }
         private bool AllowCaptureNavigation(PrototypeScreen destination)
         {
+            if (captureSession?.Interrupted == true) return false;
             if (destination == PrototypeScreen.Complete && string.IsNullOrWhiteSpace(captureSession?.ServerSessionId))
             {
                 configurationError = "Capture completion requires a server session. Return to readiness and retry.";

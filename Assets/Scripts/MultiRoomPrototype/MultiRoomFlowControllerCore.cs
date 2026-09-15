@@ -99,7 +99,7 @@ namespace CamDetect.MultiRoomPrototype
 
         private void OnDisable()
         {
-            if (initialized) { AbortNfc("action_reset"); nfc?.Dispose(); }
+            if (initialized) { AbortNfc(UsesCaptureSession ? "coordinator_disabled" : "action_reset"); nfc?.Dispose(); }
             if (initialized && preflightRunning)
             {
                 InvalidateActivePreflight(true);
@@ -122,7 +122,12 @@ namespace CamDetect.MultiRoomPrototype
         protected virtual void OnDestroy()
         {
             presentation?.Dispose();
-            if (CaptureSession != null) CaptureSession.Changed -= HandleCaptureState;
+            if (CaptureSession != null)
+            {
+                CaptureSession.Changed -= HandleCaptureState;
+                CaptureSession.StudyAnalysisReceived -= HandleStudyAnalysis;
+                CaptureSession.CheckpointDeferred -= HandleStudyCheckpointDeferred;
+            }
             if (nfc != null) { nfc.Changed -= HandleNfc; nfc.Dispose(); }
             if (!initialized)
                 return;
@@ -377,7 +382,7 @@ namespace CamDetect.MultiRoomPrototype
         public void ResetStudyState()
         {
             EnsureInitialized();
-            if (UsesCaptureSession && CaptureSession?.HasRecovery == true) return;
+            if (UsesCaptureSession && (CaptureSession?.HasRecovery == true || CaptureSession?.Interrupted == true)) return;
             if (preflightRunning)
                 InvalidateActivePreflight(false);
             state.Reset();
@@ -510,11 +515,14 @@ namespace CamDetect.MultiRoomPrototype
             if (latestPreflight.State != MultiRoomPreflightState.Checking)
                 PreflightLog(preflightGeneration, latestPreflight.State == MultiRoomPreflightState.TimedOut ? "timed_out" : latestPreflight.State.ToString().ToLowerInvariant());
             state.ConnectionChecked = latestPreflight.CanContinue;
+            if (latestPreflight.CanContinue && CaptureSession?.Interrupted == true &&
+                CaptureSession.Phase != CapturePhase.Archived && !CaptureSession.SafetyCleanupPending)
+                CaptureSession.RetryInterruptedPreservation();
             if (UsesProductionNfc && !latestPreflight.CanContinue && latestPreflight.State != MultiRoomPreflightState.Checking)
             {
                 if (interruptCapture) AbortNfc("connection_lost");
                 if (state.Screen != PrototypeScreen.Welcome && state.Screen != PrototypeScreen.Method)
-                    state.Screen = UsesCaptureSession && CaptureSession?.HasRecovery == true ? PrototypeScreen.Readiness : PrototypeScreen.Connection;
+                    state.Screen = UsesCaptureSession && (CaptureSession?.HasRecovery == true || CaptureSession?.Interrupted == true) ? PrototypeScreen.Readiness : PrototypeScreen.Connection;
             }
             PreflightChanged?.Invoke(latestPreflight);
         }

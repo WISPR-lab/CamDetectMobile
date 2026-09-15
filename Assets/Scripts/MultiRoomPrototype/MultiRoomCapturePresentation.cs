@@ -8,6 +8,7 @@ namespace CamDetect.MultiRoomPrototype
     {
         private void BindCaptureView()
         {
+            if (coordinator.ShowingInterruptedExperiment) { BindInterruptedExperimentView(); return; }
             var capture = coordinator.CaptureSession;
             var phase = capture?.Phase ?? CapturePhase.Failed;
             header.BadgeText.text = capture?.IsActive == true ? "CAPTURING · NFC" : "NFC CAPTURE VALIDATION";

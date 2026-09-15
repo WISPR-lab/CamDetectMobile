@@ -349,7 +349,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(50, (int)published["device_count"]);
             Assert.IsTrue((bool)published["devices_truncated"]); Assert.IsTrue((bool)published["resolved"]);
         }
-        [Test] public void DurableAnalysisRequestRequiresStudyProfileAndReplaysExactlyAfterLostAck()
+        [Test] public void DurableAnalysisRequestRequiresStudyProfileAndIsPreservedWithoutReplayAfterLostAck()
         {
             var context = FourActionsAndTail(); wire.DropOperation = "multiroom.session.analyze"; QueueCheckpoint(context); Pump();
             Assert.AreEqual(CapturePhase.Recovery, session.Phase);
@@ -361,9 +361,10 @@ namespace CamDetect.MultiRoomPrototype.Tests
             session = NewSession(); Pump(); Assert.AreEqual(CapturePhase.Recovery, session.Phase);
             Assert.IsTrue(session.Recover(false)); Pump();
             var replay = wire.Requests.Where(r => r.Operation == "multiroom.session.analyze").ToArray();
-            Assert.AreEqual(2, replay.Length); Assert.AreEqual(replay[0].Id, replay[1].Id); Assert.AreEqual(replay[0].Json, replay[1].Json);
+            Assert.AreEqual(1, replay.Length); Assert.AreEqual(original.Id, replay[0].Id);
+            Assert.AreEqual(original.Json, disk.Load().pending.Single(p => p.id == original.Id).json);
             Assert.AreEqual(1, wire.Analyses.Count); Assert.AreEqual(1, wire.Capture.Checkpoints.Count);
-            Assert.AreEqual(CapturePhase.Aborted, session.Phase, session.ErrorCode); Assert.IsFalse(wire.Capture.Running);
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase, session.ErrorCode); Assert.IsTrue(session.Interrupted); Assert.IsFalse(wire.Capture.Running);
         }
         [Test] public void AnalysisRecoveryDoesNotReplayOntoCaptureOnlyGateway()
         {

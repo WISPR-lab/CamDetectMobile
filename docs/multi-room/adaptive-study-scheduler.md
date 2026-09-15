@@ -6,6 +6,11 @@ capture/checkpoint APK retains its bounded smoke schedule. Neither the scheduler
 nor these changes instantiate or modify the one-room `TimerManager`.
 See [the code-referenced legacy timing table](adaptive-study-timing.md).
 
+Unexpected interruption follows [local interruption policy 1](interruption-policy.md):
+independent safe stop, preserved evidence and a permanently inactive archive.
+It never initiates old-session synchronization or analysis. Healthy checkpoint
+availability retries and normal successful completion retain their existing rules.
+
 ## Independent identities and ordering
 
 The graph assigns the round. Inside each round the scheduler orders active ROIs
@@ -216,6 +221,12 @@ stop, remaining-upload, status and finalization barriers. Scheduler completion
 requires the latest relevant scoped terminal results or the explicitly recorded
 deferred fallback; stale/superseded background analyses do not become an unbounded
 final recording wait.
+
+### Historical recovery behavior before local interruption policy 1
+
+The following paragraph records the earlier implementation. Its replay-first
+recovery instructions are superseded by [terminal interruption preservation](interruption-policy.md)
+and must not be used to resume an interrupted study. Historical records are unchanged.
 
 If required checkpoint data is still deferred when the study ends, capture stops
 safely after its bounded retry opportunity, remaining samples/events are flushed,

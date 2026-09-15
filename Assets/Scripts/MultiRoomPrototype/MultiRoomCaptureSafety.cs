@@ -12,7 +12,7 @@ namespace CamDetect.MultiRoomPrototype
         private double safetyDeadline, nextHealthCheck;
         public bool SafetyCleanupPending => safetyBusy;
         public bool SafetyCaptureStopped { get; private set; }
-        public bool CanStopSafely => loadFailed && !safetyBusy;
+        public bool CanStopSafely => (loadFailed || Interrupted) && !safetyBusy && Phase != CapturePhase.Archiving && Phase != CapturePhase.Archived;
         public string SafetyRecoveryMessage => SafetyCaptureStopped
             ? metadataUnreadable ? "Capture stopped; session recovery metadata is unreadable." : "Capture stopped; interrupted experiment data retained."
             : "Capture stop is unconfirmed. Recovery evidence is retained.";
@@ -31,15 +31,14 @@ namespace CamDetect.MultiRoomPrototype
             bool clockJump = Math.Abs(utc() - record.client_t0_unix_ms - (clock() - recordingStart) * 1000) > 50;
             if (!clockJump && clock() < recordingStart + Vectors.Samples.Count + 1) return true;
             // Do not let the recorder append a late observation with a compressed index.
-            Vectors.StopWithoutSampling(); CollectSamples();
-            record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc();
-            ObserveCore("action_reset", clockJump ? "clock_discontinuity" : "sampling_gap"); QueueAll(); Save();
-            ErrorCode = clockJump ? "CLOCK_DISCONTINUITY_ABORTED" : "SAMPLING_GAP_ABORTED"; BeginSafeStop(false);
+            LatchInterruption(Failure(clockJump ? "CLOCK_DISCONTINUITY_ABORTED" : "SAMPLING_GAP_ABORTED",
+                clockJump ? "clock_discontinuity" : "sampling_gap"));
             return false;
         }
 
         public void StopCaptureSafely()
         {
+            if (Interrupted) { RetryInterruptedPreservation(); return; }
             if (CanStopSafely) BeginSafeStop(true);
         }
 
@@ -47,7 +46,7 @@ namespace CamDetect.MultiRoomPrototype
         {
             if (safetyBusy) return;
             generation++; inFlight = null; checkpointInFlight = null; transport.Cancel();
-            safetyBusy = true; safetyResumeSynchronization = resumeSynchronization;
+            safetyBusy = true; safetyResumeSynchronization = resumeSynchronization && !Interrupted;
             SafetyCaptureStopped = false; ++safetyGeneration;
             Vectors.StopWithoutSampling(); SetPhase(CapturePhase.StoppingCapture);
             if (verifyIdentity)
@@ -88,13 +87,13 @@ namespace CamDetect.MultiRoomPrototype
         private void CaptureEndedUnexpectedly()
         {
             if (record == null || record.terminal_sent || loadFailed) return;
-            record.terminal_intent = "aborted"; record.abort_reason = "capture_error"; record.terminal_unix_ms = utc();
-            ErrorCode = CaptureStartFailed ? "CAPTURE_START_FAILED" : "CAPTURE_BACKEND_FAILED";
+            LatchInterruption(Failure(CaptureStartFailed ? "CAPTURE_START_FAILED" : "CAPTURE_BACKEND_FAILED", "Capture backend ended unexpectedly"));
         }
         private void SafetyStopped()
         {
             safetyBusy = false; SafetyCaptureStopped = true; stopConfirmed = true;
             if (record != null) record.capture_may_be_running = false;
+            if (Interrupted) { InterruptedStopVerified(); return; }
             if (loadFailed) { SetPhase(CapturePhase.Recovery); return; }
             ObserveCore("capture_stopped"); Save();
             SetPhase(safetyResumeSynchronization ? CapturePhase.Synchronizing : CapturePhase.Recovery);
@@ -102,7 +101,9 @@ namespace CamDetect.MultiRoomPrototype
         private void SafetyFailed()
         {
             safetyBusy = false; ++safetyGeneration;
-            ErrorCode = "CAPTURE_STOP_UNCONFIRMED"; SetPhase(CapturePhase.Recovery);
+            if (Interrupted) { AddInterruptionSecondary("CAPTURE_STOP_UNCONFIRMED"); TryPersistInterruption(); }
+            else ErrorCode = "CAPTURE_STOP_UNCONFIRMED";
+            SetPhase(CapturePhase.Recovery);
         }
         private void SafetySend(string operation, Action<JObject> completed)
         {

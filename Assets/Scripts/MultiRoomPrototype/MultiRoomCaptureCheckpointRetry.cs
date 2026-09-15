@@ -53,7 +53,7 @@ namespace CamDetect.MultiRoomPrototype
 
         private void TickCheckpointIntents()
         {
-            if (record == null || (!IsActive && Phase != CapturePhase.Synchronizing)) return;
+            if (Interrupted || record == null || (!IsActive && Phase != CapturePhase.Synchronizing)) return;
             // Only a proven NOT_READY reply enables budget-based deferral.
             // Expire other intents even while one checkpoint occupies the lane.
             foreach (var intent in record.checkpoint_intents.Where(x => x.state == "backoff" && x.diagnostics != null && utc() >= x.retry_deadline_unix_ms).ToArray())
@@ -64,7 +64,8 @@ namespace CamDetect.MultiRoomPrototype
                 if (active.state == "in_flight" && active.diagnostics != null && utc() >= active.retry_deadline_unix_ms) DeferCheckpoint(active);
                 // Keep correlation for this one uncertain build. Deferring does
                 // not create a concurrent retry, and Stop still cancels it.
-                if (checkpointInFlight != null && clock() >= checkpointRequestDeadline) Interrupt("connection_lost");
+                if (checkpointInFlight != null && clock() >= checkpointRequestDeadline)
+                    LatchInterruption(Failure("CONNECTION_LOST_CAPTURE_UNCONFIRMED", "Checkpoint acknowledgement timed out", checkpointInFlight));
                 return;
             }
             // Only the proven retryable response enables this budget path. A
@@ -102,6 +103,7 @@ namespace CamDetect.MultiRoomPrototype
 
         private bool HandleCheckpointNotReady(CaptureWireRequest request, string json)
         {
+            if (Interrupted) return false;
             var intent = record?.checkpoint_intents.SingleOrDefault(x => x.request.id == request.Id);
             if (intent == null || !MultiRoomProtocolV2Responses.TryParseCheckpointNotReady(json, request.Operation, request.Id, out JObject evidence)) return false;
             var sent = JObject.Parse(request.Json)["body"];

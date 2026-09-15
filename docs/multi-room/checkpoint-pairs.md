@@ -50,10 +50,12 @@ All currently collected rows and relevant events enter the durable FIFO before
 the checkpoint. A matching, validated upload/event acknowledgement removes each
 preceding item; merely sending it or storing it remotely without acknowledgement
 does not release the checkpoint. Pending checkpoint JSON and IDs are retained
-unchanged across recovery. Normal retries replay that exact request. Explicit
-abort may discard derived checkpoint requests while still synchronizing actions
-and events. A process restart during the final sampling delay aborts recovery
-instead of inventing the lost tail or finalizing without its checkpoint.
+unchanged. Normal healthy retries use that exact request. Under
+[local interruption policy 1](interruption-policy.md), unexpected interruption
+and process restart retain pending requests outside active replay, safely stop
+capture and archive the evidence. They never invent a lost observation tail or
+finalize without the required checkpoint. Earlier instructions to synchronize
+actions/events or replay checkpoints after interruption are historical.
 
 ## One calibrated timeline
 

@@ -10,6 +10,7 @@ namespace CamDetect.MultiRoomPrototype
         // Presentation snapshots are populated only after wire scope validation and
         // scheduler acceptance. Stopping retains them; a new experiment clears them.
         private readonly Dictionary<string, string> studyResultSummaries = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, JObject> scopedStudyResults = new(StringComparer.Ordinal);
         public string StudyResultTitle { get; private set; }
         public string LatestStudyResultSummary { get; private set; }
         public string StudyResultNextStep { get; private set; }
@@ -17,11 +18,13 @@ namespace CamDetect.MultiRoomPrototype
 
         private void ClearStudyResults()
         {
-            studyResultSummaries.Clear(); StudyResultTitle = LatestStudyResultSummary = StudyResultNextStep = null;
+            studyResultSummaries.Clear(); scopedStudyResults.Clear(); StudyResultTitle = LatestStudyResultSummary = StudyResultNextStep = null;
         }
 
         private void RememberStudyResult(AdaptiveStudyResult result, JObject source)
         {
+            scopedStudyResults[result.SpaceId] = (JObject)source.DeepClone();
+            UpdateInterruptionSchedulerSnapshot();
             string name = PlainStudyText(state.FindArea(result.SpaceId)?.Name ?? result.SpaceId);
             bool valid = result.Succeeded && result.Quality == "valid" && result.ObservedDeviceCount > 0;
             StudyResultTitle = valid ? result.TbdCount > 0 ? "Phase results: TBD devices remain" : "Phase results: target resolved" : "Phase results need attention";

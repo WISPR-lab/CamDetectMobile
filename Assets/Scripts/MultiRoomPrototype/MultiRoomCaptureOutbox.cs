@@ -75,6 +75,9 @@ namespace CamDetect.MultiRoomPrototype
     }
     [Serializable] public sealed class CaptureArchiveMetadata
     {
+        public int interruption_policy_version;
+        public int pending_request_count, checkpoint_intent_count, buffered_sample_count, buffered_event_count;
+        public string pending_payload_sha256, checkpoint_intents_sha256;
         public long archived_unix_ms;
         public string failure_reason, error_code;
         public JObject capture_source_receipt;
@@ -111,7 +114,7 @@ namespace CamDetect.MultiRoomPrototype
         public int outbox_version = 1, schema_version = 2;
         public string build_id, client_session_id, server_session_id, channel_map_hash, capture_id;
         public CreateManifest manifest;
-        public bool capture_started, capture_may_be_running, terminal_sent, checkpoint_tail_pending, checkpoint_completion_deferred;
+        public bool capture_started, capture_start_attempted, capture_may_be_running, terminal_sent, checkpoint_tail_pending, checkpoint_completion_deferred;
         public long client_t0_unix_ms, sniffer_t0_unix_ms, next_event_sequence = 1, last_acknowledged_sequence;
         public int next_sample_index, completed_actions, retries, wrong_tags, unknown_tags;
         public int next_checkpoint_index = 1;
@@ -120,6 +123,8 @@ namespace CamDetect.MultiRoomPrototype
         public CheckpointClockSync clock_observation;
         public JObject clock_diagnostics;
         public CaptureArchiveMetadata archive;
+        public CaptureInterruptionRecord interruption;
+        public List<CaptureHistoricalRequest> submitted_requests = new();
         public int round_index = 1, repetition_index = 1, action_index = 1, retry_index;
         public string terminal_intent, abort_reason;
         public long terminal_unix_ms;
@@ -130,7 +135,7 @@ namespace CamDetect.MultiRoomPrototype
         public List<JObject> pending_analyses = new();
         public List<CaptureCheckpointIntent> checkpoint_intents = new();
     }
-    public sealed class AtomicCaptureOutbox : IArchivableCaptureOutbox
+    public sealed class AtomicCaptureOutbox : IArchivableCaptureOutbox, ICaptureInterruptionJournal
     {
         public const int MaximumBytes = 8 * 1024 * 1024;
         public const int MaximumPendingRequests = 128;
@@ -167,20 +172,48 @@ namespace CamDetect.MultiRoomPrototype
                 (bool?)receipt["ownership_verified"] != true || (string)receipt["session_id"] != record.server_session_id ||
                 (long?)receipt["sniffer_t0_unix_ms"] != record.sniffer_t0_unix_ms))
                 throw new InvalidDataException("CAPTURE_ARCHIVE_SOURCE_UNCONFIRMED");
+            if (record.archive.interruption_policy_version == MultiRoomCaptureSession.InterruptionPolicyVersion &&
+                (record.archive.pending_request_count != record.pending.Count || record.archive.checkpoint_intent_count != record.checkpoint_intents.Count ||
+                 record.archive.pending_payload_sha256 != MultiRoomCaptureProtocol.Hash(JsonConvert.SerializeObject(record.pending)) ||
+                 record.archive.checkpoint_intents_sha256 != MultiRoomCaptureProtocol.Hash(JsonConvert.SerializeObject(record.checkpoint_intents))))
+                throw new InvalidDataException("CAPTURE_ARCHIVE_PAYLOAD_IDENTITY");
+            string archivedPath = path + ".archive-" + MultiRoomCaptureProtocol.Hash(record.client_session_id).Substring(0, 16) + "-" + Guid.NewGuid().ToString("N") + ".json";
+            if (record.interruption != null)
+            { record.interruption.archived = true; record.interruption.archive_path = archivedPath; }
             // Commit the complete original outbox before the same-directory rename.
             // A crash leaves either the recoverable active file or its intact archive.
             Save(record);
-            string archivedPath = path + ".archive-" + MultiRoomCaptureProtocol.Hash(record.client_session_id).Substring(0, 16) + "-" + Guid.NewGuid().ToString("N") + ".json";
             File.Move(path, archivedPath);
             return archivedPath;
         }
+        public void SaveInterruptedHistory(string archivePath, CaptureInterruptionRecord interruption)
+        {
+            string full = Path.GetFullPath(archivePath ?? "");
+            if (Path.GetDirectoryName(full) != Path.GetDirectoryName(path) ||
+                !Path.GetFileName(full).StartsWith(Path.GetFileName(path) + ".archive-", StringComparison.Ordinal) ||
+                !File.Exists(full) || interruption == null || !interruption.archived)
+                throw new InvalidDataException("INTERRUPTION_ARCHIVE_IDENTITY");
+            string journal = full + ".interruption.json", temporary = journal + ".tmp";
+            byte[] bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(interruption));
+            if (bytes.Length > MaximumBytes) throw new InvalidDataException("INTERRUPTION_HISTORY_BOUND");
+            using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            { stream.Write(bytes, 0, bytes.Length); stream.Flush(true); }
+            if (File.Exists(journal)) File.Replace(temporary, journal, null); else File.Move(temporary, journal);
+        }
         public string[] ArchivedPaths() => Directory.Exists(Path.GetDirectoryName(path))
-            ? Directory.GetFiles(Path.GetDirectoryName(path), Path.GetFileName(path) + ".archive-*.json").OrderBy(p => p, StringComparer.Ordinal).ToArray()
+            ? Directory.GetFiles(Path.GetDirectoryName(path), Path.GetFileName(path) + ".archive-*.json")
+                .Where(p => !p.EndsWith(".interruption.json", StringComparison.Ordinal)).OrderBy(p => p, StringComparer.Ordinal).ToArray()
             : Array.Empty<string>();
         private static void Validate(CaptureRecoveryRecord r)
         {
             if (r == null || r.outbox_version != 1 || r.schema_version != 2 || r.manifest == null || r.pending == null || r.samples == null || r.events == null || r.receipts == null)
                 throw new InvalidDataException("CAPTURE_OUTBOX_SCHEMA");
+            if (r.interruption != null && (r.interruption.interruption_policy_version != MultiRoomCaptureSession.InterruptionPolicyVersion ||
+                r.interruption.original == null || r.interruption.secondary == null || r.interruption.secondary.Count > 16 ||
+                r.interruption.submitted_requests == null || r.interruption.submitted_requests.Count > 128))
+                throw new InvalidDataException("INTERRUPTION_RECORD_SCHEMA");
+            if (r.submitted_requests == null || r.submitted_requests.Count > 64)
+                throw new InvalidDataException("CAPTURE_SUBMITTED_REQUEST_BOUND");
             var manifest = MultiRoomProtocolV2Validation.ValidateBody("multiroom.session.create", JObject.FromObject(r.manifest));
             if (r.client_session_id != r.manifest.client_session_id || r.channel_map_hash != MultiRoomProtocolV2Validation.ChannelMapHash((JArray)manifest["channel_map"]))
                 throw new InvalidDataException("CAPTURE_OUTBOX_MAP");

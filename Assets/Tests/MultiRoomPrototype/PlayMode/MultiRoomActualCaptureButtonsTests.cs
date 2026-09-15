@@ -141,9 +141,11 @@ namespace CamDetect.MultiRoomPrototype.Tests
             typeof(MultiRoomFlowControllerCore).GetMethod("OnApplicationPause", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(coordinator, new object[] { true });
             Assert.IsFalse(coordinator.CanContinueFromConnection); Assert.IsTrue(coordinator.CaptureSession.SafetyCleanupPending);
             CollectionAssert.AreEqual(new[] { 0, 0 }, coordinator.Vectors.Vector); Assert.AreEqual(0, coordinator.DeviceCompletedActions);
-            captureWire.FlushCleanup(); yield return AwaitCapture(CapturePhase.Aborted);
+            captureWire.FlushCleanup(); yield return AwaitCapture(CapturePhase.Recovery);
             Assert.AreEqual(1, captureWire.Requests.Count(r => r.Operation == "sniffer.stop"));
             Assert.IsFalse(captureWire.Running); Assert.AreEqual(0, coordinator.DeviceCompletedActions);
+            Assert.IsTrue(coordinator.CaptureSession.Interrupted); Assert.IsNotNull(captureDisk.Load());
+            Assert.IsFalse(captureWire.Requests.Any(r => r.Operation == "multiroom.session.abort" || r.Operation == "multiroom.session.finalize"));
         }
         private IEnumerator AwaitNextCaptureAction()
         {
@@ -162,17 +164,20 @@ namespace CamDetect.MultiRoomPrototype.Tests
             StringAssert.Contains("CAPTURE_ONLY_REQUIRED", coordinator.LatestPreflight.DiagnosticMessage);
             Assert.IsFalse(captureWire.Requests.Any(r => r.Operation.EndsWith("create")));
         }
-        [UnityTest] public IEnumerator CorruptCaptureOutboxExposesWorkingEmergencyStopButton()
+        [UnityTest] public IEnumerator CorruptCaptureOutboxAutomaticallyStopsAndPreservesUnreadableEvidence()
         {
-            yield return PrepareCapture(); captureDisk.Json = "{corrupt recovery"; captureWire.Running = true;
+            yield return PrepareCapture(); captureDisk.Json = "{corrupt recovery"; captureWire.Running = true; captureWire.DeferCleanup = true;
             var provider = coordinator.ProductionSessionService;
             Invoke(provider, "ConfigureHardwareForTests", captureWire, captureDisk,
                 (Func<double>)(() => Time.realtimeSinceStartupAsDouble), (Func<long>)(() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
             coordinator.ConfigureCaptureValidation(provider); coordinator.RefreshPresentation(); yield return null;
-            Assert.AreEqual("Stop capture safely", presenter.Footer.PrimaryLabel.text); Click(presenter.Footer.PrimaryButton); yield return null;
+            Assert.IsTrue(coordinator.CaptureSession.SafetyCleanupPending); Assert.IsFalse(presenter.Footer.PrimaryButton.interactable);
+            captureWire.FlushCleanup(); yield return AwaitCapture(CapturePhase.Recovery);
             Assert.IsTrue(coordinator.CaptureSession.SafetyCaptureStopped); Assert.IsFalse(captureWire.Running);
             Assert.AreEqual("{corrupt recovery", captureDisk.Json);
-            StringAssert.Contains("Capture stopped; session recovery metadata is unreadable.", VisibleText());
+            StringAssert.Contains("OUTBOX_UNREADABLE", VisibleText());
+            StringAssert.Contains("Evidence preservation is incomplete", VisibleText());
+            Assert.IsFalse(coordinator.CanStartNewAfterInterruption);
             Assert.IsFalse(captureWire.Requests.Any(r => r.Operation.StartsWith("multiroom.session.")));
         }
         [UnityTest] public IEnumerator CaptureDisconnectZerosAndShowsRecoveryWithoutAdvancing()
@@ -182,9 +187,11 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(CapturePhase.Recovery, coordinator.CaptureSession.Phase);
             Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
             CollectionAssert.AreEqual(new[] { 0, 0 }, coordinator.Vectors.Vector); Assert.AreEqual(0, coordinator.DeviceCompletedActions);
-            Assert.IsNotNull(captureDisk.Json); Assert.IsTrue(coordinator.CaptureSession.CaptureMayBeRunning);
-            coordinator.ResumeCaptureSynchronization(); yield return AwaitCapture(CapturePhase.Aborted);
-            Assert.IsFalse(captureWire.Running); Assert.IsNull(captureDisk.Json);
+            Assert.IsNotNull(captureDisk.Json); Assert.IsTrue(coordinator.CaptureSession.InterruptedCaptureStopped);
+            int dataRequests = captureWire.Requests.Count(r => r.Operation.StartsWith("multiroom.session."));
+            coordinator.ResumeCaptureSynchronization(); yield return AwaitCapture(CapturePhase.Recovery);
+            Assert.IsFalse(captureWire.Running); Assert.IsNotNull(captureDisk.Json);
+            Assert.AreEqual(dataRequests, captureWire.Requests.Count(r => r.Operation.StartsWith("multiroom.session.")));
         }
         [UnityTest] public IEnumerator CaptureCannotCompleteWithoutCreatedServerSession()
         {
@@ -201,14 +208,15 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [UnityTest] public IEnumerator CaptureValidationStartupFailureExplainsThatNoActionsBegan()
         {
             yield return PrepareCapture(); captureWire.FailStart = true;
-            Click(presenter.Footer.PrimaryButton); yield return AwaitCapture(CapturePhase.Aborted);
+            Click(presenter.Footer.PrimaryButton); yield return AwaitCapture(CapturePhase.Recovery);
             Assert.AreEqual("CAPTURE_START_FAILED", coordinator.CaptureSession.ErrorCode);
             Assert.AreEqual(0, coordinator.DeviceCompletedActions);
             Assert.AreEqual(0, captureWire.Uploads.Count); Assert.AreEqual(0, captureWire.Checkpoints.Count);
-            StringAssert.Contains("CAPTURE START FAILED", VisibleText());
+            StringAssert.Contains("CAPTURE_START_FAILED", VisibleText());
             StringAssert.Contains("Capture could not start", VisibleText());
             StringAssert.Contains("No study actions began.", VisibleText());
-            AssertNoLocalCaptureCompletionText(); Assert.IsFalse(captureWire.Running); Assert.IsNull(captureDisk.Json);
+            AssertNoLocalCaptureCompletionText(); Assert.IsFalse(captureWire.Running); Assert.IsNotNull(captureDisk.Json);
+            Assert.IsTrue(coordinator.CaptureSession.Interrupted);
         }
         [UnityTest] public IEnumerator MissingCheckpointCapabilityDisablesActualStartButton()
         {

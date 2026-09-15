@@ -105,6 +105,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
             var restored = scene.GetRootGameObjects()[0].AddComponent<MultiRoomBuildIdentity>();
             JsonUtility.FromJsonOverwrite(serialized, restored);
             Assert.IsTrue(MultiRoomAnalyzedStudyBuildProfile.Matches(MultiRoomBuildIdentity.Current));
+            Assert.AreEqual(1, MultiRoomBuildIdentity.Current.interruption_policy_version);
+            StringAssert.Contains("interruption_policy_version=1", MultiRoomBuildIdentity.Current.build_profile);
             CollectionAssert.AreEqual(new[] { 30, 60, 120, 240 }, MultiRoomBuildIdentity.Current.phase_intervals_seconds);
             MultiRoomBuildIdentity.Current.phase_intervals_seconds[0] = 34;
             Assert.AreEqual(30, MultiRoomBuildIdentity.Current.phase_intervals_seconds[0]);
@@ -128,6 +130,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [TestCase("network_units")]
         [TestCase("network_length_definition")]
         [TestCase("checkpoint_retry_version")]
+        [TestCase("interruption_policy_version")]
         [TestCase("snapshot_grace_seconds")]
         [TestCase("checkpoint_retry_budget_seconds")]
         [TestCase("build_profile")]

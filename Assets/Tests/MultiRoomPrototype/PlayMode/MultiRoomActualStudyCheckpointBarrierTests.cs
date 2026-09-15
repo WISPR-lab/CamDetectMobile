@@ -67,24 +67,25 @@ namespace CamDetect.MultiRoomPrototype.Tests
             // A queue this large also reaches the existing 120-request memory safety
             // threshold. The next capture tick must stop before draining; it must not
             // manufacture successful continuation or bypass that independent guard.
+            int submittedBeforeInterruption = wire.Inner.Requests.Count(r => r.Operation.StartsWith("multiroom.session."));
             session.Tick();
             Assert.IsFalse(session.IsActive, "Memory-bound safety must stop capture: " + session.Phase + "/" + session.ErrorCode);
             Assert.IsFalse(wire.Inner.Running, "The stopped owned capture is independent of the unsealed checkpoint barrier.");
             Assert.AreEqual(0, Count("multiroom.session.checkpoint"));
             Assert.IsFalse(coordinator.DeviceRunning);
             Assert.AreEqual(deadline, coordinator.AdaptiveStudy.Deadline);
-            // Normal synchronization retains the new immutable checkpoint intent.
-            // This frozen fake clock has not advanced its 2-second grace, so it
-            // cannot build or silently discard that intent to close the session.
+            // Unexpected interruption retains the frozen intent and all queued
+            // data locally. It does not drain the queue or restart its grace.
             for (int index = 0; index < 400 && session.Phase != CapturePhase.Recovery; index++) session.Tick();
-            Assert.That(session.Phase, Is.EqualTo(CapturePhase.Synchronizing).Or.EqualTo(CapturePhase.Recovery));
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsTrue(session.Interrupted);
             Assert.AreEqual(1, Count("sniffer.stop"));
             Assert.AreEqual(0, Count("multiroom.session.finalize"));
             Assert.IsFalse(session.SessionFinalized);
             Assert.IsNotNull(captureDisk.Load());
             Assert.AreEqual(1, captureDisk.Load().checkpoint_intents.Count);
-            Assert.GreaterOrEqual(session.EventCount, AtomicCaptureOutbox.MaximumPendingRequests,
-                "The real synthetic event backlog must survive safe-stop synchronization.");
+            Assert.GreaterOrEqual(captureDisk.Load().next_event_sequence - 1, AtomicCaptureOutbox.MaximumPendingRequests,
+                "The real synthetic event backlog survives in retained evidence without replay.");
+            Assert.AreEqual(submittedBeforeInterruption, wire.Inner.Requests.Count(r => r.Operation.StartsWith("multiroom.session.")));
             Assert.AreEqual(4, session.CompletedActions);
         }
     }

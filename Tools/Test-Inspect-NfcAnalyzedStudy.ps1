@@ -3,7 +3,7 @@
 
 Reset-Scenario
 $result = Inspect
-if ($result.local_apk_identity -cne 'verified' -or $result.stage -cne 'NfcAnalyzedStudy' -or !$result.accepted_receipt -or
+if ($result.local_apk_identity -cne 'verified' -or $result.stage -cne 'NfcAnalyzedStudy' -or $result.interruption_policy_version -ne 1 -or !$result.accepted_receipt -or
     $result.installed -or $result.runtime_boot_attested -or $result.physical_validation) {
     throw 'Local inspection must attest only accepted local metadata and never claim deployment or physical validation.'
 }
@@ -15,7 +15,7 @@ $invalid = [ordered]@{
     phase_intervals_seconds = @(30,60,120,240,300); cooldown_seconds = 30; valid_actions_per_roi = 1
     end_padding_seconds = 0; post_action_delay_seconds = 20; build_profile = 'stage=NfcDeviceValidation'
     network_metric = 'packet_count'; network_units = 'packets_per_bin'; network_length_definition = 'unknown'
-    checkpoint_retry_version = 0; snapshot_grace_seconds = 0; checkpoint_retry_budget_seconds = 0
+    checkpoint_retry_version = 0; interruption_policy_version = 0; snapshot_grace_seconds = 0; checkpoint_retry_budget_seconds = 0
 }
 foreach ($field in $invalid.Keys) {
     Reset-Scenario; $script:metadata.$field = $invalid[$field]; Save-Sidecar
@@ -25,6 +25,12 @@ foreach ($field in $invalid.Keys) {
 
 Reset-Scenario; $script:metadata.PSObject.Properties.Remove('analysis_version'); Save-Sidecar
 Expect-Failure { Inspect } 'missing analysis_version'
+Reset-Scenario; $script:metadata.PSObject.Properties.Remove('interruption_policy_version'); Save-Sidecar
+Expect-Failure { Inspect } 'missing interruption_policy_version'
+foreach ($invalidPolicy in @($true, '1')) {
+    Reset-Scenario; $script:metadata.interruption_policy_version=$invalidPolicy; Save-Sidecar
+    Expect-Failure { Inspect } 'exact adaptive timing profile'
+}
 Reset-Scenario; $script:metadata.apk_sha256 = ('0' * 64); Save-Sidecar
 Expect-Failure { Inspect } 'SHA-256'
 Reset-Scenario; $script:metadata.git_commit = 'abcdef0'; $script:identity.git_commit='abcdef0'; Save-Identity; Save-Sidecar
@@ -88,6 +94,10 @@ Reset-Scenario; $script:recipe.source_fingerprint=('3'*64); Save-Bound 'build_re
 Expect-Failure { Inspect } 'Build recipe identity'
 Reset-Scenario; $script:recipe.stage='NfcDeviceValidation'; Save-Bound 'build_recipe' $script:recipe; Save-Sidecar
 Expect-Failure { Inspect } 'recipe effective stage'
+Reset-Scenario; $script:recipe.interruption_policy_version=0; Save-Bound 'build_recipe' $script:recipe; Save-Sidecar
+Expect-Failure { Inspect } 'recipe effective interruption_policy_version'
+Reset-Scenario; $script:identity.interruption_policy_version=0; Save-Identity; Save-Sidecar
+Expect-Failure { Inspect } 'exact adaptive timing profile'
 Reset-Scenario; $script:prepared.generated_inputs[0].sha256=('3'*64); Save-Bound 'prepared_manifest' $script:prepared; Save-Sidecar
 Expect-Failure { Inspect } 'generated identity hash'
 Reset-Scenario; $script:identity.source_fingerprint=('3'*64); Save-Identity; Save-Sidecar

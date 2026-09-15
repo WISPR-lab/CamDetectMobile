@@ -16,7 +16,7 @@ $script:base = [ordered]@{
     schedule_profile = 'adaptive-30-60-120-240-v1'; phase_intervals_seconds = @(30,60,120,240)
     cooldown_seconds = 300; valid_actions_per_roi = 4; end_padding_seconds = 10; post_action_delay_seconds = 10
     network_metric = 'wifi_data_frame_bytes_v1'; network_units = 'bytes_per_bin'; network_length_definition = 'original_80211_frame_length_including_reported_fcs'
-    checkpoint_retry_version = 1; snapshot_grace_seconds = 2; checkpoint_retry_budget_seconds = 30
+    checkpoint_retry_version = 1; interruption_policy_version = 1; snapshot_grace_seconds = 2; checkpoint_retry_budget_seconds = 30
     build_profile = (Get-NfcAnalyzedBuildProfile)
     application_id = 'com.Rf.camdetectRpi'; version_name = 'nfc-analyzed-study-20260909T010203Z-abcdef01'; version_code = 210000001
     apk_path = $script:testApk; apk_sha256 = ('0' * 64); built_utc = '2026-09-09T01:02:03.0000000Z'
@@ -67,7 +67,7 @@ function Reset-Scenario {
     }
     Save-Identity
     $script:recipe = [ordered]@{schema_version=1;build_id=$script:metadata.build_id;source_fingerprint=$script:metadata.source_fingerprint}
-    foreach ($field in @('scene','mode','stage','analysis_profile','analysis_version','waiting_policy_version','application_id','version_name','version_code')) {
+    foreach ($field in @('scene','mode','stage','analysis_profile','analysis_version','waiting_policy_version','interruption_policy_version','application_id','version_name','version_code')) {
         $script:recipe[$field] = $script:metadata.$field
     }
     Save-Bound 'build_recipe' $script:recipe

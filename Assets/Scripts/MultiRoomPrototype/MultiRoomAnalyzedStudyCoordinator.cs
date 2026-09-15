@@ -23,7 +23,7 @@ namespace CamDetect.MultiRoomPrototype
         public string AnalysisProfile => MultiRoomProtocolV2Validation.StudyProfile;
         public bool AnalyzedStudySupported => (productionConnectionService as IMultiRoomPreflightDiagnostics)?.Evidence.AnalyzedStudySupported == true;
         public bool CanStartAnalyzedStudy => IsNfcAnalyzedStudy && CanStartNfcTest && AnalyzedStudySupported && CaptureV2Supported && CaptureCheckpointsSupported &&
-            CaptureWithoutAnalysisSupported && !CaptureOnly && CaptureSession != null && !CaptureSession.HasRecovery;
+            CaptureWithoutAnalysisSupported && !CaptureOnly && CaptureSession != null && !CaptureSession.HasRecovery && !CaptureSession.Interrupted;
         public string StudyQuality => studyQuality;
         public bool StudyRetryRequired => AdaptiveStudy?.RetryRequired == true;
         // Once its immutable intent exists, checkpoint processing runs alongside
@@ -86,7 +86,7 @@ namespace CamDetect.MultiRoomPrototype
             if (captureSession.IsActive && AdaptiveStudy == null && adaptiveRounds != null)
             {
                 AdaptiveStudy = new MultiRoomAdaptiveStudyScheduler(captureSession.ServerSessionId, adaptiveRounds, () => StudyNow, endPadding, postActionAlgoDelay);
-                AdaptiveStudy.Start(); SyncStudyPhase();
+                AdaptiveStudy.Start(); SyncStudyPhase(); UpdateInterruptionSchedulerSnapshot();
             }
             if (!captureSession.IsActive)
             {
@@ -110,6 +110,7 @@ namespace CamDetect.MultiRoomPrototype
         }
         private void StudyEventContext(string sid = null, double? actualInterval = null, string assumptionAnchor = null, long? resetUnixMs = null)
         {
+            UpdateInterruptionSchedulerSnapshot();
             var schedule = AdaptiveStudy;
             captureSession.SetContext(schedule.CurrentRound.RoundId, Math.Max(1, schedule.RepetitionIndex), schedule.GlobalActionId, state.MistakeCount, sid ?? schedule.CurrentSpaceId);
             var context = new JObject { ["round_id"] = RoundKey(schedule.CurrentRound.RoundId), ["phase_index"] = schedule.PhaseIndex,
@@ -138,8 +139,9 @@ namespace CamDetect.MultiRoomPrototype
         }
         private void TickAnalyzedStudy()
         {
-            if (AdaptiveStudy == null || !captureSession.IsActive || captureSession.IsCompleting || !captureSession.EnsureStudyTimingUsable(true)) return;
+            if (AdaptiveStudy == null || captureSession.Interrupted || !captureSession.IsActive || captureSession.IsCompleting || !captureSession.EnsureStudyTimingUsable(true)) return;
             AdaptiveStudy.Tick(); RecordStudyContinuations(); SyncStudyPhase();
+            UpdateInterruptionSchedulerSnapshot();
             foreach (var action in AdaptiveStudy.DueCheckpoints.ToArray())
             {
                 if (uncertainStudyStart >= 0) break;
@@ -181,6 +183,7 @@ namespace CamDetect.MultiRoomPrototype
                 activeStudyStart = begin;
                 if (!AdaptiveStudy.TryBeginAction(sid, observedAt)) { RejectAnalyzedDoorwayTiming("invalid_action_entry", begin); return true; }
                 state.ActionActive = true; state.Screen = PrototypeScreen.ActionActive;
+                UpdateInterruptionSchedulerSnapshot();
             }
             else if (result == "action_finished")
             {
@@ -192,7 +195,7 @@ namespace CamDetect.MultiRoomPrototype
                 if (!AdaptiveStudy.TryCompleteAction(sid, observedAt, out var completed)) { InvalidateAnalyzedAction("invalid_action_completion"); return true; }
                 if (!validStudyWindows.ContainsKey(sid)) validStudyWindows[sid] = new JArray();
                 validStudyWindows[sid].Add(new JObject { ["sample_start_index"] = activeStudyStart, ["sample_end_index"] = end });
-                activeStudyStart = -1; captureSession.ActionCompleted(); deviceAction = AdaptiveStudy.CompletedActions.Count;
+                activeStudyStart = -1; UpdateInterruptionSchedulerSnapshot(); captureSession.ActionCompleted(); deviceAction = AdaptiveStudy.CompletedActions.Count;
                 captureSession.SetStudyEventContext(new JObject { ["round_id"] = RoundKey(completed.RoundId), ["phase_index"] = completed.PhaseIndex,
                     ["interval_seconds"] = (int)completed.IntervalSeconds, ["global_action_id"] = completed.GlobalActionId,
                     ["waiting_policy_version"] = MultiRoomProtocolV2Validation.CurrentWaitingPolicyVersion,
@@ -203,7 +206,7 @@ namespace CamDetect.MultiRoomPrototype
             }
             else if (result == "wrong_registered_tag" || result == "unknown_tag") InvalidateAnalyzedAction(result);
             else if (result == "nfc_failed" || result == "nfc_disabled" || result == "nfc_unavailable" || result == "reader_start_timeout")
-            { AdaptiveStudy.Interrupt(result); captureSession.Interrupt(result); }
+            { UpdateInterruptionSchedulerSnapshot(); AdaptiveStudy.Interrupt(result); captureSession.Interrupt(result); }
             else captureSession.Observe(result);
             TickAnalyzedStudy(); DeviceChanged?.Invoke(); return true;
         }
@@ -281,6 +284,7 @@ namespace CamDetect.MultiRoomPrototype
         }
         private bool AllowAnalyzedNavigation(PrototypeScreen destination)
         {
+            if (captureSession?.Interrupted == true) return false;
             if (destination == PrototypeScreen.Complete && string.IsNullOrWhiteSpace(captureSession?.ServerSessionId)) return false;
             if (captureSession?.HasRecovery != true) return true;
             // Production navigation cannot bypass a monotonic wait or an analysis barrier.

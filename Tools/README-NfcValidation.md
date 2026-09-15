@@ -2,9 +2,18 @@
 
 ## Separate adaptive analyzed study build
 
+Current analyzed artifacts attest local `interruption_policy_version=1` in the
+receipt, build recipe, embedded profile and fresh runtime boot log. Unexpectedly
+interrupted experiments stop safely and become inactive preserved archives;
+their data queues never automatically synchronize or resume. See
+[terminal interruption policy](../docs/multi-room/interruption-policy.md).
+Older replay-first recovery instructions are historical and do not authorize
+replaying an archived experiment. This local policy adds no server capability or
+wire-schema requirement.
+
 The checkpoint APK described below remains the fixed smoke-test profile. The adaptive study has its own **CamDetect > Multi-Room > Build NFC Analyzed Study APK** command (`MultiRoomNfcValidationBuild.BuildAnalyzedStudy`) and validator (`ValidateAnalyzedStudy`). They select `Production / NfcAnalyzedStudy` only in a temporary validation/build scene; the authored scene, ordinary Build Settings and existing checkpoint APK remain unchanged.
 
-Each new artifact has its own `Builds/NfcAnalyzedStudy/<build-id>/` directory containing the APK, matching accepted `.build.json`, `source.sources.json`, `recipe.json`, `prepared.json`, and `identity.json`. `latest-accepted.json` selects only a fully verified build. A `REJECTED.json` record blocks inspection and installation, even if an adjacent sidecar claims acceptance. Older rejected APKs are never implicitly selected. Its generated identity attests `adaptive_round_phase_v1`, analysis policy version 2, checkpoint timing policy 1, intervals 30/60/120/240, 300-second initial/inter-phase cooldown, four valid actions per ROI per phase, and both observation delays of 10 seconds. The detector must advertise analysis version 2 and `multiroom_checkpoint_timing_versions: [1]` under `--analyzed-study`. Historical policy-1 records remain readable/replayable but never supply corrected-policy cached decisions.
+Each new artifact has its own `Builds/NfcAnalyzedStudy/<build-id>/` directory containing the APK, matching accepted `.build.json`, `source.sources.json`, `recipe.json`, `prepared.json`, and `identity.json`. `latest-accepted.json` selects only a fully verified build. A `REJECTED.json` record blocks inspection and installation, even if an adjacent sidecar claims acceptance. Older rejected APKs are never implicitly selected. Its generated identity attests `adaptive_round_phase_v1`, analysis policy version 2, checkpoint timing policy 1, intervals 30/60/120/240, 300-second initial/inter-phase cooldown, four valid actions per ROI per phase, and both observation delays of 10 seconds. The detector must advertise analysis version 2 and `multiroom_checkpoint_timing_versions: [1]` under `--analyzed-study`. Historical analysis-policy-1 records remain readable; server replay compatibility does not authorize phone replay of interrupted runs, and those records never supply corrected-policy cached decisions.
 
 `MultiRoomSourceProvenance` records each relevant tracked/non-ignored untracked mobile input (Assets, Packages, ProjectSettings, Tools) and compatible server input (app, scripts, dependency manifests): relative path, SHA-256, Git status, full HEAD and branch. Source fingerprints are deterministic; timestamps/absolute paths are excluded. Secrets/signing keys, runtime data/captures, logs, generated validation scenes, APKs and the output manifest are excluded. The manifest hash and both source fingerprints are embedded beside the build ID and verified against the sidecar during local inspection. Relevant content/status changes between the pre-build snapshot and post-build verification reject attestation. Intentional temporary PlayerSettings overrides are restored before that verification; the APK identity records those overrides separately.
 

@@ -35,7 +35,8 @@ namespace CamDetect.MultiRoomPrototype
         public int DeviceCompletedActions => deviceAction;
         public int DeviceTotalActions => deviceSchedule.Length;
         public bool DeviceRunning => deviceRunning;
-        public bool CanRegisterNfc => UsesProductionNfc && CanContinueFromConnection && nfc != null && !deviceRunning && (!UsesCaptureSession || CaptureSession?.HasRecovery == false);
+        public bool CanRegisterNfc => UsesProductionNfc && CanContinueFromConnection && nfc != null && !deviceRunning &&
+            (!UsesCaptureSession || CaptureSession?.HasRecovery == false && !CaptureSession.Interrupted);
         public bool CanSaveNfc => CanRegisterNfc && nfc.Registry.Has(state.CurrentArea?.Id) && !nfc.RegistrationArmed && !replacementConfirmation;
         public bool CanStartNfcTest => CanRegisterNfc && nfc.Available && nfc.Enabled && state.TargetCount > 0 && (UsesCaptureSession ? state.TargetAreas : state.Areas).All(a => nfc.Registry.Has(a.Id));
         public string NfcMessage => replacementConfirmation ? "Register again? Press Register again to confirm. Back cancels and preserves the assigned tag." :
@@ -124,7 +125,12 @@ namespace CamDetect.MultiRoomPrototype
             if (!deviceRunning || !CanContinueFromConnection || nfc == null) return;
             if (IsNfcAnalyzedStudy && AdaptiveStudy?.State != AdaptiveStudyState.Ready) return;
             if (!nfc.Machine.WindowOpen && !nfc.OpenAction(state.ActiveArea.Id))
-            { state.Screen = PrototypeScreen.Baseline; LogDevice("action_reset"); }
+            {
+                // OpenAction can synchronously report a native-reader failure.
+                // Its interruption callback already selected the recovery view.
+                if (UsesCaptureSession && CaptureSession?.Interrupted == true) return;
+                state.Screen = PrototypeScreen.Baseline; LogDevice("action_reset");
+            }
         }
         public void RetryNfcTag()
         {
@@ -188,6 +194,7 @@ namespace CamDetect.MultiRoomPrototype
         private void AbortNfc(string reason)
         {
             if (!UsesProductionNfc) return;
+            UpdateInterruptionSchedulerSnapshot();
             if (IsNfcAnalyzedStudy) AdaptiveStudy?.Interrupt(reason);
             if (UsesCaptureSession && CaptureSession?.HasRecovery == true)
             { CaptureSession.Interrupt(reason); deviceRunning = false; state.Screen = PrototypeScreen.Readiness; }
@@ -202,7 +209,7 @@ namespace CamDetect.MultiRoomPrototype
             AbortNfc("app_paused_during_action");
             InvalidateActivePreflight(false);
             ApplyPreflight(MultiRoomPreflightResult.ConnectionLost("Application paused; repeat preflight."), false);
-            state.Screen = UsesCaptureSession && CaptureSession?.HasRecovery == true ? PrototypeScreen.Readiness : PrototypeScreen.Connection; DeviceChanged?.Invoke();
+            state.Screen = UsesCaptureSession && (CaptureSession?.HasRecovery == true || CaptureSession?.Interrupted == true) ? PrototypeScreen.Readiness : PrototypeScreen.Connection; DeviceChanged?.Invoke();
         }
         private void TickNfc()
         {

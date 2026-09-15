@@ -256,7 +256,8 @@ namespace CamDetect.MultiRoom.ProtocolV2Tests
             string protocolRoot = Path.GetFullPath(protocol) + Path.DirectorySeparatorChar;
             foreach (string file in Directory.GetFiles(Path.Combine(Application.dataPath, "Scripts"), "*.cs", SearchOption.AllDirectories).Where(f => !Path.GetFullPath(f).StartsWith(protocolRoot, StringComparison.OrdinalIgnoreCase)))
             {
-                if (new[] { "MultiRoomCaptureSession.cs", "MultiRoomCaptureOutbox.cs", "MultiRoomAnalyzedSession.cs" }.Contains(Path.GetFileName(file))) continue;
+                // Interruption is part of the same capture session boundary; it inspects historical operation receipts.
+                if (new[] { "MultiRoomCaptureSession.cs", "MultiRoomCaptureOutbox.cs", "MultiRoomCaptureInterruption.cs", "MultiRoomAnalyzedSession.cs" }.Contains(Path.GetFileName(file))) continue;
                 string source = File.ReadAllText(file);
                 StringAssert.DoesNotContain("MultiRoomProtocolV2Requests", source, file); StringAssert.DoesNotContain("multiroom.session.", source, file);
             }

@@ -311,6 +311,14 @@ namespace CamDetect.MultiRoomPrototype
             Screen = PrototypeScreen.Baseline;
         }
 
+        // Used only after a production interruption has been safely archived.
+        // Keep the reviewed layout and registered tags, but no old run counters.
+        public void ResetArchivedExperimentProgress()
+        {
+            SessionStarted = false; ActionActive = false; TransitCheckStarted = false;
+            MistakeCount = 0; ActiveAreaIndex = 0; CurrentRepetition = 1; CompletedActionCount = 0;
+        }
+
         // Explicit local-validation progress. The coordinator owns its separate schedule;
         // normal study repetition constants and mock transitions remain unchanged.
         public void SetDeviceValidationProgress(string spaceId, int repetition, int completed, PrototypeScreen screen)

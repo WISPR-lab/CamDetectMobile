@@ -1,6 +1,12 @@
-# NFC session and capture validation
+# Historical NFC session and capture validation
 
-This is the current device/capture test and recovery procedure. Earlier protocol and NFC completion reports are historical evidence, not installation instructions. This bounded development stage stores capture and NFC timing. Analysis and results remain unwired. It uses the existing [protocol v2](protocol-v2-client.md), framing, UUID, and foreground NFC reader. It does not claim physical session validation.
+This document records an earlier capture-validation stage. Its replay-first
+recovery, one-repetition smoke schedule and old artifact paths are historical.
+For current unexpected interruptions, use [local interruption policy 1](interruption-policy.md):
+safe stop, preserved evidence, inactive archive and fresh experiment identity.
+Do not resume synchronization or replay an interrupted experiment based on this report.
+
+The procedure below was current for that device/capture increment. This bounded development stage stored capture and NFC timing while analysis and results remained unwired. It used the existing [protocol v2](protocol-v2-client.md), framing, UUID, and foreground NFC reader. It did not claim physical session validation.
 
 ## Build and ownership
 

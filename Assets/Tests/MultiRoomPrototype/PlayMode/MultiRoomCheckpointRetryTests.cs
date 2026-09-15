@@ -201,10 +201,12 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 Assert.AreEqual(MultiRoomProtocolV2Validation.ByteVolumeMetric, atomic.Load().manifest.network_metric);
                 session = new MultiRoomCaptureSession(wire, atomic, () => now, () => 1000000L + (long)(now * 1000));
                 Pump(); Assert.AreEqual(CapturePhase.Recovery, session.Phase);
+                int before = wire.Requests.Count;
                 wire.Intercept = null; Assert.IsTrue(session.Recover(false)); Pump();
-                Assert.AreEqual("acknowledged", atomic.Load().checkpoint_intents.Single().state);
-                Assert.AreEqual(original.request.json, wire.Capture.Checkpoints["cp_0001"].Json);
-                Assert.AreEqual("CHECKPOINT_ANALYSIS_INCOMPLETE", session.ErrorCode);
+                Assert.AreEqual("deferred", atomic.Load().checkpoint_intents.Single().state);
+                Assert.AreEqual(original.request.json, atomic.Load().checkpoint_intents.Single().request.json);
+                Assert.IsTrue(session.Interrupted); Assert.IsEmpty(wire.Capture.Checkpoints);
+                Assert.IsFalse(wire.Requests.Skip(before).Any(r => r.Operation.StartsWith("multiroom.session.")));
                 Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsFalse(session.SessionFinalized);
                 Assert.AreEqual(1, wire.Requests.Count(x => x.Operation == "sniffer.start"));
             }
@@ -227,7 +229,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
             };
             Select480(context); Advance(2);
             Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsTrue(session.CaptureStopped);
-            Assert.IsFalse(session.HasDeferredCheckpoints); Assert.AreEqual("SERVER_REQUEST_FAILED", session.ErrorCode);
+            Assert.IsFalse(session.HasDeferredCheckpoints); Assert.IsTrue(session.Interrupted);
+            Assert.AreEqual(field == "code" ? "OTHER_ERROR" : "CHECKPOINT_NOT_READY", session.Interruption.original.code);
+            Assert.IsFalse(session.IsActive, "Untrusted NOT_READY evidence is a terminal failure; the specific server diagnostic remains recorded.");
             Assert.AreEqual(1, wire.Requests.Count(x => x.Operation == "sniffer.stop"));
         }
     }
