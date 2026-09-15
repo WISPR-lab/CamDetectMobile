@@ -97,7 +97,7 @@ function Read-NfcAnalyzedArtifact {
     if ($generatedIdentity.Count -ne 1 -or $generatedIdentity[0].sha256 -cne $data.build_identity_sha256) {
         throw 'Prepared generated identity hash does not match the separately recorded build identity.'
     }
-    foreach ($field in @('scene', 'mode', 'stage', 'analysis_profile', 'analysis_version', 'waiting_policy_version', 'interruption_policy_version', 'application_id', 'version_name', 'version_code')) {
+    foreach ($field in @('scene', 'mode', 'stage', 'analysis_profile', 'analysis_version', 'waiting_policy_version', 'interruption_policy_version', 'cooldown_timing_policy', 'incremental_selection_policy', 'application_id', 'version_name', 'version_code')) {
         Assert-NfcAnalyzedFields $recipe @($field) 'Build recipe'
         if ([string]$recipe.$field -cne [string]$data.$field) { throw "Build recipe effective $field does not match the candidate identity." }
     }
@@ -145,6 +145,8 @@ function Invoke-NfcAnalyzedStudyInspection {
         build_id = $expected.build_id; apk_path = [IO.Path]::GetFullPath($Apk); apk_sha256 = $expected.apk_sha256
         stage = $expected.stage; mode = $expected.mode; build_profile = $expected.build_profile
         interruption_policy_version = $expected.interruption_policy_version
+        cooldown_timing_policy = $expected.cooldown_timing_policy
+        incremental_selection_policy = $expected.incremental_selection_policy
         source_fingerprint = $expected.source_fingerprint; compatible_server_fingerprint = $expected.compatible_server_fingerprint
         local_apk_identity = 'verified'; debuggable = $local.Debuggable; accepted_receipt = !$Candidate
         installed = $false; runtime_boot_attested = $false; physical_validation = $false

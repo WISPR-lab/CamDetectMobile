@@ -1,65 +1,121 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
+using CamDetect.MultiRoom.ProtocolV2;
 using Newtonsoft.Json.Linq;
 
 namespace CamDetect.MultiRoomPrototype
 {
     public abstract partial class MultiRoomFlowControllerCore
     {
-        // Presentation snapshots are populated only after wire scope validation and
-        // scheduler acceptance. Stopping retains them; a new experiment clears them.
-        private readonly Dictionary<string, string> studyResultSummaries = new(StringComparer.Ordinal);
+        // Full validated evidence is retained for archival. The participant filter
+        // is never consulted by the scheduler or the server's aggregate decision.
+        private readonly Dictionary<string, Func<string>> studyResultSummaries = new(StringComparer.Ordinal);
         private readonly Dictionary<string, JObject> scopedStudyResults = new(StringComparer.Ordinal);
+        private string latestStudyResultSpaceId;
         public string StudyResultTitle { get; private set; }
-        public string LatestStudyResultSummary { get; private set; }
+        private string acceptedStudyAnalysisStatus = "Not yet analyzed";
+        public string StudyAnalysisStatus { get => HasCurrentStudyAnalysisFailure ? "More evidence needed" : acceptedStudyAnalysisStatus;
+            private set => acceptedStudyAnalysisStatus = value; }
+        public bool HasCurrentStudyAnalysisFailure => AdaptiveStudy != null && AdaptiveStudy.CurrentRound.TargetSpaceIds.Any(id =>
+            TryCurrentStudyAnalysisFailure(id, out _));
+        public string LatestStudyResultSummary => latestStudyResultSpaceId != null &&
+            studyResultSummaries.TryGetValue(latestStudyResultSpaceId, out var summary) ? summary() : null;
         public string StudyResultNextStep { get; private set; }
-        public string StudyResultsSummary => string.Join("\n\n", studyResultSummaries.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Value));
+        public string StudyResultsSummary => string.Join("\n\n", studyResultSummaries.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Value()));
+        public string StudyResultsWaitingSummary => string.Join("\n\n", state.TargetAreas.OrderBy(a => a.Id, StringComparer.Ordinal)
+            .Select(a => DescribeWaitingStudySpace(a.Id)));
+
+        private bool TryCurrentStudyAnalysisFailure(string spaceId, out string checkpointId)
+        {
+            checkpointId = null;
+            var progress = AdaptiveStudy?.GetProgress(spaceId);
+            return progress != null && captureSession != null && captureSession.TryGetStudyAnalysisFailure(spaceId,
+                RoundKey(progress.RoundId), progress.PhaseIndex, out checkpointId);
+        }
+
+        private string DescribeWaitingStudySpace(string spaceId)
+        {
+            bool failed = TryCurrentStudyAnalysisFailure(spaceId, out string checkpointId);
+            string pendingCheckpoint = null;
+            var progress = AdaptiveStudy?.GetProgress(spaceId);
+            bool pending = progress != null && captureSession != null && captureSession.TryGetPendingStudyAnalysis(spaceId,
+                RoundKey(progress.RoundId), progress.PhaseIndex, out pendingCheckpoint);
+            string accepted = studyResultSummaries.TryGetValue(spaceId, out var summary) ? summary() :
+                StudySpaceLabel(spaceId) + (failed || pending ? "" : ": Not yet analyzed");
+            return accepted + (failed ? "\nMore evidence needed: Analysis unavailable for " + PlainStudyText(checkpointId) +
+                ". This target remains unresolved." : pending ? "\nAnalysis pending for " + PlainStudyText(pendingCheckpoint) + "." : "");
+        }
+
+        private string StudySpaceLabel(string spaceId) => PlainStudyText(state.FindArea(spaceId)?.Name ?? spaceId) +
+            " (" + PlainStudyText(spaceId) + ")";
 
         private void ClearStudyResults()
         {
-            studyResultSummaries.Clear(); scopedStudyResults.Clear(); StudyResultTitle = LatestStudyResultSummary = StudyResultNextStep = null;
+            studyResultSummaries.Clear(); scopedStudyResults.Clear(); latestStudyResultSpaceId = null;
+            StudyResultTitle = StudyResultNextStep = null; StudyAnalysisStatus = "Not yet analyzed";
         }
 
         private void RememberStudyResult(AdaptiveStudyResult result, JObject source)
         {
+            var devices = ((JArray)source["devices"]).Select(MultiRoomAnalysisDevice.Parse).ToArray();
             scopedStudyResults[result.SpaceId] = (JObject)source.DeepClone();
             UpdateInterruptionSchedulerSnapshot();
-            string name = PlainStudyText(state.FindArea(result.SpaceId)?.Name ?? result.SpaceId);
             bool valid = result.Succeeded && result.Quality == "valid" && result.ObservedDeviceCount > 0;
-            StudyResultTitle = valid ? result.TbdCount > 0 ? "Phase results: TBD devices remain" : "Phase results: target resolved" : "Phase results need attention";
-            var lines = new List<string> { name + " — phase " + result.PhaseIndex + " / " + result.CheckpointId };
-            lines.Add(valid ? result.ObservedDeviceCount + " observed devices; " + result.TbdCount + " TBD" :
-                "Unresolved: " + PlainStudyText(result.Quality ?? "analysis_error"));
-            foreach (var device in (source["devices"] as JArray ?? new JArray()).OfType<JObject>())
-            {
-                string mac = PlainStudyText((string)device["device_id"]);
-                if (string.IsNullOrWhiteSpace(mac)) continue;
-                string status = device["monitoring"]?.ToString();
-                string label = string.Equals(status, "true", StringComparison.OrdinalIgnoreCase) ? "Monitoring" :
-                    string.Equals(status, "false", StringComparison.OrdinalIgnoreCase) ? "Not monitoring" : "TBD";
-                bool deviceValid = valid && ((string)device["data_quality"] == null || (string)device["data_quality"] == "valid");
-                lines.Add(mac + " — " + (deviceValid ? label : "TBD (" + PlainStudyText((string)device["data_quality"] ?? result.Quality) + ")"));
-            }
-            if ((bool?)source["devices_truncated"] == true) lines.Add("Device list shortened; full results are stored on the detector.");
-            if (!valid) lines.Add("This result does not resolve the target.");
-            else lines.Add(result.TbdCount > 0 ? "TBD devices remain unresolved." : "This target is resolved.");
-            StudyResultNextStep = !valid ? "Analysis needs attention before this target can be resolved." : result.TbdCount > 0 ?
+            bool unresolved = result.TbdCount > 0 || (int?)source["unresolved_device_count"] > 0 || (bool?)source["resolved"] == false;
+            StudyResultTitle = valid ? unresolved ? "Phase results: unresolved evidence remains" : "Phase results: target resolved" : "Phase results need attention";
+            StudyAnalysisStatus = valid ? "Results updated" : "More evidence needed";
+            StudyResultNextStep = !valid ? "More evidence is needed; the scheduled actions continue within the study limits." : unresolved ?
                 "Continue the scheduled actions and timing phases." : "Continue until every target room has been tested.";
-            LatestStudyResultSummary = string.Join("\n", lines);
-            studyResultSummaries[result.SpaceId] = LatestStudyResultSummary;
+            bool truncated = (bool)source["devices_truncated"];
+            int unassessed = (int?)source["unassessed_device_count"] ?? 0;
+            // Resolve names at binding time, while retaining stable ROI grouping.
+            studyResultSummaries[result.SpaceId] = () => DescribeStudyResult(result, devices, valid, unresolved, truncated, unassessed);
+            latestStudyResultSpaceId = result.SpaceId;
+        }
+
+        private string DescribeStudyResult(AdaptiveStudyResult result, MultiRoomAnalysisDevice[] devices, bool valid, bool unresolved, bool truncated, int unassessed)
+        {
+            var lines = new List<string> { StudySpaceLabel(result.SpaceId) + " — phase " + result.PhaseIndex + " / " + result.CheckpointId,
+                result.ObservedDeviceCount + " observed devices; " + result.TbdCount + " TBD" };
+            if (!valid) lines.Add("Unresolved: " + PlainStudyText(result.Quality ?? "analysis_error"));
+            foreach (var status in new[] { MultiRoomDeviceClassification.Monitoring, MultiRoomDeviceClassification.Tbd })
+            {
+                var group = devices.Where(d => d.Classification == status).ToArray();
+                if (group.Length == 0) continue;
+                string label = status == MultiRoomDeviceClassification.Monitoring ? "Monitoring" : "TBD";
+                lines.Add(label + ":");
+                foreach (var device in group)
+                    lines.Add(StudyDeviceLabel(device.DeviceId) + " — " + label +
+                        (device.HasValidEvidence ? "" : " (evidence: " + PlainStudyText(device.DataQuality) + ")"));
+            }
+            int unavailable = devices.Count(d => d.Classification == MultiRoomDeviceClassification.NotMonitoring && !d.HasValidEvidence);
+            if (unavailable > 0)
+                lines.Add("Evidence unavailable for " + unavailable + " additional device entries; these are not conclusive Not-monitoring results.");
+            if (unassessed > 0) lines.Add(unassessed + " newly observed device entries are unassessed; no classification is claimed for them.");
+            if (!devices.Any(d => d.Classification == MultiRoomDeviceClassification.Monitoring || d.Classification == MultiRoomDeviceClassification.Tbd))
+                lines.Add("No Monitoring or TBD entries in the available details. This does not establish absence of devices or cameras.");
+            if (truncated) lines.Add("Device details are incomplete; additional Monitoring/TBD entries may be omitted. Full results are stored on the detector.");
+            if (!valid) lines.Add("This result does not resolve the target.");
+            else lines.Add(unresolved ? result.TbdCount > 0 ? "TBD devices remain unresolved." : "Additional evidence remains unresolved." : "This target is resolved.");
+            return string.Join("\n", lines);
         }
 
         private void RememberStudyContinuation(AdaptiveStudyContinuation continuation)
         {
-            string name = PlainStudyText(state.FindArea(continuation.SpaceId)?.Name ?? continuation.SpaceId);
             StudyResultTitle = "Analysis data deferred: target unresolved";
-            LatestStudyResultSummary = name + " — phase " + continuation.PhaseIndex + " / " + continuation.CheckpointId +
+            StudyAnalysisStatus = "Checkpoint data deferred";
+            studyResultSummaries[continuation.SpaceId] = () => StudySpaceLabel(continuation.SpaceId) + " — phase " + continuation.PhaseIndex + " / " + continuation.CheckpointId +
                 "\nCheckpoint data is unavailable. No classifier result was received for this checkpoint.\n" +
                 "The target remains unresolved.";
+            latestStudyResultSpaceId = continuation.SpaceId;
             StudyResultNextStep = "Continue the scheduled timing phases and safe-area instructions within the study limits.";
-            studyResultSummaries[continuation.SpaceId] = LatestStudyResultSummary;
         }
+
+        // Match established MAC masking; existing server pseudonyms remain intact.
+        private static string StudyDeviceLabel(string value) => PlainStudyText(Regex.Replace(value ?? "",
+            @"\b(?:[0-9a-f]{2}:){4}([0-9a-f]{2}:[0-9a-f]{2})\b", "**:**:**:**:$1", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
 
         // TMP labels support rich text; device identifiers and room names are data.
         private static string PlainStudyText(string value) => (value ?? "").Replace("<", "\u2039").Replace(">", "\u203a").Replace("\r", " ").Replace("\n", " ");

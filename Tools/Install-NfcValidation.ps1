@@ -93,6 +93,8 @@ function Assert-NfcBootIdentity {
         $required['analysis_version'] = [string]$Expected.analysis_version
         $required['waiting_policy_version'] = [string]$Expected.waiting_policy_version
         $required['interruption_policy_version'] = [string]$Expected.interruption_policy_version
+        $required['cooldown_timing_policy'] = $Expected.cooldown_timing_policy
+        $required['incremental_selection_policy'] = $Expected.incremental_selection_policy
         $required['source_fingerprint'] = $Expected.source_fingerprint
         $required['compatible_server_fingerprint'] = $Expected.compatible_server_fingerprint
     }
@@ -214,7 +216,7 @@ function Invoke-NfcValidationInstall {
     }
     if ($expected.stage -ceq 'NfcAnalyzedStudy') {
         $attestation['analyzed_study'] = $true
-        foreach ($field in @('analysis_profile','analysis_version','checkpoint_timing_version','waiting_policy_version','interruption_policy_version','source_fingerprint','compatible_server_fingerprint')) {
+        foreach ($field in @('analysis_profile','analysis_version','checkpoint_timing_version','waiting_policy_version','interruption_policy_version','cooldown_timing_policy','incremental_selection_policy','source_fingerprint','compatible_server_fingerprint')) {
             $attestation[$field] = $expected.$field
         }
         $attestation['build_receipt_path'] = [IO.Path]::GetFullPath($Sidecar)

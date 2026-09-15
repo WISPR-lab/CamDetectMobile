@@ -107,6 +107,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsTrue(MultiRoomAnalyzedStudyBuildProfile.Matches(MultiRoomBuildIdentity.Current));
             Assert.AreEqual(1, MultiRoomBuildIdentity.Current.interruption_policy_version);
             StringAssert.Contains("interruption_policy_version=1", MultiRoomBuildIdentity.Current.build_profile);
+            Assert.AreEqual(MultiRoomAdaptiveStudyScheduler.CooldownTimingPolicy, MultiRoomBuildIdentity.Current.cooldown_timing_policy);
+            Assert.AreEqual("roi_tbd_only_v1", MultiRoomBuildIdentity.Current.incremental_selection_policy);
+            StringAssert.Contains("cooldown_timing_policy=" + MultiRoomAdaptiveStudyScheduler.CooldownTimingPolicy, MultiRoomBuildIdentity.Current.build_profile);
             CollectionAssert.AreEqual(new[] { 30, 60, 120, 240 }, MultiRoomBuildIdentity.Current.phase_intervals_seconds);
             MultiRoomBuildIdentity.Current.phase_intervals_seconds[0] = 34;
             Assert.AreEqual(30, MultiRoomBuildIdentity.Current.phase_intervals_seconds[0]);
@@ -123,6 +126,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [TestCase("schedule_profile")]
         [TestCase("phase_intervals_seconds")]
         [TestCase("cooldown_seconds")]
+        [TestCase("cooldown_timing_policy")]
+        [TestCase("incremental_selection_policy")]
         [TestCase("valid_actions_per_roi")]
         [TestCase("end_padding_seconds")]
         [TestCase("post_action_delay_seconds")]
@@ -143,6 +148,19 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 member.FieldType == typeof(int[]) ? new[] { 30, 60, 120, 240, 300 } : (object)"NfcSessionCaptureValidation";
             member.SetValue(identity, changed);
             Assert.IsFalse(MultiRoomAnalyzedStudyBuildProfile.Matches(identity), field);
+        }
+
+        [Test] public void HistoricalAnalyzedIdentityIsNotRelabeledWithNewCooldownTiming()
+        {
+            var identity = new MultiRoomBuildIdentityData();
+            MultiRoomAnalyzedStudyBuildProfile.Apply(identity);
+            var historical = Newtonsoft.Json.Linq.JObject.Parse(JsonUtility.ToJson(identity));
+            historical.Remove("cooldown_timing_policy");
+            historical["build_profile"] = identity.build_profile.Replace(" cooldown_timing_policy=" + MultiRoomAdaptiveStudyScheduler.CooldownTimingPolicy, "");
+            var restored = JsonUtility.FromJson<MultiRoomBuildIdentityData>(historical.ToString());
+            Assert.IsFalse(MultiRoomAnalyzedStudyBuildProfile.Matches(restored));
+            Assert.IsTrue(string.IsNullOrEmpty(restored.cooldown_timing_policy));
+            StringAssert.DoesNotContain("cooldown_timing_policy", restored.build_profile);
         }
 
         [Test] public void CheckpointIdentityNeverAttestsAnalyzedStudy()

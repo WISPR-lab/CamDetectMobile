@@ -145,8 +145,10 @@ namespace CamDetect.MultiRoom.ProtocolV2
             if (name == "status") { Obj(b, "schema_version session_id"); return b; }
             if (name == "analyze" || name == "results")
             {
-                Obj(b, "schema_version session_id analysis_id analysis_version" + (name == "analyze" ? " checkpoint_id" : ""), "network_metric");
+                Obj(b, "schema_version session_id analysis_id analysis_version" + (name == "analyze" ? " checkpoint_id" : ""), "network_metric incremental_selection_policy");
                 ValidateNetworkMetric(b);
+                ValidateIncrementalSelectionPolicy(b);
+                if (manifest != null) RequireIncrementalSelectionPolicy(b, (string)manifest["study"]?["incremental_selection_policy"]);
                 // Version 1 remains readable/replayable; new sessions negotiate version 2.
                 Id(b["analysis_id"]); Int(b["analysis_version"], 1, CurrentAnalysisVersion);
                 if (name == "analyze") Id(b["checkpoint_id"]);

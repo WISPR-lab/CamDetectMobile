@@ -36,6 +36,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 info["multiroom_waiting_policy_versions"] = new JArray(2);
                 info["multiroom_network_metrics"] = new JArray(MultiRoomProtocolV2Validation.ByteVolumeMetric);
                 info["multiroom_checkpoint_retry_versions"] = new JArray(1);
+                info["multiroom_incremental_selection_policies"] = new JArray(MultiRoomProtocolV2Validation.IncrementalSelectionPolicy);
                 ((JArray)info["capabilities"]).Add("multiroom.session.analyze");
                 ((JArray)info["capabilities"]).Add("multiroom.session.results");
                 ChangeInfo?.Invoke(info); return info;
@@ -92,7 +93,12 @@ namespace CamDetect.MultiRoomPrototype.Tests
                             if (body[field] != null) space[field] = body[field].DeepClone();
                         space["space_id"] = eligible["space_id"]; space["data_quality"] = Quality;
                         space["resolved"] = false; space["tbd_count"] = Quality == "valid" ? 1 : 0;
-                        space["devices"] = Quality == "valid" ? new JArray(new JObject { ["device_id"] = "observed_device", ["classification"] = "TBD" }) : new JArray();
+                        // Mirror analysis.compact_response: the canonical fused
+                        // field is monitoring, not the old fake-only classification.
+                        space["devices"] = Quality == "valid" ? new JArray(new JObject {
+                            ["device_id"] = "observed_device", ["monitoring"] = "TBD",
+                            ["clfspike_monitoring"] = "TBD", ["carried_forward"] = false,
+                            ["data_quality"] = "valid" }) : new JArray();
                         space["device_count"] = Quality == "valid" ? 1 : 0;
                         space["devices_truncated"] = false;
                         ((JArray)body["spaces"]).Add(space);

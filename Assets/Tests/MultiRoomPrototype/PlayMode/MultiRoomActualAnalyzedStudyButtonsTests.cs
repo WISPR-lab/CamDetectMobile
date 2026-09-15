@@ -534,6 +534,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             info["multiroom_waiting_policy_versions"] = new JArray(2);
             info["multiroom_network_metrics"] = new JArray(MultiRoomProtocolV2Validation.ByteVolumeMetric);
             info["multiroom_checkpoint_retry_versions"] = new JArray(1);
+            info["multiroom_incremental_selection_policies"] = new JArray(MultiRoomProtocolV2Validation.IncrementalSelectionPolicy);
             ((JArray)info["capabilities"]).Add("multiroom.session.analyze");
             ((JArray)info["capabilities"]).Add("multiroom.session.results");
             return info;
@@ -572,6 +573,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             public bool AdvertiseStudy = true;
             public bool AdvertiseWaitingPolicy = true;
+            public bool AdvertiseIncrementalPolicy = true;
             public bool Configured => true;
             public bool HasBluetoothSupport => true;
             public bool HasRequiredPermissions => true;
@@ -584,6 +586,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             {
                 var info = AdvertiseStudy ? StudyInfo() : new CaptureFakeTransport().Info();
                 if (!AdvertiseWaitingPolicy) info.Remove("multiroom_waiting_policy_versions");
+                if (!AdvertiseIncrementalPolicy) info.Remove("multiroom_incremental_selection_policies");
                 return info;
             }
             public IEnumerator SnifferStatus(Action<string> created, Action<MultiRoomPreflightReply> completed) => Reply("sniffer.status", "{\"status\":\"stopped\"}", created, completed);

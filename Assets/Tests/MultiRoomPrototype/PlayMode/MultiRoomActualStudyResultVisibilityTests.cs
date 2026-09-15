@@ -30,6 +30,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 ["network_units"] = MultiRoomProtocolV2Validation.ByteVolumeUnits,
                 ["network_length_definition"] = MultiRoomProtocolV2Validation.ByteVolumeLengthDefinition,
                 ["waiting_policy_version"] = 2, ["waiting_policy_sha256"] = new string('a', 64),
+                ["incremental_selection_policy"] = context["incremental_selection_policy"],
                 ["analysis_profile"] = MultiRoomProtocolV2Validation.StudyProfile,
                 ["implemented_classifiers"] = new JArray("ClfSpike"), ["placeholder_classifiers"] = new JArray("ClfSeq"),
                 ["diagnostics"] = new JObject { ["capture_frames"] = 100, ["eligible_data_frames"] = 80,
@@ -43,17 +44,22 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 space["space_id"] = eligible["space_id"]; space["data_quality"] = "valid";
                 space["resolved"] = !tbd; space["tbd_count"] = tbd ? 2 : 0;
                 space["device_count"] = 4; space["devices_truncated"] = false;
+                space["incremental_selection_policy"] = body["incremental_selection_policy"].DeepClone();
+                space["predecessor_analysis_id"] = JValue.CreateNull();
+                space["analyzed_device_count"] = 4; space["carried_device_count"] = 0; space["skipped_device_count"] = 0;
+                space["unassessed_device_count"] = 0; space["unresolved_device_count"] = tbd ? 2 : 0;
                 space["devices"] = new JArray(
                     new JObject { ["device_id"] = "AA:00:00:00:00:01", ["monitoring"] = true, ["data_quality"] = "valid" },
                     new JObject { ["device_id"] = "AA:00:00:00:00:02", ["monitoring"] = false, ["data_quality"] = "valid" },
                     new JObject { ["device_id"] = "AA:00:00:00:00:03", ["monitoring"] = tbd ? new JValue("TBD") : new JValue(false), ["data_quality"] = "valid" },
                     new JObject { ["device_id"] = "AA:00:00:00:00:04", ["monitoring"] = tbd ? new JValue("TBD") : new JValue(false), ["data_quality"] = "valid" });
+                foreach (var device in (JArray)space["devices"]) device["assessed"] = true;
                 ((JArray)body["spaces"]).Add(space);
             }
             return body;
         }
 
-        private IEnumerator CompleteResultPhase(string uid)
+        private IEnumerator CompleteResultPhase(string uid, int tailSeconds = 13)
         {
             for (int repetition = 0; repetition < 4; repetition++)
             {
@@ -61,7 +67,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 AckReader(); yield return null; Scan(uid); yield return null;
                 Advance(2); yield return new WaitForSeconds(1.1f); Scan(uid); yield return null;
             }
-            Advance(13); // Ten observed bins, publication boundary, then snapshot grace.
+            Advance(tailSeconds); // Ten observed bins, publication boundary, then snapshot grace.
             for (int index = 0; index < 30; index++) { coordinator.CaptureSession.Tick(); coordinator.TickAdaptiveForTests(); yield return null; }
             coordinator.RefreshPresentation(); yield return null;
         }
@@ -99,7 +105,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(2, coordinator.AdaptiveStudy.PhaseIndex);
             Assert.AreEqual(60, coordinator.AdaptiveStudy.IntervalSeconds);
             Assert.AreEqual(4, coordinator.AdaptiveStudy.CompletedActions.Count);
-            StringAssert.Contains("target unresolved", readiness.Element("title").Text.text);
+            Assert.AreEqual("Wait in the safe area", readiness.Element("title").Text.text);
             string feedback = readiness.Element("body").Text.text;
             StringAssert.Contains("The target remains unresolved.", feedback);
             StringAssert.DoesNotContain("TBD", feedback);
@@ -125,19 +131,20 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(2, coordinator.AdaptiveStudy.PhaseIndex);
             Assert.AreEqual(AdaptiveStudyState.Cooldown, coordinator.AdaptiveStudy.State);
             var readiness = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
-            Assert.AreEqual("Phase results: TBD devices remain", readiness.Element("title").Text.text);
+            Assert.AreEqual("Wait in the safe area", readiness.Element("title").Text.text);
             string summary = readiness.Element("body").Text.text;
-            StringAssert.Contains("AA:00:00:00:00:01 — Monitoring", summary);
-            StringAssert.Contains("AA:00:00:00:00:02 — Not monitoring", summary);
-            StringAssert.Contains("AA:00:00:00:00:03 — TBD", summary);
-            StringAssert.Contains("AA:00:00:00:00:04 — TBD", summary);
+            StringAssert.Contains("**:**:**:**:00:01 — Monitoring", summary);
+            StringAssert.DoesNotContain("**:**:**:**:00:02", summary);
+            StringAssert.DoesNotContain("AA:00:00:00:", summary);
+            StringAssert.Contains("**:**:**:**:00:03 — TBD", summary);
+            StringAssert.Contains("**:**:**:**:00:04 — TBD", summary);
             StringAssert.Contains("4 observed devices; 2 TBD", summary);
             StringAssert.Contains("phase 1 / cp_0001", summary);
             StringAssert.Contains("Continue the scheduled actions and timing phases", summary);
             StringAssert.Contains("safe area", summary);
             Canvas.ForceUpdateCanvases(); LayoutRebuilder.ForceRebuildLayoutImmediate(readiness.Content);
             var bodyText = readiness.Element("body").Text; bodyText.ForceMeshUpdate();
-            Assert.IsFalse(bodyText.isTextTruncated, "All four MACs and waiting instructions must fit above the graph.");
+            Assert.IsFalse(bodyText.isTextTruncated, "Filtered devices and waiting instructions must remain readable above the graph.");
             var bodyCorners = new Vector3[4]; var graphCorners = new Vector3[4];
             bodyText.rectTransform.GetWorldCorners(bodyCorners);
             ((RectTransform)presenter.SpaceGraph.transform).GetWorldCorners(graphCorners);
@@ -145,7 +152,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(0, Count("sniffer.stop"));
             yield return StopStudy();
             string completed = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete).Element("body").Text.text;
-            StringAssert.Contains("AA:00:00:00:00:03 — TBD", completed);
+            StringAssert.Contains("**:**:**:**:00:03 — TBD", completed);
             StringAssert.Contains("Recorded data was retained", completed);
             StringAssert.DoesNotContain("Continue the scheduled actions", completed);
             var completionScreen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete);
@@ -178,7 +185,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(0, coordinator.AdaptiveStudy.CompletedForSpace("space_02"));
             Assert.AreEqual(0, Count("sniffer.stop")); Assert.IsTrue(coordinator.CaptureSession.IsActive);
             var readiness = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
-            Assert.AreEqual("Phase results: target resolved", readiness.Element("title").Text.text);
+            Assert.AreEqual("Round changed: review the safe area", readiness.Element("title").Text.text);
             StringAssert.Contains("Continue until every target room has been tested", readiness.Element("body").Text.text);
             yield return CompleteResultPhase("040002"); yield return AwaitPhase(CapturePhase.Completed);
             Assert.AreEqual(AdaptiveStudyState.Complete, coordinator.AdaptiveStudy.State);
@@ -186,7 +193,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(1, Count("sniffer.stop")); Assert.AreEqual(1, Count("multiroom.session.finalize"));
             string completed = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete).Element("body").Text.text;
             StringAssert.Contains("cp_0001", completed); StringAssert.Contains("cp_0002", completed);
-            StringAssert.Contains("AA:00:00:00:00:01 — Monitoring", completed);
+            StringAssert.Contains("**:**:**:**:00:01 — Monitoring", completed);
         }
 
         [UnityTest]

@@ -22,6 +22,8 @@ namespace CamDetect.MultiRoomPrototype
         public string schedule_profile;
         public int[] phase_intervals_seconds;
         public int cooldown_seconds;
+        public string cooldown_timing_policy;
+        public string incremental_selection_policy;
         public int valid_actions_per_roi;
         public int end_padding_seconds;
         public int post_action_delay_seconds;
@@ -59,7 +61,8 @@ namespace CamDetect.MultiRoomPrototype
         public const int PostActionDelaySeconds = 10;
         public const int SnapshotGraceSeconds = 2;
         public const int CheckpointRetryBudgetSeconds = 30;
-        public const string BuildProfile = "stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10 network_metric=wifi_data_frame_bytes_v1 checkpoint_retry_version=1 snapshot_grace=2 retry_budget=30 interruption_policy_version=1";
+        public const string BuildProfile = "stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10 network_metric=wifi_data_frame_bytes_v1 checkpoint_retry_version=1 snapshot_grace=2 retry_budget=30 interruption_policy_version=1 cooldown_timing_policy=" + MultiRoomAdaptiveStudyScheduler.CooldownTimingPolicy +
+            " incremental_selection_policy=" + CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.IncrementalSelectionPolicy;
 
         public static void Apply(MultiRoomBuildIdentityData identity)
         {
@@ -82,6 +85,8 @@ namespace CamDetect.MultiRoomPrototype
             identity.schedule_profile = ScheduleProfile;
             identity.phase_intervals_seconds = new[] { 30, 60, 120, 240 };
             identity.cooldown_seconds = CooldownSeconds;
+            identity.cooldown_timing_policy = MultiRoomAdaptiveStudyScheduler.CooldownTimingPolicy;
+            identity.incremental_selection_policy = CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.IncrementalSelectionPolicy;
             identity.valid_actions_per_roi = ValidActionsPerRoi;
             identity.end_padding_seconds = EndPaddingSeconds;
             identity.post_action_delay_seconds = PostActionDelaySeconds;
@@ -100,6 +105,8 @@ namespace CamDetect.MultiRoomPrototype
                 identity.checkpoint_retry_version == 1 && identity.snapshot_grace_seconds == SnapshotGraceSeconds && identity.checkpoint_retry_budget_seconds == CheckpointRetryBudgetSeconds &&
                 identity.phase_intervals_seconds != null && identity.phase_intervals_seconds.SequenceEqual(new[] { 30, 60, 120, 240 }) &&
                 identity.cooldown_seconds == CooldownSeconds && identity.valid_actions_per_roi == ValidActionsPerRoi &&
+                identity.cooldown_timing_policy == MultiRoomAdaptiveStudyScheduler.CooldownTimingPolicy &&
+                identity.incremental_selection_policy == CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.IncrementalSelectionPolicy &&
                 identity.end_padding_seconds == EndPaddingSeconds && identity.post_action_delay_seconds == PostActionDelaySeconds &&
                 identity.build_profile == BuildProfile;
         }

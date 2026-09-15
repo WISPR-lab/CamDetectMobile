@@ -6,6 +6,11 @@ capture/checkpoint APK retains its bounded smoke schedule. Neither the scheduler
 nor these changes instantiate or modify the one-room `TimerManager`.
 See [the code-referenced legacy timing table](adaptive-study-timing.md).
 
+The current contract is [continuously scheduled phases](asynchronous-study-timing.md).
+Earlier result-dependent transition and cooldown instructions in this document
+are historical. Current phases advance at accepted fourth exit + observation tail,
+with independent per-ROI deadlines and asynchronous result retirement.
+
 Unexpected interruption follows [local interruption policy 1](interruption-policy.md):
 independent safe stop, preserved evidence and a permanently inactive archive.
 It never initiates old-session synchronization or analysis. Healthy checkpoint

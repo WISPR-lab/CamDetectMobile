@@ -133,6 +133,9 @@ namespace CamDetect.MultiRoomPrototype
         public List<ProtocolEvent> events = new();
         public List<CaptureReceipt> receipts = new();
         public List<JObject> pending_analyses = new();
+        // Origin evidence is retained even if the phase advances before its
+        // completed bins can enter the checkpoint lane. Never replay on restart.
+        public List<JObject> study_checkpoint_origins = new();
         public List<CaptureCheckpointIntent> checkpoint_intents = new();
     }
     public sealed class AtomicCaptureOutbox : IArchivableCaptureOutbox, ICaptureInterruptionJournal
@@ -222,6 +225,13 @@ namespace CamDetect.MultiRoomPrototype
             foreach (var analysis in r.pending_analyses)
                 if (r.manifest.study == null || analysis?["analysis_id"]?.Type != JTokenType.String || analysis["eligible_space_ids"] is not JArray eligible || eligible.Count == 0 ||
                     eligible.Any(id => !r.manifest.channel_map.Any(c => c.space_id == (string)id))) throw new InvalidDataException("CAPTURE_OUTBOX_ANALYSIS_SCOPE");
+            if (r.study_checkpoint_origins == null || r.study_checkpoint_origins.Count > 320)
+                throw new InvalidDataException("CAPTURE_OUTBOX_CHECKPOINT_ORIGIN_BOUND");
+            foreach (var origin in r.study_checkpoint_origins)
+                if (r.manifest.study == null || (string)origin?["session_id"] != r.server_session_id ||
+                    origin["context"] is not JObject || (int?)origin["sample_end_index"] < 0 ||
+                    !JToken.DeepEquals(origin["network_metric"], manifest["network_metric"]))
+                    throw new InvalidDataException("CAPTURE_OUTBOX_CHECKPOINT_ORIGIN_SCOPE");
             foreach (var intent in r.checkpoint_intents)
             {
                 if (intent?.request == null || intent.request.operation != "multiroom.session.checkpoint" ||

@@ -1,5 +1,9 @@
 # Adaptive round / phase study
 
+The current contract is [continuously scheduled phases](asynchronous-study-timing.md).
+The result-dependent transitions and exit-anchored cooldown overlap below are
+historical and are superseded by the observed-exit + tail phase boundary.
+
 This table was recorded before implementation. The existing checkpoint APK is a
 smoke-test profile; it is not the adaptive study or its stopping rule.
 

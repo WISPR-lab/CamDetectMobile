@@ -165,7 +165,8 @@ namespace CamDetect.MultiRoomPrototype
                 (UsesCaptureSession ? " session_service=" + (sessionService?.GetType().Name ?? "missing") : "");
             if (IsNfcAnalyzedStudy) captureEvidence += " source_fingerprint=" + identity.source_fingerprint +
                 " compatible_server_fingerprint=" + identity.compatible_server_fingerprint + " analysis_version=" + identity.analysis_version + " waiting_policy_version=" + identity.waiting_policy_version +
-                " interruption_policy_version=" + identity.interruption_policy_version;
+                " interruption_policy_version=" + identity.interruption_policy_version +
+                " cooldown_timing_policy=" + identity.cooldown_timing_policy + " incremental_selection_policy=" + identity.incremental_selection_policy;
             Debug.Log($"[MultiRoomBoot] build_id={identity.build_id} commit={identity.git_commit} scene={gameObject.scene.name} mode={RuntimeMode} stage={productionStage} command_sink={presenter?.CommandSink?.GetType().Name ?? "missing"} connection_service={ConnectionServiceType} nfc_service={productionNfcService?.GetType().Name ?? "missing"} input={provider?.InputTypeName ?? "none"} bridge_count={NfcBridgeCount}{captureEvidence} analyzed_study={IsNfcAnalyzedStudy} analysis_profile={AnalysisProfile} runtime_integrity={(CanAcceptCommands ? "passed" : "blocked")}", this);
 #endif
         }

@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace CamDetect.MultiRoomPrototype
 {
-    public enum AdaptiveStudyState { NotStarted, Cooldown, Ready, Active, Idle, AwaitingAnalysis, Complete, Interrupted }
+    public enum AdaptiveStudyState { NotStarted, Cooldown, Ready, Active, Idle, AwaitingAnalysis, Complete, Interrupted, ObservationTail }
 
     /// <summary>Round roles are detached from the immutable session-wide channel map.</summary>
     public sealed class AdaptiveStudyRound
@@ -84,6 +84,44 @@ namespace CamDetect.MultiRoomPrototype
         public string SessionId, SpaceId, CheckpointId, AnalysisVersion, Quality;
         public int RoundId, PhaseIndex, SampleEndIndex, ObservedDeviceCount, TbdCount;
         public bool Succeeded;
+        public int? UnresolvedDeviceCount;
+        public bool? Resolved;
+    }
+
+    /// <summary>Participant progress for one immutable target channel. Background
+    /// work is counted independently and never grants permission for an action.</summary>
+    public sealed class AdaptiveRoiProgress
+    {
+        public string SpaceId { get; internal set; }
+        public int RoundId { get; internal set; }
+        public int PhaseIndex { get; internal set; } = 1;
+        public int IntervalSeconds { get; internal set; } = MultiRoomAdaptiveStudyScheduler.DefaultIntervalSeconds;
+        public int CompletedInPhase { get; internal set; }
+        public int RepetitionIndex => Math.Min(MultiRoomAdaptiveStudyScheduler.ActionsPerPhase, CompletedInPhase + 1);
+        public double NextEligibleAt { get; internal set; }
+        public double PhaseActivatedAt { get; internal set; }
+        public double CooldownAnchor { get; internal set; }
+        public string CooldownAnchorReason { get; internal set; }
+        public double? ObservationDeadline { get; internal set; }
+        public double? LastPhaseBoundaryAt { get; internal set; }
+        public double? PhaseBoundaryAt => ObservationDeadline ?? LastPhaseBoundaryAt;
+        public double? LastResultReceivedAt { get; internal set; }
+        public AdaptiveStudyResult LastAcceptedDecision { get; internal set; }
+        public int PendingAnalysisJobs { get; internal set; }
+        public bool Retired { get; internal set; }
+        // Scheduling disposition and latest evidence are separate: a late
+        // unresolved result cannot rewind a round that has already finished.
+        public bool Resolved => AnalysisQuality == "valid" && LastAcceptedDecision != null &&
+            LastAcceptedDecision.Succeeded && LastAcceptedDecision.ObservedDeviceCount > 0 &&
+            LastAcceptedDecision.TbdCount == 0 && (LastAcceptedDecision.UnresolvedDeviceCount ?? LastAcceptedDecision.TbdCount) == 0 &&
+            LastAcceptedDecision.Resolved != false;
+        public bool RetirementPending { get; internal set; }
+        public bool Exhausted { get; internal set; }
+        public bool RetryRequired { get; internal set; }
+        public string AnalysisQuality { get; internal set; }
+        public AdaptiveStudyState State { get; internal set; } = AdaptiveStudyState.NotStarted;
+        internal bool WaitingConfirmed;
+        internal double? PreviousCompletion;
     }
 
     /// <summary>Availability evidence, never a classifier result or a TBD count.</summary>
@@ -112,51 +150,64 @@ namespace CamDetect.MultiRoomPrototype
         public const int CooldownSeconds = 300;
         public const int FirstRoiBaselineSeconds = 90;
         public const string Profile = "adaptive_round_phase_v1";
+        public const string CooldownTimingPolicy = "per_roi_tail_boundary_nonblocking_v1";
         public const double MaximumScanAgeSeconds = 1;
 
         private sealed class ExpectedResult
         {
-            public string CheckpointId, AnalysisVersion;
-            public int SampleEndIndex, PhaseIndex, RepetitionIndex, ActivityGeneration;
-            public bool Valid, Applied, Deferred, InvalidResult;
-            public double SelectedAt;
+            public string CheckpointId, AnalysisVersion, SpaceId;
+            public int RoundId, SampleEndIndex, PhaseIndex, RepetitionIndex;
+            public bool Applied, Deferred;
         }
 
         private readonly string sessionId;
         private readonly AdaptiveStudyRound[] rounds;
         private readonly Func<double> clock;
         private readonly double endPadding, postActionDelay;
-        private readonly Dictionary<string, int> counts = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, AdaptiveRoiProgress> progress = new(StringComparer.Ordinal);
         private readonly Dictionary<string, ExpectedResult> results = new(StringComparer.Ordinal);
-        private readonly HashSet<string> resolved = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, double> previousCompletion = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> activityGenerations = new(StringComparer.Ordinal);
         private readonly List<AdaptiveCompletedAction> completed = new();
         private readonly List<int> exhausted = new();
         private readonly List<AdaptiveStudyContinuation> continuations = new();
         private int roundPosition;
         private double lastClock = double.NegativeInfinity, actionStartedAt;
+        private double? lastGlobalCompletion;
+        private string selectedSpaceId;
 
         public AdaptiveStudyState State { get; private set; } = AdaptiveStudyState.NotStarted;
         public AdaptiveStudyRound CurrentRound => rounds[roundPosition];
-        public int PhaseIndex { get; private set; } = 1;
-        public int IntervalSeconds { get; private set; } = DefaultIntervalSeconds;
+        private AdaptiveRoiProgress Selected => selectedSpaceId != null ? progress[selectedSpaceId] : null;
+        public int PhaseIndex => Selected?.PhaseIndex ?? 1;
+        public int IntervalSeconds => Selected?.IntervalSeconds ?? DefaultIntervalSeconds;
         public double Deadline { get; private set; }
-        public bool WaitingConfirmed { get; private set; }
-        public bool RetryRequired { get; private set; }
+        // Retained presentation accessors now project the selected ROI. The
+        // cooldown starts at its scheduled observation boundary, never a result.
+        public double? EligibleCooldownAnchor => null;
+        public double? CooldownAnchor => Selected?.CooldownAnchor;
+        public string CooldownAnchorReason => Selected?.CooldownAnchorReason;
+        public double? LastResultReceivedAt { get; private set; }
+        public double? DecisionAvailableAt { get; private set; }
+        public double PhaseActivatedAt => Selected?.PhaseActivatedAt ?? 0;
+        public bool WaitingConfirmed => Selected?.WaitingConfirmed == true;
+        public bool RetryRequired => Selected?.RetryRequired == true;
         public bool UsesAssumedIdleCompliance => CurrentRound.WaitingPolicyVersion == 2;
         public string ActiveSpaceId { get; private set; }
         public string ErrorCode { get; private set; }
-        public string AnalysisBlockReason { get; private set; }
+        // Historical name used by presentation; this is quality information only.
+        public string AnalysisBlockReason => Selected?.AnalysisQuality != "valid" ? Selected?.AnalysisQuality : null;
         public string WaitingReason { get; private set; }
         public int GlobalActionId => completed.Count + 1;
         public IReadOnlyList<AdaptiveCompletedAction> CompletedActions => completed.AsReadOnly();
         public IReadOnlyList<int> ExhaustedRoundIds => exhausted.AsReadOnly();
         public IReadOnlyList<AdaptiveStudyContinuation> ContinuationsWithoutResult => continuations.AsReadOnly();
-        public IReadOnlyList<string> UnresolvedSpaceIds => CurrentRound.TargetSpaceIds.Where(id => !resolved.Contains(id)).ToArray();
-        public string CurrentSpaceId => ActiveSpaceId ?? CurrentRound.TargetSpaceIds.FirstOrDefault(id =>
-            !resolved.Contains(id) && CompletedForSpace(id) < ActionsPerPhase);
-        public int RepetitionIndex => CurrentSpaceId == null ? 0 : CompletedForSpace(CurrentSpaceId) + 1;
+        public IReadOnlyList<AdaptiveRoiProgress> RoiProgress => rounds.SelectMany(r => r.TargetSpaceIds).Select(id => progress[id]).ToArray();
+        public AdaptiveRoiProgress GetProgress(string spaceId) => spaceId != null && progress.TryGetValue(spaceId, out var roi) ? roi : null;
+        public int GetPhaseIndex(string spaceId) => GetProgress(spaceId)?.PhaseIndex ?? 1;
+        public int GetIntervalSeconds(string spaceId) => GetProgress(spaceId)?.IntervalSeconds ?? DefaultIntervalSeconds;
+        public IReadOnlyList<string> UnresolvedSpaceIds => CurrentRound.TargetSpaceIds.Where(id => !progress[id].Resolved).ToArray();
+        public string CurrentSpaceId => ActiveSpaceId ?? (Selected != null && !Selected.Retired && !Selected.Exhausted ? selectedSpaceId : null);
+        public int RepetitionIndex => CurrentSpaceId == null ? 0 : GetProgress(CurrentSpaceId).RepetitionIndex;
         public double RemainingSeconds => Math.Max(0, Deadline - ReadClock());
         // This controls scheduler exhaustion only. Legacy classifier metadata
         // ReachMaxInterval means interval >= 300, which is false for 30..240.
@@ -167,8 +218,7 @@ namespace CamDetect.MultiRoomPrototype
             {
                 double now = ReadClock();
                 if (State == AdaptiveStudyState.Interrupted) return Array.Empty<AdaptiveCompletedAction>();
-                return completed.Where(a => a.RoundId == CurrentRound.RoundId && a.PhaseIndex == PhaseIndex &&
-                    a.CheckpointType != null && !a.CheckpointRegistered && now >= a.ObservationDeadline).ToArray();
+                return completed.Where(a => a.CheckpointType != null && !a.CheckpointRegistered && now >= a.ObservationDeadline).ToArray();
             }
         }
 
@@ -186,9 +236,11 @@ namespace CamDetect.MultiRoomPrototype
             this.clock = clock;
             this.endPadding = endPadding;
             this.postActionDelay = postActionDelay;
+            foreach (var round in this.rounds)
+                foreach (string id in round.TargetSpaceIds) progress[id] = new AdaptiveRoiProgress { SpaceId = id, RoundId = round.RoundId };
         }
 
-        public int CompletedForSpace(string spaceId) => spaceId != null && counts.TryGetValue(spaceId, out int count) ? count : 0;
+        public int CompletedForSpace(string spaceId) => GetProgress(spaceId)?.CompletedInPhase ?? 0;
 
         public void Start()
         {
@@ -202,14 +254,10 @@ namespace CamDetect.MultiRoomPrototype
         {
             double now = ReadClock();
             if (State == AdaptiveStudyState.NotStarted || State == AdaptiveStudyState.Complete ||
-                State == AdaptiveStudyState.Interrupted || State == AdaptiveStudyState.Active) return;
-            if (TryAdvance(now)) return;
-            if (CurrentSpaceId == null)
-            {
-                State = AdaptiveStudyState.AwaitingAnalysis;
-                return;
-            }
-            if (now >= Deadline && (UsesAssumedIdleCompliance ? !RetryRequired : WaitingConfirmed)) State = AdaptiveStudyState.Ready;
+                State == AdaptiveStudyState.Interrupted) return;
+            AdvancePhaseBoundaries(now);
+            if (ActiveSpaceId != null) return;
+            SelectParticipantStep(now);
         }
 
         /// <summary>This is participant self-report, never inferred from a doorway tap.</summary>
@@ -218,16 +266,16 @@ namespace CamDetect.MultiRoomPrototype
             if (UsesAssumedIdleCompliance) return false;
             Tick();
             if (State == AdaptiveStudyState.NotStarted || State == AdaptiveStudyState.Complete ||
-                State == AdaptiveStudyState.Interrupted || State == AdaptiveStudyState.Active || spaceId != CurrentRound.WaitingSpaceId)
+                State == AdaptiveStudyState.Interrupted || State == AdaptiveStudyState.Active || Selected == null || spaceId != CurrentRound.WaitingSpaceId)
                 return false;
             if (resetQuiet)
             {
-                bool untested = CurrentSpaceId != null && !previousCompletion.ContainsKey(CurrentSpaceId);
-                Deadline = Math.Max(Deadline, ReadClock() + (untested ? FirstRoiBaselineSeconds : IntervalSeconds));
+                bool untested = !Selected.PreviousCompletion.HasValue;
+                Selected.NextEligibleAt = Math.Max(Deadline, ReadClock() + (untested ? FirstRoiBaselineSeconds : IntervalSeconds));
                 WaitingReason = untested ? "first_roi_clean_baseline" : "invalid_action_quiet_interval";
                 State = AdaptiveStudyState.Idle;
             }
-            WaitingConfirmed = true;
+            Selected.WaitingConfirmed = true;
             Tick();
             return true;
         }
@@ -240,10 +288,22 @@ namespace CamDetect.MultiRoomPrototype
             if (!UsesAssumedIdleCompliance || !RetryRequired || State != AdaptiveStudyState.Idle) return false;
             double now = ReadClock();
             if (State == AdaptiveStudyState.Interrupted) return false;
-            bool untested = CurrentSpaceId != null && !previousCompletion.ContainsKey(CurrentSpaceId);
-            Deadline = Math.Max(Deadline, now + (untested ? FirstRoiBaselineSeconds : IntervalSeconds));
+            bool untested = Selected != null && !Selected.PreviousCompletion.HasValue;
+            Selected.NextEligibleAt = Deadline = Math.Max(Deadline, now + (untested ? FirstRoiBaselineSeconds : IntervalSeconds));
             WaitingReason = untested ? "first_roi_clean_baseline" : "invalid_action_quiet_interval";
-            RetryRequired = false;
+            Selected.RetryRequired = false;
+            lastGlobalCompletion = now;
+            RefreshQuietDeadlines();
+            if (Selected.RetirementPending)
+            {
+                // A mistake invalidated the active attempt after its older
+                // evidence resolved the ROI. The explicit reset closes that
+                // uncertainty; do not request a new repetition solely to retire.
+                // Leave selection until the coordinator records its reset event.
+                Selected.Retired = true;
+                Selected.RetirementPending = false;
+                Selected.State = AdaptiveStudyState.Complete;
+            }
             return true;
         }
 
@@ -256,7 +316,8 @@ namespace CamDetect.MultiRoomPrototype
             ActiveSpaceId = spaceId;
             activityGenerations[spaceId] = activityGenerations.TryGetValue(spaceId, out int generation) ? generation + 1 : 1;
             actionStartedAt = observedAtSeconds;
-            WaitingConfirmed = false;
+            Selected.WaitingConfirmed = false;
+            Selected.State = AdaptiveStudyState.Active;
             State = AdaptiveStudyState.Active;
             return true;
         }
@@ -268,30 +329,34 @@ namespace CamDetect.MultiRoomPrototype
             if (State != AdaptiveStudyState.Active || spaceId != ActiveSpaceId ||
                 !FreshScan(observedAtSeconds, now) || observedAtSeconds <= actionStartedAt) return false;
             int repetition = CompletedForSpace(spaceId) + 1;
+            var roi = progress[spaceId];
             string type = repetition == ActionsPerPhase ? "phase_end" : PhaseIndex > 1 ? "post_action" : null;
             action = new AdaptiveCompletedAction
             {
                 RoundId = CurrentRound.RoundId, PhaseIndex = PhaseIndex, SpaceId = spaceId,
                 RepetitionIndex = repetition, GlobalActionId = GlobalActionId,
                 StartedAt = actionStartedAt, CompletedAt = observedAtSeconds, IntervalSeconds = IntervalSeconds,
-                ActualPerRoiInterval = previousCompletion.TryGetValue(spaceId, out double previous) ? actionStartedAt - previous : (double?)null,
+                ActualPerRoiInterval = roi.PreviousCompletion.HasValue ? actionStartedAt - roi.PreviousCompletion.Value : (double?)null,
                 CheckpointType = type,
                 ActivityGeneration = activityGenerations[spaceId],
                 ObservationDeadline = observedAtSeconds + (type == "phase_end" ? endPadding : postActionDelay)
             };
             completed.Add(action);
-            counts[spaceId] = repetition;
-            previousCompletion[spaceId] = observedAtSeconds;
+            roi.CompletedInPhase = repetition;
+            roi.PreviousCompletion = lastGlobalCompletion = observedAtSeconds;
             ActiveSpaceId = null;
-            Deadline = observedAtSeconds + IntervalSeconds;
-            WaitingReason = "phase_idle_interval";
-            if (CurrentSpaceId != null && !previousCompletion.ContainsKey(CurrentSpaceId))
-            {
-                Deadline = Math.Max(Deadline, observedAtSeconds + FirstRoiBaselineSeconds);
-                WaitingReason = "first_roi_clean_baseline";
-            }
-            WaitingConfirmed = false;
-            State = CurrentSpaceId == null ? AdaptiveStudyState.AwaitingAnalysis : AdaptiveStudyState.Idle;
+            roi.NextEligibleAt = observedAtSeconds + roi.IntervalSeconds;
+            roi.WaitingConfirmed = false;
+            roi.State = AdaptiveStudyState.Idle;
+            if (repetition == ActionsPerPhase)
+            { roi.NextEligibleAt = action.ObservationDeadline; roi.ObservationDeadline = action.ObservationDeadline; roi.State = AdaptiveStudyState.ObservationTail; }
+            if (roi.RetirementPending) { roi.Retired = true; roi.RetirementPending = false; roi.State = AdaptiveStudyState.Complete; }
+            // Another instructed action is not clean idle. Preserve each fixed
+            // phase anchor and apply the existing clean-baseline/interval lower
+            // bound using the latest actual accepted exit.
+            RefreshQuietDeadlines();
+            State = roi.State;
+            SelectParticipantStep(now);
             return true;
         }
 
@@ -299,35 +364,34 @@ namespace CamDetect.MultiRoomPrototype
         {
             double now = ReadClock();
             if (State == AdaptiveStudyState.Interrupted || action == null || !completed.Contains(action) ||
-                action.RoundId != CurrentRound.RoundId || action.PhaseIndex != PhaseIndex || action.CheckpointType == null ||
+                action.CheckpointType == null ||
                 action.CheckpointRegistered || now < action.ObservationDeadline || string.IsNullOrEmpty(checkpointId) ||
                 sampleEndIndex < 0 || string.IsNullOrEmpty(analysisVersion)) return false;
-            if (results.TryGetValue(action.SpaceId, out ExpectedResult previous) &&
-                (previous.RepetitionIndex >= action.RepetitionIndex || previous.SampleEndIndex >= sampleEndIndex)) return false;
+            string key = ResultKey(checkpointId, action.SpaceId);
+            if (results.ContainsKey(key)) return false;
             action.CheckpointRegistered = true;
-            results[action.SpaceId] = new ExpectedResult
+            results[key] = new ExpectedResult
             {
                 CheckpointId = checkpointId, SampleEndIndex = sampleEndIndex, AnalysisVersion = analysisVersion,
-                PhaseIndex = action.PhaseIndex, RepetitionIndex = action.RepetitionIndex,
-                ActivityGeneration = action.ActivityGeneration, SelectedAt = now
+                RoundId = action.RoundId, SpaceId = action.SpaceId, PhaseIndex = action.PhaseIndex, RepetitionIndex = action.RepetitionIndex
             };
+            progress[action.SpaceId].PendingAnalysisJobs++;
             return true;
         }
 
         public bool MarkCheckpointDeferred(string checkpointId)
         {
-            if (string.IsNullOrEmpty(checkpointId) || State == AdaptiveStudyState.Interrupted || State == AdaptiveStudyState.Complete)
+            if (string.IsNullOrEmpty(checkpointId) || State == AdaptiveStudyState.Interrupted)
                 return false;
             bool changed = false;
             foreach (var pair in results.Where(p => p.Value.CheckpointId == checkpointId))
             {
                 var expected = pair.Value;
-                // Do not let availability fallback bypass a rejected statistical
-                // result, a newer action, or a checkpoint from an earlier phase.
-                if (expected.Applied || expected.InvalidResult || expected.Deferred || expected.PhaseIndex != PhaseIndex ||
-                    expected.RepetitionIndex != CompletedForSpace(pair.Key) || ActiveSpaceId == pair.Key ||
-                    !activityGenerations.TryGetValue(pair.Key, out int generation) || generation != expected.ActivityGeneration) continue;
+                if (expected.Applied || expected.Deferred) continue;
                 expected.Deferred = true; changed = true;
+                continuations.Add(new AdaptiveStudyContinuation { SessionId = sessionId, SpaceId = expected.SpaceId,
+                    CheckpointId = expected.CheckpointId, RoundId = expected.RoundId, PhaseIndex = expected.PhaseIndex,
+                    SampleEndIndex = expected.SampleEndIndex });
             }
             if (changed) Tick();
             return changed;
@@ -335,28 +399,56 @@ namespace CamDetect.MultiRoomPrototype
 
         public bool ApplyResult(AdaptiveStudyResult result)
         {
-            if (result == null || State == AdaptiveStudyState.Interrupted || State == AdaptiveStudyState.Complete ||
-                result.SessionId != sessionId || result.RoundId != CurrentRound.RoundId || result.PhaseIndex != PhaseIndex ||
-                string.IsNullOrEmpty(result.SpaceId) || !results.TryGetValue(result.SpaceId, out ExpectedResult expected) ||
+            if (result == null || State == AdaptiveStudyState.Interrupted ||
+                result.SessionId != sessionId || string.IsNullOrEmpty(result.SpaceId) ||
+                !results.TryGetValue(ResultKey(result.CheckpointId, result.SpaceId), out ExpectedResult expected) ||
                 result.CheckpointId != expected.CheckpointId || result.SampleEndIndex != expected.SampleEndIndex ||
-                result.AnalysisVersion != expected.AnalysisVersion || expected.PhaseIndex != PhaseIndex ||
-                expected.RepetitionIndex != CompletedForSpace(result.SpaceId) || ActiveSpaceId == result.SpaceId || expected.Applied)
+                result.AnalysisVersion != expected.AnalysisVersion || result.RoundId != expected.RoundId ||
+                result.PhaseIndex != expected.PhaseIndex || expected.Applied)
                 return false;
-            if (!activityGenerations.TryGetValue(result.SpaceId, out int activityGeneration) ||
-                activityGeneration != expected.ActivityGeneration) return false;
-            if (!result.Succeeded || result.Quality != "valid" || result.ObservedDeviceCount <= 0 || result.TbdCount < 0 ||
-                result.TbdCount > result.ObservedDeviceCount || (PhaseIndex == 1 && expected.RepetitionIndex < ActionsPerPhase))
+            var roi = progress[result.SpaceId];
+            if (roi.LastAcceptedDecision != null && result.SampleEndIndex <= roi.LastAcceptedDecision.SampleEndIndex)
+            { expected.Applied = true; roi.PendingAnalysisJobs--; return false; }
+            double now = ReadClock();
+            if (State == AdaptiveStudyState.Interrupted) return false;
+            expected.Applied = true;
+            roi.PendingAnalysisJobs--;
+            roi.LastResultReceivedAt = LastResultReceivedAt = now;
+            // An accepted newer invalid/unassessed outcome also supersedes an
+            // older conflicting claim. Its numerical TBD count is never used as
+            // a substitute for complete valid evidence.
+            roi.LastAcceptedDecision = CopyResult(result);
+            // Only a newer accepted outcome can replace a pending retirement.
+            // Registering new work or entering a new action cannot revoke it.
+            roi.RetirementPending = false;
+            int unresolved = result.UnresolvedDeviceCount ?? result.TbdCount;
+            bool validEvidence = result.Succeeded && result.Quality == "valid" && result.ObservedDeviceCount > 0 && result.TbdCount >= 0 &&
+                result.TbdCount <= result.ObservedDeviceCount && unresolved >= result.TbdCount && unresolved <= result.ObservedDeviceCount &&
+                (expected.PhaseIndex != 1 || expected.RepetitionIndex >= ActionsPerPhase);
+            bool resolving = validEvidence && result.TbdCount == 0 && unresolved == 0 && result.Resolved != false;
+            if (!resolving && roi.Retired && !roi.Exhausted && roi.RoundId == CurrentRound.RoundId && State != AdaptiveStudyState.Complete)
             {
-                expected.InvalidResult = true;
-                expected.Deferred = false;
-                AnalysisBlockReason = !result.Succeeded || string.IsNullOrEmpty(result.Quality) ? "analysis_error" : result.Quality != "valid" ? result.Quality :
+                // New unresolved evidence can restore only remaining actions in
+                // the current round. Preserve counters, anchors, bounds and any
+                // other ROI's active action. Past graph rounds never rewind.
+                roi.Retired = false;
+                roi.State = roi.ObservationDeadline.HasValue ? AdaptiveStudyState.ObservationTail :
+                    roi.CompletedInPhase > 0 ? AdaptiveStudyState.Idle : AdaptiveStudyState.Cooldown;
+            }
+            if (!validEvidence)
+            {
+                roi.AnalysisQuality = !result.Succeeded || string.IsNullOrEmpty(result.Quality) ? "analysis_error" : result.Quality != "valid" ? result.Quality :
                     result.ObservedDeviceCount <= 0 ? "no_eligible_traffic" : "insufficient_action_history";
+                Tick();
                 return true;
             }
-            expected.Applied = expected.Valid = true;
-            expected.Deferred = expected.InvalidResult = false;
-            AnalysisBlockReason = null;
-            if (result.TbdCount == 0) resolved.Add(result.SpaceId);
+            roi.AnalysisQuality = "valid";
+            DecisionAvailableAt = now;
+            if (resolving)
+            {
+                if (ActiveSpaceId == result.SpaceId || roi.RetryRequired) roi.RetirementPending = true;
+                else { roi.Retired = true; roi.State = AdaptiveStudyState.Complete; }
+            }
             Tick();
             return true;
         }
@@ -366,90 +458,137 @@ namespace CamDetect.MultiRoomPrototype
         {
             double now = ReadClock();
             if (State != AdaptiveStudyState.Active && State != AdaptiveStudyState.Ready) return;
-            string affectedSpace = CurrentSpaceId;
-            results.Remove(affectedSpace);
-            // A wrong doorway scan while armed establishes uncertainty even
-            // before a valid target entry. Do not accept results predating it.
+            var roi = Selected;
+            string affectedSpace = roi.SpaceId;
+            // The attempt stays invalid, but a completed older immutable prefix
+            // remains usable. Its own recorded invalid-window metadata controls
+            // evidence validity; newer activity is not blanket result staleness.
             if (State == AdaptiveStudyState.Ready)
                 activityGenerations[affectedSpace] = activityGenerations.TryGetValue(affectedSpace, out int generation) ? generation + 1 : 1;
             ActiveSpaceId = null;
-            Deadline = now + IntervalSeconds;
+            Deadline = roi.NextEligibleAt = now + IntervalSeconds;
             WaitingReason = "invalid_action_quiet_interval";
-            if (CurrentSpaceId != null && !previousCompletion.ContainsKey(CurrentSpaceId))
+            if (!roi.PreviousCompletion.HasValue)
             {
-                Deadline = Math.Max(Deadline, now + FirstRoiBaselineSeconds);
+                Deadline = roi.NextEligibleAt = Math.Max(Deadline, now + FirstRoiBaselineSeconds);
                 WaitingReason = "first_roi_clean_baseline";
             }
-            WaitingConfirmed = false;
-            RetryRequired = UsesAssumedIdleCompliance;
+            roi.WaitingConfirmed = false;
+            roi.RetryRequired = UsesAssumedIdleCompliance;
+            roi.State = AdaptiveStudyState.Idle;
+            lastGlobalCompletion = now;
+            RefreshQuietDeadlines();
             State = AdaptiveStudyState.Idle;
         }
 
         public void Interrupt(string reason)
         {
+            // Capture's normal drain/stop changes its transport phase after the
+            // participant schedule has completed. Preserve that terminal fact;
+            // capture faults retain their separate interruption/archive policy.
             if (State == AdaptiveStudyState.Complete) return;
             ActiveSpaceId = null;
-            WaitingConfirmed = false;
+            if (Selected != null) Selected.WaitingConfirmed = false;
             ErrorCode = string.IsNullOrEmpty(reason) ? "STUDY_INTERRUPTED" : reason;
             State = AdaptiveStudyState.Interrupted;
         }
 
-        private bool TryAdvance(double now)
-        {
-            bool allResolved = CurrentRound.TargetSpaceIds.All(resolved.Contains);
-            bool phaseReady = CurrentRound.TargetSpaceIds.Where(id => !resolved.Contains(id)).All(id =>
-                CompletedForSpace(id) == ActionsPerPhase && results.TryGetValue(id, out ExpectedResult result) &&
-                (result.Valid || result.Deferred && !result.InvalidResult) && result.PhaseIndex == PhaseIndex && result.RepetitionIndex == ActionsPerPhase);
-            if (!allResolved && !phaseReady) return false;
-            var deferred = CurrentRound.TargetSpaceIds.Where(id => !resolved.Contains(id) && results.TryGetValue(id, out var result) && result.Deferred).ToArray();
-            // Retry processing does not become additional instructed quiet time.
-            // For an unavailable phase decision, the existing 300-second cooldown
-            // starts at the frozen selection barrier, not at retry expiration.
-            double transitionAnchor = deferred.Length == 0 ? now : CurrentRound.TargetSpaceIds
-                .Where(results.ContainsKey).Max(id => results[id].SelectedAt);
-            foreach (string id in deferred)
-                continuations.Add(new AdaptiveStudyContinuation { SessionId = sessionId, SpaceId = id,
-                    CheckpointId = results[id].CheckpointId, RoundId = CurrentRound.RoundId,
-                    PhaseIndex = PhaseIndex, SampleEndIndex = results[id].SampleEndIndex });
-            if (allResolved || IntervalPolicyExhausted)
-            {
-                if (!allResolved) exhausted.Add(CurrentRound.RoundId);
-                if (roundPosition + 1 == rounds.Length)
-                {
-                    State = AdaptiveStudyState.Complete;
-                    return true;
-                }
-                roundPosition++;
-                BeginRound(transitionAnchor);
-                return true;
-            }
-            PhaseIndex++;
-            IntervalSeconds *= 2;
-            counts.Clear();
-            results.Clear();
-            AnalysisBlockReason = null;
-            Deadline = transitionAnchor + CooldownSeconds;
-            WaitingReason = "inter_phase_cooldown";
-            WaitingConfirmed = false;
-            RetryRequired = false;
-            State = AdaptiveStudyState.Cooldown;
-            return true;
-        }
-
         private void BeginRound(double now)
         {
-            PhaseIndex = 1;
-            IntervalSeconds = DefaultIntervalSeconds;
-            counts.Clear();
-            results.Clear();
-            resolved.Clear();
-            AnalysisBlockReason = null;
+            foreach (string id in CurrentRound.TargetSpaceIds)
+            {
+                var roi = progress[id];
+                roi.PhaseActivatedAt = roi.CooldownAnchor = now;
+                roi.CooldownAnchorReason = "round_transition";
+                roi.NextEligibleAt = now + CooldownSeconds;
+                roi.State = AdaptiveStudyState.Cooldown;
+            }
+            selectedSpaceId = CurrentRound.TargetSpaceIds.First();
             Deadline = now + CooldownSeconds;
             WaitingReason = "initial_round_cooldown";
-            WaitingConfirmed = false;
-            RetryRequired = false;
             State = AdaptiveStudyState.Cooldown;
         }
+
+        private void AdvancePhaseBoundaries(double now)
+        {
+            foreach (string id in CurrentRound.TargetSpaceIds)
+            {
+                var roi = progress[id];
+                if (roi.Retired || roi.Exhausted || !roi.ObservationDeadline.HasValue || now < roi.ObservationDeadline.Value) continue;
+                double boundary = roi.ObservationDeadline.Value;
+                roi.ObservationDeadline = null;
+                roi.LastPhaseBoundaryAt = boundary;
+                if (roi.IntervalSeconds * 2 > MaximumIntervalSeconds)
+                { roi.Exhausted = true; roi.State = AdaptiveStudyState.Complete; continue; }
+                roi.PhaseIndex++;
+                roi.IntervalSeconds *= 2;
+                roi.CompletedInPhase = 0;
+                roi.CooldownAnchor = roi.PhaseActivatedAt = boundary;
+                roi.CooldownAnchorReason = "phase_observation_boundary";
+                roi.NextEligibleAt = boundary + CooldownSeconds;
+                roi.State = AdaptiveStudyState.Cooldown;
+                roi.WaitingConfirmed = false;
+                roi.RetryRequired = false;
+            }
+            RefreshQuietDeadlines();
+        }
+
+        private void RefreshQuietDeadlines()
+        {
+            if (!lastGlobalCompletion.HasValue) return;
+            foreach (string id in CurrentRound.TargetSpaceIds)
+            {
+                var roi = progress[id];
+                if (roi.Retired || roi.Exhausted || roi.ObservationDeadline.HasValue) continue;
+                roi.NextEligibleAt = Math.Max(roi.NextEligibleAt, lastGlobalCompletion.Value +
+                    (roi.PreviousCompletion.HasValue ? roi.IntervalSeconds : FirstRoiBaselineSeconds));
+            }
+        }
+
+        private void SelectParticipantStep(double now)
+        {
+            if (ActiveSpaceId != null || State == AdaptiveStudyState.Interrupted) return;
+            var next = CurrentRound.TargetSpaceIds.Select(id => progress[id]).Where(r => !r.Retired && !r.Exhausted)
+                .OrderBy(r => r.PhaseIndex).ThenBy(r => r.SpaceId, StringComparer.Ordinal).FirstOrDefault();
+            if (next == null)
+            {
+                if (CurrentRound.TargetSpaceIds.Any(id => progress[id].Exhausted && !progress[id].Retired) && !exhausted.Contains(CurrentRound.RoundId))
+                    exhausted.Add(CurrentRound.RoundId);
+                if (roundPosition + 1 < rounds.Length) { roundPosition++; BeginRound(now); return; }
+                // The end-of-study drain must be able to select every required
+                // immutable checkpoint after its observation tail, even if its
+                // ROI was retired while an action was active.
+                double finalTail = completed.Where(a => a.CheckpointType != null).Select(a => a.ObservationDeadline).DefaultIfEmpty(now).Max();
+                Deadline = finalTail;
+                State = now < finalTail ? AdaptiveStudyState.ObservationTail : AdaptiveStudyState.Complete;
+                WaitingReason = "final_observation_tail";
+                return;
+            }
+            selectedSpaceId = next.SpaceId;
+            if (next.ObservationDeadline.HasValue)
+            {
+                Deadline = next.ObservationDeadline.Value;
+                State = next.State = AdaptiveStudyState.ObservationTail;
+                WaitingReason = "phase_observation_tail";
+                return;
+            }
+            Deadline = next.NextEligibleAt;
+            if (now >= Deadline && (UsesAssumedIdleCompliance ? !next.RetryRequired : next.WaitingConfirmed))
+                State = next.State = AdaptiveStudyState.Ready;
+            else State = next.State = next.RetryRequired || next.CompletedInPhase > 0 ? AdaptiveStudyState.Idle : AdaptiveStudyState.Cooldown;
+            WaitingReason = next.RetryRequired ? "invalid_action_quiet_interval" :
+                !next.PreviousCompletion.HasValue && lastGlobalCompletion.HasValue && Deadline >= lastGlobalCompletion.Value + FirstRoiBaselineSeconds &&
+                    Deadline > next.CooldownAnchor + CooldownSeconds ? "first_roi_clean_baseline" :
+                next.CompletedInPhase > 0 ? "phase_idle_interval" : next.PhaseIndex == 1 ? "initial_round_cooldown" : "inter_phase_cooldown";
+        }
+
+        private static string ResultKey(string checkpointId, string spaceId) => checkpointId + "\0" + spaceId;
+        private static AdaptiveStudyResult CopyResult(AdaptiveStudyResult r) => new AdaptiveStudyResult {
+            SessionId = r.SessionId, SpaceId = r.SpaceId, CheckpointId = r.CheckpointId, AnalysisVersion = r.AnalysisVersion,
+            Quality = r.Quality, RoundId = r.RoundId, PhaseIndex = r.PhaseIndex, SampleEndIndex = r.SampleEndIndex,
+            ObservedDeviceCount = r.ObservedDeviceCount, TbdCount = r.TbdCount, Succeeded = r.Succeeded,
+            UnresolvedDeviceCount = r.UnresolvedDeviceCount, Resolved = r.Resolved
+        };
 
         private double ReadClock()
         {

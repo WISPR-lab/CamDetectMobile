@@ -124,6 +124,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                         responseBody["multiroom_waiting_policy_versions"] = new JArray(2);
                         responseBody["multiroom_network_metrics"] = new JArray(MultiRoomProtocolV2Validation.ByteVolumeMetric);
                         responseBody["multiroom_checkpoint_retry_versions"] = new JArray(1);
+                        responseBody["multiroom_incremental_selection_policies"] = new JArray(MultiRoomProtocolV2Validation.IncrementalSelectionPolicy);
                         ((JArray)responseBody["capabilities"]).Add("multiroom.session.analyze");
                         ((JArray)responseBody["capabilities"]).Add("multiroom.session.results");
                     }

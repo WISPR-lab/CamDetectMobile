@@ -15,6 +15,8 @@ $script:base = [ordered]@{
     checkpoints = $true; analyzed_study = $true; analysis_profile = 'adaptive_round_phase_v1'; analysis_version = 2; checkpoint_timing_version = 1; waiting_policy_version = 2
     schedule_profile = 'adaptive-30-60-120-240-v1'; phase_intervals_seconds = @(30,60,120,240)
     cooldown_seconds = 300; valid_actions_per_roi = 4; end_padding_seconds = 10; post_action_delay_seconds = 10
+    cooldown_timing_policy = 'per_roi_tail_boundary_nonblocking_v1'
+    incremental_selection_policy = 'roi_tbd_only_v1'
     network_metric = 'wifi_data_frame_bytes_v1'; network_units = 'bytes_per_bin'; network_length_definition = 'original_80211_frame_length_including_reported_fcs'
     checkpoint_retry_version = 1; interruption_policy_version = 1; snapshot_grace_seconds = 2; checkpoint_retry_budget_seconds = 30
     build_profile = (Get-NfcAnalyzedBuildProfile)
@@ -51,6 +53,7 @@ function Save-Identity {
     Save-Bound 'prepared_manifest' $script:prepared
 }
 function Reset-Scenario {
+    param([string]$EmbeddedCooldownTimingPolicy)
     $rejectedPath = Join-Path $buildRoot 'REJECTED.json'
     if (Test-Path -LiteralPath $rejectedPath) { Remove-Item -LiteralPath $rejectedPath -Force }
     $script:metadata = $script:base | ConvertTo-Json | ConvertFrom-Json
@@ -67,7 +70,7 @@ function Reset-Scenario {
     }
     Save-Identity
     $script:recipe = [ordered]@{schema_version=1;build_id=$script:metadata.build_id;source_fingerprint=$script:metadata.source_fingerprint}
-    foreach ($field in @('scene','mode','stage','analysis_profile','analysis_version','waiting_policy_version','interruption_policy_version','application_id','version_name','version_code')) {
+    foreach ($field in @('scene','mode','stage','analysis_profile','analysis_version','waiting_policy_version','interruption_policy_version','cooldown_timing_policy','incremental_selection_policy','application_id','version_name','version_code')) {
         $script:recipe[$field] = $script:metadata.$field
     }
     Save-Bound 'build_recipe' $script:recipe
@@ -80,7 +83,8 @@ function Reset-Scenario {
         $writer = New-Object IO.BinaryWriter($zip.CreateEntry('assets/bin/Data/level0').Open())
         try {
             foreach ($property in $script:metadata.PSObject.Properties) {
-                $bytes = [Text.Encoding]::UTF8.GetBytes([string]$property.Value)
+                $value = if ($property.Name -ceq 'cooldown_timing_policy' -and $EmbeddedCooldownTimingPolicy) { $EmbeddedCooldownTimingPolicy } else { [string]$property.Value }
+                $bytes = [Text.Encoding]::UTF8.GetBytes($value)
                 $writer.Write([int]$bytes.Length); $writer.Write($bytes)
             }
         } finally { $writer.Dispose() }

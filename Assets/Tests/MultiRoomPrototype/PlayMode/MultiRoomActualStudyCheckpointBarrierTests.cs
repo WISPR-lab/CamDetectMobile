@@ -10,7 +10,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
     public sealed partial class MultiRoomActualAnalyzedStudyButtonsTests
     {
         [UnityTest]
-        public IEnumerator UnqueuedDueCheckpointBlocksRealReadinessWithoutMovingDeadline()
+        public IEnumerator UnqueuedOriginDoesNotBlockReadinessAndMemoryFailureStillPreservesIt()
         {
             // Synthetic layout: two independent ROIs share a represented safe node.
             presenter.State.Connections.Single(c => c.Connects("space_01", "space_02")).DoorOrOpenBoundary = false;
@@ -27,8 +27,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 Scan("040001"); yield return null;
             }
             Assert.AreEqual(4, coordinator.AdaptiveStudy.CompletedActions.Count);
-            Assert.AreEqual("space_02", coordinator.AdaptiveStudy.CurrentSpaceId);
-            double deadline = coordinator.AdaptiveStudy.Deadline;
+            Assert.AreEqual(AdaptiveStudyState.ObservationTail, coordinator.AdaptiveStudy.State);
+            double deadline = coordinator.AdaptiveStudy.CompletedActions.Last().CompletedAt + 90;
 
             // Let transport and health polling progress while delaying the coordinator's
             // checkpoint-sealing work. No Unity frame is yielded during this arrangement.
@@ -44,13 +44,14 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(AtomicCaptureOutbox.MaximumPendingRequests, session.PendingCount, session.ErrorCode);
 
             coordinator.AdaptiveStudy.Tick();
+            Assert.AreEqual("space_02", coordinator.AdaptiveStudy.CurrentSpaceId);
             Assert.AreEqual(AdaptiveStudyState.Ready, coordinator.AdaptiveStudy.State, "The monotonic deadline elapsed.");
             Assert.AreEqual(1, coordinator.AdaptiveStudy.DueCheckpoints.Count);
             Assert.IsFalse(session.CheckpointPending, "A cutoff has not yet been selected.");
             Assert.IsFalse(coordinator.DeviceRunning);
             Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
             coordinator.NavigateTo(PrototypeScreen.ActionReady);
-            Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen, "Navigation cannot bypass the unsealed checkpoint barrier.");
+            Assert.AreEqual(PrototypeScreen.ActionReady, presenter.State.Screen, "Checkpoint processing does not gate an eligible participant action.");
             Assert.IsFalse(coordinator.Nfc.ReaderEnabled);
             Assert.AreEqual(deadline, coordinator.AdaptiveStudy.Deadline);
 

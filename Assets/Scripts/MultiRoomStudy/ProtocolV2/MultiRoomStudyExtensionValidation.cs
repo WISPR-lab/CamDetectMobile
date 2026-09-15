@@ -11,12 +11,24 @@ namespace CamDetect.MultiRoom.ProtocolV2
         public const int CurrentAnalysisVersion = 2;
         public const int CheckpointTimingVersion = 1;
         public const int CurrentWaitingPolicyVersion = 2;
+        public const string IncrementalSelectionPolicy = "roi_tbd_only_v1";
+        internal static void ValidateIncrementalSelectionPolicy(JObject body)
+        {
+            if (body["incremental_selection_policy"] != null)
+                Require(Str(body["incremental_selection_policy"]) == IncrementalSelectionPolicy, "Unsupported incremental selection policy");
+        }
+        public static void RequireIncrementalSelectionPolicy(JObject body, string expected)
+        {
+            ValidateIncrementalSelectionPolicy(body);
+            Require((string)body["incremental_selection_policy"] == expected, "Incremental policy differs from the frozen session");
+        }
         private static void ValidateStudy(JObject manifest)
         {
             var s = manifest["study"];
             bool assumedIdle = s?["waiting_policy_version"] != null;
             Obj(s, "profile initial_interval_seconds actions_per_phase max_interval_seconds cooldown_seconds end_padding_seconds post_action_delay_seconds rounds" +
-                (assumedIdle ? " waiting_policy_version connections" : ""));
+                (assumedIdle ? " waiting_policy_version connections" : ""), "incremental_selection_policy");
+            ValidateIncrementalSelectionPolicy((JObject)s);
             if (assumedIdle) Int(s["waiting_policy_version"], CurrentWaitingPolicyVersion, CurrentWaitingPolicyVersion);
             Require((string)s["profile"] == StudyProfile, "Unsupported study profile");
             Int(s["initial_interval_seconds"], 30, 30); Int(s["actions_per_phase"], 4, 4);
@@ -82,7 +94,8 @@ namespace CamDetect.MultiRoom.ProtocolV2
         }
         private static void ValidateStudyContext(JObject context, int end)
         {
-            Obj(context, "round_id phase_index interval_seconds round_start_sample_index phase_start_sample_index eligible_spaces invalid_windows", "waiting_policy_version");
+            Obj(context, "round_id phase_index interval_seconds round_start_sample_index phase_start_sample_index eligible_spaces invalid_windows", "waiting_policy_version incremental_selection_policy");
+            ValidateIncrementalSelectionPolicy(context);
             if (context["waiting_policy_version"] != null) Int(context["waiting_policy_version"], CurrentWaitingPolicyVersion, CurrentWaitingPolicyVersion);
             Id(context["round_id"]); int phase = (int)Int(context["phase_index"], 1, 4);
             Int(context["interval_seconds"], 30 << (phase - 1), 30 << (phase - 1));

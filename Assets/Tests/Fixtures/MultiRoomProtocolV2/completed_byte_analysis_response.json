@@ -1,0 +1,115 @@
+{
+  "id": "fixture_completed_bytes",
+  "op": "multiroom.session.results",
+  "ok": true,
+  "status": 200,
+  "error": null,
+  "body": {
+    "analysis_id": "an_cp_0001_v2",
+    "analysis_profile": "adaptive_round_phase_v1",
+    "analysis_version": 2,
+    "checkpoint_id": "cp_0001",
+    "diagnostics": {
+      "capture_frames": 16324,
+      "eligible_data_bytes": 418123,
+      "eligible_data_frames": 1492,
+      "filtered_data_frames": 1497,
+      "network_length_definition": "original_80211_frame_length_including_reported_fcs",
+      "network_metric": "wifi_data_frame_bytes_v1",
+      "network_units": "bytes_per_bin",
+      "parsed_device_series": 6,
+      "rejected_data_lines": 0,
+      "rejection_reasons": [
+        "ClfSpike required Granger computations failed: constant_lag_column_at_lag_1",
+        "ClfSpike required Granger computations failed: constant_lag_column_at_lag_1, constant_lag_column_at_lag_5"
+      ]
+    },
+    "implemented_classifiers": [
+      "ClfSpike"
+    ],
+    "network_length_definition": "original_80211_frame_length_including_reported_fcs",
+    "network_metric": "wifi_data_frame_bytes_v1",
+    "network_units": "bytes_per_bin",
+    "phase_index": 1,
+    "placeholder_classifiers": [
+      "ClfSeq"
+    ],
+    "round_id": "round_01",
+    "sample_end_index": 460,
+    "schema_version": 2,
+    "session_id": "fixture_byte_session",
+    "state": "completed",
+    "waiting_policy_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "waiting_policy_version": 2,
+    "spaces": [
+      {
+        "analysis_version": 2,
+        "checkpoint_id": "cp_0001",
+        "data_quality": "invalid_statistics",
+        "network_length_definition": "original_80211_frame_length_including_reported_fcs",
+        "network_metric": "wifi_data_frame_bytes_v1",
+        "network_units": "bytes_per_bin",
+        "phase_index": 1,
+        "rejection_reasons": [
+          "ClfSpike required Granger computations failed: constant_lag_column_at_lag_1",
+          "ClfSpike required Granger computations failed: constant_lag_column_at_lag_1, constant_lag_column_at_lag_5"
+        ],
+        "resolved": false,
+        "round_id": "round_01",
+        "sample_end_index": 460,
+        "session_id": "fixture_byte_session",
+        "space_id": "space_01",
+        "tbd_count": 1,
+        "waiting_policy_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "waiting_policy_version": 2,
+        "stale": false,
+        "device_count": 6,
+        "devices_truncated": false,
+        "devices": [
+          {
+            "device_id": "02:00:00:00:00:01",
+            "monitoring": "TBD",
+            "clfspike_monitoring": "TBD",
+            "carried_forward": false,
+            "data_quality": "valid"
+          },
+          {
+            "device_id": "02:00:00:00:00:02",
+            "monitoring": false,
+            "clfspike_monitoring": "Not Monitoring",
+            "carried_forward": false,
+            "data_quality": "invalid_statistics"
+          },
+          {
+            "device_id": "02:00:00:00:00:03",
+            "monitoring": false,
+            "clfspike_monitoring": "Not Monitoring",
+            "carried_forward": false,
+            "data_quality": "valid"
+          },
+          {
+            "device_id": "02:00:00:00:00:04",
+            "monitoring": false,
+            "clfspike_monitoring": "Not Monitoring",
+            "carried_forward": false,
+            "data_quality": "valid"
+          },
+          {
+            "device_id": "02:00:00:00:00:05",
+            "monitoring": false,
+            "clfspike_monitoring": "Not Monitoring",
+            "carried_forward": false,
+            "data_quality": "valid"
+          },
+          {
+            "device_id": "02:00:00:00:00:06",
+            "monitoring": false,
+            "clfspike_monitoring": "Not Monitoring",
+            "carried_forward": false,
+            "data_quality": "invalid_statistics"
+          }
+        ]
+      }
+    ]
+  }
+}

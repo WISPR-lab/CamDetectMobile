@@ -13,399 +13,220 @@ namespace CamDetect.MultiRoomPrototype.Tests
             public int CheckpointOrdinal;
             public readonly MultiRoomAdaptiveStudyScheduler Scheduler;
             public Harness(params AdaptiveStudyRound[] rounds)
-            {
-                Scheduler = new MultiRoomAdaptiveStudyScheduler("session", rounds, () => Now);
-                Scheduler.Start();
-            }
+            { Scheduler = new MultiRoomAdaptiveStudyScheduler("session", rounds, () => Now); Scheduler.Start(); }
             public void Ready()
             {
-                Scheduler.ConfirmWaitingLocation(Scheduler.CurrentRound.WaitingSpaceId);
-                Now = Math.Max(Now, Scheduler.Deadline);
                 Scheduler.Tick();
+                for (int i = 0; Scheduler.State != AdaptiveStudyState.Ready && i < 4; i++)
+                {
+                    Scheduler.ConfirmWaitingLocation(Scheduler.CurrentRound.WaitingSpaceId);
+                    Now = Math.Max(Now, Scheduler.Deadline);
+                    Scheduler.Tick();
+                }
                 Assert.AreEqual(AdaptiveStudyState.Ready, Scheduler.State);
             }
-            public AdaptiveCompletedAction Complete()
+            public AdaptiveCompletedAction Complete(double callbackLag = 0)
             {
-                Ready();
-                string space = Scheduler.CurrentSpaceId;
-                Assert.IsTrue(Scheduler.TryBeginAction(space, Now));
-                Now += 2;
-                Assert.IsTrue(Scheduler.TryCompleteAction(space, Now, out AdaptiveCompletedAction action));
+                Ready(); string space = Scheduler.CurrentSpaceId;
+                Assert.IsTrue(Scheduler.TryBeginAction(space, Now)); Now += 2;
+                double observedExit = Now; Now += callbackLag;
+                Assert.IsTrue(Scheduler.TryCompleteAction(space, observedExit, out var action));
                 return action;
             }
+            public AdaptiveCompletedAction Four()
+            {
+                AdaptiveCompletedAction action = null;
+                for (int i = 0; i < 4; i++) action = Complete();
+                return action;
+            }
+            public void Boundary(AdaptiveCompletedAction fourth)
+            { Now = Math.Max(Now, fourth.ObservationDeadline); Scheduler.Tick(); }
             public AdaptiveStudyResult Register(AdaptiveCompletedAction action)
             {
                 Now = Math.Max(Now, action.ObservationDeadline);
                 string checkpoint = "cp_" + (++CheckpointOrdinal).ToString("0000");
-                int end = (int)Math.Floor(Now) - 1;
-                Assert.IsTrue(Scheduler.RegisterCheckpoint(action, checkpoint, end, "analysis-v1"));
-                return new AdaptiveStudyResult
-                {
-                    SessionId = "session", RoundId = action.RoundId, PhaseIndex = action.PhaseIndex,
-                    SpaceId = action.SpaceId, CheckpointId = checkpoint, SampleEndIndex = end,
-                    AnalysisVersion = "analysis-v1", Succeeded = true, Quality = "valid",
-                    ObservedDeviceCount = 2, TbdCount = 1
-                };
-            }
-            public void PhaseWithTbd()
-            {
-                int phase = Scheduler.PhaseIndex;
-                int spaces = Scheduler.UnresolvedSpaceIds.Count;
-                for (int index = 0; index < spaces * 4; index++)
-                {
-                    AdaptiveCompletedAction action = Complete();
-                    if (action.CheckpointType != null) Assert.IsTrue(Scheduler.ApplyResult(Register(action)));
-                }
-                Assert.IsTrue(Scheduler.State == AdaptiveStudyState.Complete || Scheduler.PhaseIndex == phase + 1);
+                int end = (int)Math.Floor(action.ObservationDeadline) - 1;
+                Assert.IsTrue(Scheduler.RegisterCheckpoint(action, checkpoint, end, "analysis-v2"));
+                return new AdaptiveStudyResult { SessionId = "session", RoundId = action.RoundId,
+                    PhaseIndex = action.PhaseIndex, SpaceId = action.SpaceId, CheckpointId = checkpoint,
+                    SampleEndIndex = end, AnalysisVersion = "analysis-v2", Succeeded = true,
+                    Quality = "valid", ObservedDeviceCount = 3, TbdCount = 1 };
             }
         }
 
-        private static AdaptiveStudyRound Round(int id, params string[] targets) => new AdaptiveStudyRound(id, targets,
-            "safe", targets.ToDictionary(target => target, target => new[] { "safe", target }));
+        private static AdaptiveStudyRound Round(int id, params string[] targets) =>
+            new AdaptiveStudyRound(id, targets, new[] { "safe" });
 
-        [Test]
-        public void DeferredPhaseContinuesUnresolvedWithCooldownAnchoredBeforeRetryBudget()
+        [TestCase(0)]
+        [TestCase(.99)]
+        public void FourthObservedExitEntersNextPhaseAtTailBoundaryWithThreeHundredSeconds(double callbackLag)
         {
-            var h = new Harness(new AdaptiveStudyRound(1, new[] { "roi" }, new[] { "safe" }));
-            AdaptiveCompletedAction fourth = null;
-            for (int i = 0; i < 4; i++) fourth = h.Complete();
-            var unavailable = h.Register(fourth);
-            double cutoffSelection = h.Now;
-            h.Now += 32;
-            Assert.IsTrue(h.Scheduler.MarkCheckpointDeferred(unavailable.CheckpointId));
-            Assert.AreEqual(2, h.Scheduler.PhaseIndex);
-            Assert.AreEqual(60, h.Scheduler.IntervalSeconds);
-            Assert.AreEqual(cutoffSelection + 300, h.Scheduler.Deadline, "Snapshot grace/retries do not become an extra action-idle interval.");
-            CollectionAssert.AreEqual(new[] { "roi" }, h.Scheduler.UnresolvedSpaceIds);
-            Assert.IsNull(h.Scheduler.AnalysisBlockReason);
-            var continuation = h.Scheduler.ContinuationsWithoutResult.Single();
-            Assert.AreEqual("continuation_without_result", continuation.Decision);
-            Assert.AreEqual("checkpoint_deferred", continuation.Reason);
-            Assert.AreEqual(unavailable.CheckpointId, continuation.CheckpointId);
-            Assert.AreEqual(unavailable.SampleEndIndex, continuation.SampleEndIndex);
-            Assert.AreEqual(1, continuation.PhaseIndex);
-            unavailable.TbdCount = 0;
-            Assert.IsFalse(h.Scheduler.ApplyResult(unavailable), "An earlier-phase late result cannot resolve the new phase.");
-        }
-
-        [Test]
-        public void DeferredEarlierRoiCannotSkipUntestedRoiOrMoveItsCleanBaseline()
-        {
-            var h = new Harness(new AdaptiveStudyRound(1, new[] { "a", "b" }, new[] { "safe" }));
-            AdaptiveCompletedAction fourth = null;
-            for (int i = 0; i < 4; i++) fourth = h.Complete();
-            var unavailable = h.Register(fourth);
-            double deadline = h.Scheduler.Deadline;
-            h.Now += 32;
-            Assert.IsTrue(h.Scheduler.MarkCheckpointDeferred(unavailable.CheckpointId));
+            var h = new Harness(Round(1, "roi"));
+            for (int i = 0; i < 3; i++) h.Complete();
+            var fourth = h.Complete(callbackLag);
+            Assert.AreEqual(AdaptiveStudyState.ObservationTail, h.Scheduler.State);
+            Assert.AreEqual(fourth.CompletedAt + 10, h.Scheduler.Deadline);
             Assert.AreEqual(1, h.Scheduler.PhaseIndex);
-            Assert.AreEqual("b", h.Scheduler.CurrentSpaceId);
-            Assert.AreEqual(0, h.Scheduler.CompletedForSpace("b"));
-            Assert.AreEqual(deadline, h.Scheduler.Deadline);
-            Assert.IsEmpty(h.Scheduler.ContinuationsWithoutResult, "Continuation is recorded at a phase decision, not fabricated as a result for an untested target.");
-            h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("b", h.Now));
-        }
-
-        [Test]
-        public void DeferredIntermediateCheckpointDoesNotMoveNextActionDeadlineOrRepetition()
-        {
-            var h = new Harness(new AdaptiveStudyRound(1, new[] { "roi" }, new[] { "safe" }));
-            h.PhaseWithTbd();
-            var action = h.Complete(); var unavailable = h.Register(action);
-            double deadline = action.CompletedAt + 60;
-            h.Now += 32;
-            Assert.IsTrue(h.Scheduler.MarkCheckpointDeferred(unavailable.CheckpointId));
-            Assert.AreEqual(deadline, h.Scheduler.Deadline);
-            Assert.AreEqual(2, h.Scheduler.RepetitionIndex);
-            Assert.IsEmpty(h.Scheduler.ContinuationsWithoutResult);
-            h.Now = deadline; h.Scheduler.Tick();
-            Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
-            unavailable.TbdCount = 0;
-            Assert.IsFalse(h.Scheduler.ApplyResult(unavailable), "A result preceding the next accepted entry remains stale.");
-        }
-
-        [Test]
-        public void RepeatedDeferredPhasesExhaustNormalBoundsWithoutInventingTbdResults()
-        {
-            var h = new Harness(new AdaptiveStudyRound(1, new[] { "roi" }, new[] { "safe" }));
-            var intervals = new List<int>();
-            while (h.Scheduler.State != AdaptiveStudyState.Complete)
-            {
-                intervals.Add(h.Scheduler.IntervalSeconds);
-                for (int i = 0; i < 4; i++)
-                {
-                    var action = h.Complete();
-                    if (action.CheckpointType == null) continue;
-                    var unavailable = h.Register(action); h.Now += 32;
-                    Assert.IsTrue(h.Scheduler.MarkCheckpointDeferred(unavailable.CheckpointId));
-                }
-            }
-            CollectionAssert.AreEqual(new[] { 30, 60, 120, 240 }, intervals);
-            Assert.AreEqual(16, h.Scheduler.CompletedActions.Count);
-            Assert.AreEqual(13, h.CheckpointOrdinal);
-            Assert.AreEqual(4, h.Scheduler.ContinuationsWithoutResult.Count);
-            CollectionAssert.AreEqual(new[] { "roi" }, h.Scheduler.UnresolvedSpaceIds);
-            CollectionAssert.AreEqual(new[] { 1 }, h.Scheduler.ExhaustedRoundIds);
-        }
-
-        [TestCase("no_eligible_traffic")]
-        [TestCase("timing_invalid")]
-        [TestCase("insufficient_action_history")]
-        public void DeferredFallbackCannotBypassActualInvalidAnalysis(string quality)
-        {
-            var h = new Harness(Round(1, "roi"));
-            AdaptiveCompletedAction fourth = null;
-            for (int i = 0; i < 4; i++) fourth = h.Complete();
-            var rejected = h.Register(fourth); rejected.Quality = quality;
-            Assert.IsTrue(h.Scheduler.ApplyResult(rejected));
-            Assert.IsFalse(h.Scheduler.MarkCheckpointDeferred(rejected.CheckpointId));
-            Assert.IsFalse(h.Scheduler.MarkCheckpointDeferred("unrelated_checkpoint"));
-            h.Now += 1000; h.Scheduler.Tick();
-            Assert.AreEqual(AdaptiveStudyState.AwaitingAnalysis, h.Scheduler.State);
-            Assert.AreEqual(quality, h.Scheduler.AnalysisBlockReason);
-            Assert.IsEmpty(h.Scheduler.ContinuationsWithoutResult);
-        }
-
-        [Test]
-        public void ThirtySixtyOneTwentyTwoFortyStopsBeforeExceedingThreeHundred()
-        {
-            var h = new Harness(Round(1, "roi"));
-            var intervals = new List<int>();
-            while (h.Scheduler.State != AdaptiveStudyState.Complete)
-            {
-                intervals.Add(h.Scheduler.IntervalSeconds);
-                h.PhaseWithTbd();
-            }
-            CollectionAssert.AreEqual(new[] { 30, 60, 120, 240 }, intervals);
-            Assert.AreEqual(16, h.Scheduler.CompletedActions.Count);
-            Assert.AreEqual(13, h.CheckpointOrdinal);
-            CollectionAssert.AreEqual(new[] { 1 }, h.Scheduler.ExhaustedRoundIds);
-            CollectionAssert.AreEqual(new[] { "roi" }, h.Scheduler.UnresolvedSpaceIds);
-        }
-
-        [Test]
-        public void InitialAndInterPhaseCooldownAreThreeHundredAndCannotBeBypassed()
-        {
-            var h = new Harness(Round(1, "roi"));
-            Assert.AreEqual(300, h.Scheduler.Deadline);
-            Assert.IsTrue(h.Scheduler.ConfirmWaitingLocation("safe"));
-            h.Now = 299.99;
-            Assert.IsFalse(h.Scheduler.TryBeginAction("roi", h.Now));
-            Assert.AreEqual(AdaptiveStudyState.Cooldown, h.Scheduler.State);
-            h.PhaseWithTbd();
-            Assert.AreEqual(60, h.Scheduler.IntervalSeconds);
-            Assert.AreEqual(h.Now + 300, h.Scheduler.Deadline);
-            Assert.AreEqual("inter_phase_cooldown", h.Scheduler.WaitingReason);
-        }
-
-        [Test]
-        public void LaterAnalysisAtPlusTenDoesNotMovePlusSixtyActionDeadline()
-        {
-            var h = new Harness(Round(1, "roi"));
-            h.PhaseWithTbd();
-            AdaptiveCompletedAction action = h.Complete();
-            double deadline = action.CompletedAt + 60;
-            Assert.AreEqual("post_action", action.CheckpointType);
-            Assert.AreEqual(action.CompletedAt + 10, action.ObservationDeadline);
-            Assert.IsTrue(h.Scheduler.ApplyResult(h.Register(action)));
-            Assert.AreEqual(deadline, h.Scheduler.Deadline);
-            h.Scheduler.ConfirmWaitingLocation("safe");
-            h.Now = deadline - 0.01;
-            Assert.IsFalse(h.Scheduler.TryBeginAction("roi", h.Now));
-            h.Now = deadline;
-            Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
-        }
-
-        [Test]
-        public void EachRoiNeedsItsOwnFirstFourActionsRegardlessOfGlobalOrdinal()
-        {
-            var h = new Harness(Round(1, "space_02", "space_01"));
-            var actions = new List<AdaptiveCompletedAction>();
-            for (int i = 0; i < 8; i++)
-            {
-                AdaptiveCompletedAction action = h.Complete();
-                actions.Add(action);
-                if (action.CheckpointType != null) h.Scheduler.ApplyResult(h.Register(action));
-            }
-            CollectionAssert.AreEqual(Enumerable.Repeat("space_01", 4).Concat(Enumerable.Repeat("space_02", 4)), actions.Select(a => a.SpaceId));
-            CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 1, 2, 3, 4 }, actions.Select(a => a.RepetitionIndex));
-            CollectionAssert.AreEqual(new[] { 4, 8 }, actions.Where(a => a.CheckpointType != null).Select(a => a.GlobalActionId));
-            Assert.AreEqual(2, h.CheckpointOrdinal);
-            Assert.AreEqual(2, h.Scheduler.PhaseIndex);
-        }
-
-        [Test]
-        public void FirstActionOfNextRoiHasNinetySecondsOfUncontaminatedBaseline()
-        {
-            var h = new Harness(Round(1, "a", "b"));
-            AdaptiveCompletedAction last = null;
-            for (int i = 0; i < 4; i++) last = h.Complete();
-            Assert.AreEqual(last.CompletedAt + 90, h.Scheduler.Deadline);
-            Assert.AreEqual("first_roi_clean_baseline", h.Scheduler.WaitingReason);
-            h.Scheduler.ApplyResult(h.Register(last));
-            Assert.AreEqual(last.CompletedAt + 90, h.Scheduler.Deadline);
-            h.Scheduler.ConfirmWaitingLocation("safe");
-            h.Now = last.CompletedAt + 30;
-            Assert.IsFalse(h.Scheduler.TryBeginAction("b", h.Now));
-            h.Now = last.CompletedAt + 90;
-            Assert.IsTrue(h.Scheduler.TryBeginAction("b", h.Now));
-        }
-
-        [Test]
-        public void EligibleCheckpointRequiresFullObservationTail()
-        {
-            var h = new Harness(Round(1, "roi"));
-            AdaptiveCompletedAction action = null;
-            for (int i = 0; i < 4; i++) action = h.Complete();
-            Assert.AreEqual("phase_end", action.CheckpointType);
-            h.Now = action.CompletedAt + 9.99;
+            Assert.AreEqual(4, h.Scheduler.RepetitionIndex, "The completed fourth repetition remains displayed during its observation tail.");
+            Assert.AreEqual(4, h.Scheduler.GetProgress("roi").RepetitionIndex);
+            h.Now = fourth.CompletedAt + 9.999; h.Scheduler.Tick();
+            Assert.AreEqual(AdaptiveStudyState.ObservationTail, h.Scheduler.State);
+            Assert.AreEqual(4, h.Scheduler.RepetitionIndex);
+            Assert.AreEqual(4, h.Scheduler.GetProgress("roi").RepetitionIndex);
             Assert.IsEmpty(h.Scheduler.DueCheckpoints);
-            Assert.IsFalse(h.Scheduler.RegisterCheckpoint(action, "early", 1, "v1"));
-            h.Now = action.CompletedAt + 10;
-            CollectionAssert.AreEqual(new[] { action }, h.Scheduler.DueCheckpoints);
+            h.Now = fourth.CompletedAt + 10; h.Scheduler.Tick();
+            Assert.AreEqual(2, h.Scheduler.PhaseIndex);
+            Assert.AreEqual(1, h.Scheduler.RepetitionIndex);
+            Assert.AreEqual(1, h.Scheduler.GetProgress("roi").RepetitionIndex);
+            Assert.AreEqual(60, h.Scheduler.IntervalSeconds);
+            Assert.AreEqual(AdaptiveStudyState.Cooldown, h.Scheduler.State);
+            Assert.AreEqual(300, h.Scheduler.RemainingSeconds);
+            Assert.AreEqual(fourth.CompletedAt + 310, h.Scheduler.Deadline);
+            Assert.AreEqual(fourth.ObservationDeadline, h.Scheduler.GetProgress("roi").PhaseActivatedAt);
+            Assert.AreEqual("phase_observation_boundary", h.Scheduler.CooldownAnchorReason);
+            CollectionAssert.AreEqual(new[] { fourth }, h.Scheduler.DueCheckpoints);
+            Assert.IsNull(h.Scheduler.DecisionAvailableAt);
         }
 
         [Test]
-        public void PhaseEndWithoutFirstSuccessfulAnalysisWaitsRegardlessOfElapsedTime()
+        public void NoResultOrCheckpointAcknowledgementIsNeededAtNextActionDeadline()
         {
-            var h = new Harness(Round(1, "roi"));
-            AdaptiveCompletedAction fourth = null;
-            for (int i = 0; i < 4; i++) fourth = h.Complete();
-            h.Register(fourth);
-            h.Now += 1000; h.Scheduler.ConfirmWaitingLocation("safe"); h.Scheduler.Tick();
-            Assert.AreEqual(AdaptiveStudyState.AwaitingAnalysis, h.Scheduler.State);
-            Assert.AreEqual(1, h.Scheduler.PhaseIndex);
-            Assert.AreEqual(30, h.Scheduler.IntervalSeconds);
-            Assert.IsFalse(h.Scheduler.TryBeginAction("roi", h.Now));
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four();
+            h.Now = fourth.CompletedAt + 310; h.Scheduler.Tick();
+            Assert.AreEqual(2, h.Scheduler.PhaseIndex);
+            Assert.AreEqual(AdaptiveStudyState.Ready, h.Scheduler.State);
+            Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+            CollectionAssert.AreEqual(new[] { fourth }, h.Scheduler.DueCheckpoints);
+            Assert.AreEqual(0, h.Scheduler.GetProgress("roi").PendingAnalysisJobs);
+            Assert.IsNull(h.Scheduler.GetProgress("roi").LastAcceptedDecision);
         }
 
         [Test]
-        public void TwoDueRoiTriggersCanShareOneCheckpointWithoutSharingResultScope()
+        public void LatePhaseOneTbdAtFortyKeepsTwoSeventyAndRepeatedCallbacksCannotMoveDeadline()
         {
-            var h = new Harness(Round(1, "a", "b"));
-            for (int i = 0; i < 8; i++) h.Complete();
-            h.Now += 10;
-            var due = h.Scheduler.DueCheckpoints;
-            Assert.AreEqual(2, due.Count);
-            foreach (AdaptiveCompletedAction action in due)
-                Assert.IsTrue(h.Scheduler.RegisterCheckpoint(action, "shared", (int)h.Now - 1, "v1"));
-            foreach (AdaptiveCompletedAction action in due)
-            {
-                Assert.IsTrue(h.Scheduler.ApplyResult(new AdaptiveStudyResult
-                {
-                    SessionId = "session", RoundId = 1, PhaseIndex = 1, SpaceId = action.SpaceId,
-                    CheckpointId = "shared", SampleEndIndex = (int)h.Now - 1, AnalysisVersion = "v1",
-                    Succeeded = true, Quality = "valid", ObservedDeviceCount = 1, TbdCount = 0
-                }));
-            }
-            Assert.AreEqual(AdaptiveStudyState.Complete, h.Scheduler.State);
-        }
-
-        [Test]
-        public void RetryCannotReplaceANewerCheckpointExpectationWithAnOlderAction()
-        {
-            var h = new Harness(Round(1, "roi"));
-            h.PhaseWithTbd();
-            AdaptiveCompletedAction older = h.Complete();
-            AdaptiveCompletedAction newer = h.Complete();
-            h.Register(newer);
-            Assert.IsFalse(h.Scheduler.RegisterCheckpoint(older, "older", (int)h.Now, "analysis-v1"));
-        }
-
-        [Test]
-        public void ConfiguredObservationDelaysRemainDistinctAndActionFourUsesEndPadding()
-        {
-            double now = 0;
-            var scheduler = new MultiRoomAdaptiveStudyScheduler("session", new[] { Round(1, "roi") }, () => now, 7, 5);
-            scheduler.Start();
-            AdaptiveCompletedAction action = null;
-            for (int i = 0; i < 4; i++)
-            {
-                scheduler.ConfirmWaitingLocation("safe"); now = scheduler.Deadline; scheduler.Tick();
-                Assert.IsTrue(scheduler.TryBeginAction("roi", now)); now++;
-                Assert.IsTrue(scheduler.TryCompleteAction("roi", now, out action));
-            }
-            Assert.AreEqual(action.CompletedAt + 7, action.ObservationDeadline);
-        }
-
-        [Test]
-        public void NewRoundRestartsFirstPhaseAndNeverSkipsAnUntestedRound()
-        {
-            var h = new Harness(Round(1, "a"), Round(2, "b"));
-            AdaptiveCompletedAction fourth = null;
-            for (int i = 0; i < 4; i++) fourth = h.Complete();
-            AdaptiveStudyResult result = h.Register(fourth);
-            result.TbdCount = 0;
-            h.Scheduler.ApplyResult(result);
-            Assert.AreEqual(2, h.Scheduler.CurrentRound.RoundId);
-            Assert.AreEqual(1, h.Scheduler.PhaseIndex);
-            Assert.AreEqual(30, h.Scheduler.IntervalSeconds);
-            Assert.AreEqual(h.Now + 300, h.Scheduler.Deadline);
-            for (int i = 0; i < 3; i++) Assert.IsNull(h.Complete().CheckpointType);
-            Assert.AreEqual(8, h.Complete().GlobalActionId);
-            Assert.AreEqual(AdaptiveStudyState.AwaitingAnalysis, h.Scheduler.State);
-        }
-
-        [Test]
-        public void IntervalExhaustionRetainsUnresolvedAndStillStartsLaterRounds()
-        {
-            var h = new Harness(Round(1, "a"), Round(2, "b"));
-            for (int i = 0; i < 3; i++) h.PhaseWithTbd();
-            for (int i = 0; i < 4; i++) h.Scheduler.ApplyResult(h.Register(h.Complete()));
-            Assert.AreEqual(2, h.Scheduler.CurrentRound.RoundId);
-            Assert.AreEqual(1, h.Scheduler.PhaseIndex);
-            Assert.AreEqual(30, h.Scheduler.IntervalSeconds);
-            CollectionAssert.AreEqual(new[] { 1 }, h.Scheduler.ExhaustedRoundIds);
-        }
-
-        [Test]
-        public void ValidZeroTbdResolvesOnlyCoveredRoi()
-        {
-            var h = new Harness(Round(1, "a", "b"));
-            AdaptiveCompletedAction fourth = null;
-            for (int i = 0; i < 4; i++) fourth = h.Complete();
-            AdaptiveStudyResult result = h.Register(fourth);
-            result.TbdCount = 0;
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four();
+            var result = h.Register(fourth); h.Boundary(fourth);
+            h.Now = fourth.CompletedAt + 40;
             Assert.IsTrue(h.Scheduler.ApplyResult(result));
-            CollectionAssert.AreEqual(new[] { "b" }, h.Scheduler.UnresolvedSpaceIds);
+            Assert.AreEqual(2, h.Scheduler.PhaseIndex);
+            Assert.AreEqual(270, h.Scheduler.RemainingSeconds);
+            Assert.AreEqual(fourth.ObservationDeadline, h.Scheduler.CooldownAnchor);
+            Assert.AreEqual(h.Now, h.Scheduler.LastResultReceivedAt);
+            Assert.AreEqual(fourth.ObservationDeadline, h.Scheduler.PhaseActivatedAt);
+            for (int i = 0; i < 5; i++) h.Scheduler.Tick();
+            Assert.IsFalse(h.Scheduler.ApplyResult(result));
+            Assert.AreEqual(270, h.Scheduler.RemainingSeconds);
+            Assert.AreEqual(1, h.Scheduler.GetProgress("roi").LastAcceptedDecision.PhaseIndex);
+        }
+
+        [TestCase(2, 60)]
+        [TestCase(3, 120)]
+        [TestCase(4, 240)]
+        public void LaterPhaseOrdinaryIntervalsAndEveryTailContinueWithoutResults(int phase, int interval)
+        {
+            var h = new Harness(Round(1, "roi"));
+            for (int p = 1; p < phase; p++) h.Boundary(h.Four());
+            for (int repetition = 1; repetition <= 3; repetition++)
+            {
+                var action = h.Complete();
+                Assert.AreEqual(phase, action.PhaseIndex);
+                Assert.AreEqual(repetition, action.RepetitionIndex);
+                Assert.AreEqual("post_action", action.CheckpointType);
+                Assert.AreEqual(action.CompletedAt + 10, action.ObservationDeadline);
+                Assert.AreEqual(action.CompletedAt + interval, h.Scheduler.Deadline);
+                h.Now = action.ObservationDeadline; h.Scheduler.Tick();
+                CollectionAssert.Contains(h.Scheduler.DueCheckpoints, action);
+                Assert.AreEqual(action.CompletedAt + interval, h.Scheduler.Deadline);
+            }
+            var fourth = h.Complete();
+            Assert.AreEqual("phase_end", fourth.CheckpointType);
+            h.Boundary(fourth);
+            Assert.AreEqual(phase == 4 ? AdaptiveStudyState.Complete : AdaptiveStudyState.Cooldown, h.Scheduler.State);
+            if (phase < 4) Assert.AreEqual(300, h.Scheduler.RemainingSeconds);
+            else Assert.IsTrue(h.Scheduler.GetProgress("roi").Exhausted);
+        }
+
+        [Test]
+        public void MultiRoiTraversalUsesLowestPhaseThenStableTargetOrderWithIndependentCounts()
+        {
+            var h = new Harness(Round(1, "b", "a"));
+            var fourthA = h.Four(); h.Boundary(fourthA);
+            Assert.AreEqual(2, h.Scheduler.GetPhaseIndex("a"));
+            Assert.AreEqual(1, h.Scheduler.GetPhaseIndex("b"));
             Assert.AreEqual("b", h.Scheduler.CurrentSpaceId);
             Assert.AreEqual(0, h.Scheduler.CompletedForSpace("b"));
-            Assert.AreNotEqual(AdaptiveStudyState.Complete, h.Scheduler.State);
-        }
-
-        [TestCase("no_eligible_traffic")]
-        [TestCase("insufficient_action_history")]
-        [TestCase("missing_required_windows")]
-        [TestCase("timing_invalid")]
-        [TestCase("analysis_error")]
-        public void InvalidQualityCannotResolveOrAdvancePhase(string quality)
-        {
-            var h = new Harness(Round(1, "roi"));
-            AdaptiveCompletedAction fourth = null;
-            for (int i = 0; i < 4; i++) fourth = h.Complete();
-            AdaptiveStudyResult result = h.Register(fourth);
-            result.TbdCount = 0; result.Quality = quality;
-            Assert.IsTrue(h.Scheduler.ApplyResult(result));
-            h.Now += 1000; h.Scheduler.Tick();
-            Assert.AreEqual(AdaptiveStudyState.AwaitingAnalysis, h.Scheduler.State);
-            Assert.AreEqual(1, h.Scheduler.PhaseIndex);
-            Assert.AreEqual(quality, h.Scheduler.AnalysisBlockReason);
+            Assert.AreEqual(fourthA.CompletedAt + 90, h.Scheduler.Deadline);
+            Assert.AreEqual("first_roi_clean_baseline", h.Scheduler.WaitingReason);
+            var fourthB = h.Four(); h.Boundary(fourthB);
+            Assert.AreEqual("a", h.Scheduler.CurrentSpaceId);
+            Assert.AreEqual(2, h.Scheduler.GetPhaseIndex("a"));
+            Assert.AreEqual(2, h.Scheduler.GetPhaseIndex("b"));
+            CollectionAssert.AreEqual(Enumerable.Repeat("a", 4).Concat(Enumerable.Repeat("b", 4)),
+                h.Scheduler.CompletedActions.Select(a => a.SpaceId));
+            CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 1, 2, 3, 4 }, h.Scheduler.CompletedActions.Select(a => a.RepetitionIndex));
+            Assert.AreEqual(fourthA.ObservationDeadline, h.Scheduler.GetProgress("a").CooldownAnchor);
+            Assert.AreEqual(Math.Max(fourthA.ObservationDeadline + 300, fourthB.CompletedAt + 60), h.Scheduler.Deadline);
         }
 
         [Test]
-        public void EmptyDevicesAndFailedJobsAreNeverSuccessfulResolution()
+        public void AnotherRoiActionAddsCleanIntervalLowerBoundWithoutResettingFixedCooldownAnchor()
         {
-            var h = new Harness(Round(1, "roi"));
-            AdaptiveCompletedAction fourth = null;
-            for (int i = 0; i < 4; i++) fourth = h.Complete();
-            AdaptiveStudyResult result = h.Register(fourth);
-            result.TbdCount = 0; result.ObservedDeviceCount = 0;
-            h.Scheduler.ApplyResult(result);
-            Assert.AreEqual("no_eligible_traffic", h.Scheduler.AnalysisBlockReason);
-            result.ObservedDeviceCount = 1; result.Succeeded = false;
-            h.Scheduler.ApplyResult(result);
-            Assert.AreEqual("analysis_error", h.Scheduler.AnalysisBlockReason);
-            Assert.AreEqual(AdaptiveStudyState.AwaitingAnalysis, h.Scheduler.State);
+            var h = new Harness(Round(1, "a", "b"));
+            var a = h.Four(); h.Boundary(a);
+            h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("b", h.Now));
+            h.Now += 600;
+            Assert.IsTrue(h.Scheduler.TryCompleteAction("b", h.Now, out var b));
+            Assert.AreEqual(a.ObservationDeadline, h.Scheduler.GetProgress("a").CooldownAnchor);
+            Assert.AreEqual(b.CompletedAt + 60, h.Scheduler.GetProgress("a").NextEligibleAt);
+            Assert.Greater(h.Scheduler.GetProgress("a").NextEligibleAt, a.ObservationDeadline + 300);
+            Assert.AreEqual(b.CompletedAt + 30, h.Scheduler.Deadline);
+            Assert.AreEqual("b", h.Scheduler.CurrentSpaceId);
+        }
+
+        [Test]
+        public void OldPhaseCheckpointCanRegisterAfterNewActionAndNewerRequestDoesNotStarveItsDecision()
+        {
+            var h = new Harness(Round(1, "roi")); var old = h.Four(); h.Boundary(old);
+            var newerAction = h.Complete();
+            var newer = h.Register(newerAction);
+            var older = h.Register(old);
+            Assert.AreEqual(2, h.Scheduler.GetProgress("roi").PendingAnalysisJobs);
+            older.TbdCount = 0;
+            Assert.IsTrue(h.Scheduler.ApplyResult(older));
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").Retired);
+            Assert.AreEqual(old.PhaseIndex, h.Scheduler.GetProgress("roi").LastAcceptedDecision.PhaseIndex);
+            Assert.AreEqual(1, h.Scheduler.GetProgress("roi").PendingAnalysisJobs);
+            Assert.AreEqual(2, newer.PhaseIndex);
+            Assert.AreEqual(5, h.Scheduler.CompletedActions.Count);
+        }
+
+        [Test]
+        public void NewerAcceptedDecisionRejectsOlderConflictingReplyButRequestsAloneDoNot()
+        {
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four();
+            var old = h.Register(fourth); h.Boundary(fourth);
+            var current = h.Register(h.Complete());
+            Assert.IsTrue(h.Scheduler.ApplyResult(current));
+            old.TbdCount = 0;
+            Assert.IsFalse(h.Scheduler.ApplyResult(old));
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").Retired);
+            Assert.AreEqual(current.CheckpointId, h.Scheduler.GetProgress("roi").LastAcceptedDecision.CheckpointId);
+            current.TbdCount = 0;
+            Assert.AreEqual(1, h.Scheduler.GetProgress("roi").LastAcceptedDecision.TbdCount, "Accepted provenance is detached from caller mutation.");
+        }
+
+        [Test]
+        public void NewerAcceptedInvalidEvidenceSupersedesOlderResolvingReply()
+        {
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four();
+            var old = h.Register(fourth); h.Boundary(fourth);
+            var newer = h.Register(h.Complete()); newer.Quality = "invalid_statistics";
+            Assert.IsTrue(h.Scheduler.ApplyResult(newer));
+            old.TbdCount = 0;
+            Assert.IsFalse(h.Scheduler.ApplyResult(old));
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").Retired);
+            Assert.AreEqual(newer.CheckpointId, h.Scheduler.GetProgress("roi").LastAcceptedDecision.CheckpointId);
+            Assert.AreEqual(0, h.Scheduler.GetProgress("roi").PendingAnalysisJobs);
         }
 
         [TestCase("session")]
@@ -415,165 +236,347 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [TestCase("checkpoint")]
         [TestCase("endpoint")]
         [TestCase("version")]
-        public void UnrelatedOrStaleResultCannotResolve(string changedField)
+        public void ImmutableJobScopeStillRejectsForeignResponses(string changed)
         {
-            var h = new Harness(Round(1, "roi"));
-            AdaptiveCompletedAction fourth = null;
-            for (int i = 0; i < 4; i++) fourth = h.Complete();
-            AdaptiveStudyResult result = h.Register(fourth);
-            result.TbdCount = 0;
-            switch (changedField)
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four();
+            var result = h.Register(fourth); h.Boundary(fourth);
+            switch (changed)
             {
                 case "session": result.SessionId = "other"; break;
                 case "round": result.RoundId++; break;
-                case "space": result.SpaceId = "untested"; break;
+                case "space": result.SpaceId = "safe"; break;
                 case "phase": result.PhaseIndex++; break;
-                case "checkpoint": result.CheckpointId = "old"; break;
-                case "endpoint": result.SampleEndIndex--; break;
-                case "version": result.AnalysisVersion = "old"; break;
+                case "checkpoint": result.CheckpointId = "other"; break;
+                case "endpoint": result.SampleEndIndex++; break;
+                case "version": result.AnalysisVersion = "other"; break;
             }
             Assert.IsFalse(h.Scheduler.ApplyResult(result));
-            Assert.AreEqual(AdaptiveStudyState.AwaitingAnalysis, h.Scheduler.State);
+            Assert.AreEqual(2, h.Scheduler.PhaseIndex);
+            Assert.IsNull(h.Scheduler.GetProgress("roi").LastAcceptedDecision);
+            Assert.AreEqual(300, h.Scheduler.RemainingSeconds);
         }
 
         [Test]
-        public void PendingResultCannotAdvanceAndOlderActionResultIsStaleAfterNextActionStarts()
+        public void SameRoiResolvingResultDuringActiveActionRetiresOnlyAfterRealExitAndFinalTail()
         {
-            var h = new Harness(Round(1, "roi"));
-            h.PhaseWithTbd();
-            AdaptiveStudyResult previous = h.Register(h.Complete());
-            h.Ready();
-            Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
-            previous.TbdCount = 0;
-            Assert.IsFalse(h.Scheduler.ApplyResult(previous));
-            h.Now++;
-            Assert.IsTrue(h.Scheduler.TryCompleteAction("roi", h.Now, out _));
-            Assert.IsFalse(h.Scheduler.ApplyResult(previous));
-            Assert.AreEqual(2, h.Scheduler.CompletedForSpace("roi"));
-        }
-
-        [Test]
-        public void WrongEarlyStaleAndTransitScansNeverAdvanceRepetitions()
-        {
-            var h = new Harness(Round(1, "roi"));
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four(); var result = h.Register(fourth);
+            h.Boundary(fourth); h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+            double actualEntry = h.Now; result.TbdCount = 0; result.UnresolvedDeviceCount = 0; result.Resolved = true;
+            Assert.IsTrue(h.Scheduler.ApplyResult(result));
+            Assert.AreEqual(AdaptiveStudyState.Active, h.Scheduler.State);
+            Assert.AreEqual("roi", h.Scheduler.ActiveSpaceId);
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").RetirementPending);
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").Retired);
+            h.Now += 8;
+            Assert.IsTrue(h.Scheduler.TryCompleteAction("roi", h.Now, out var completed));
+            Assert.AreEqual(actualEntry, completed.StartedAt);
+            Assert.AreEqual(8, completed.CompletedAt - completed.StartedAt);
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").Retired);
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").RetirementPending);
+            Assert.AreEqual(AdaptiveStudyState.ObservationTail, h.Scheduler.State);
             Assert.IsFalse(h.Scheduler.TryBeginAction("roi", h.Now));
-            h.Ready();
-            Assert.IsFalse(h.Scheduler.TryBeginAction("safe", h.Now));
-            Assert.IsFalse(h.Scheduler.TryBeginAction("roi", h.Now - 2));
-            Assert.IsNull(h.Scheduler.ActiveSpaceId);
-            Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+            h.Now = completed.ObservationDeadline; h.Scheduler.Tick();
+            Assert.AreEqual(AdaptiveStudyState.Complete, h.Scheduler.State);
+            CollectionAssert.Contains(h.Scheduler.DueCheckpoints, completed);
+        }
+
+        [TestCase("invalid_statistics")]
+        [TestCase("unassessed_devices")]
+        [TestCase("valid")]
+        public void NewerAcceptedUnresolvedOutcomeCancelsPendingRetirementBeforeRealExit(string quality)
+        {
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four();
+            var older = h.Register(fourth); h.Boundary(fourth);
+            var newer = h.Register(h.Complete());
+            h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+            older.TbdCount = 0; Assert.IsTrue(h.Scheduler.ApplyResult(older));
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").RetirementPending);
+            newer.Quality = quality; newer.UnresolvedDeviceCount = 1; newer.Resolved = false;
+            Assert.IsTrue(h.Scheduler.ApplyResult(newer));
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").RetirementPending);
+            Assert.AreEqual(AdaptiveStudyState.Active, h.Scheduler.State);
             h.Now += 2;
-            Assert.IsFalse(h.Scheduler.TryCompleteAction("wrong", h.Now, out _));
-            Assert.IsFalse(h.Scheduler.TryCompleteAction("roi", h.Now - 2, out _));
-            Assert.AreEqual(0, h.Scheduler.CompletedForSpace("roi"));
-            Assert.AreEqual(1, h.Scheduler.RepetitionIndex);
             Assert.IsTrue(h.Scheduler.TryCompleteAction("roi", h.Now, out _));
-            Assert.AreEqual(1, h.Scheduler.CompletedForSpace("roi"));
-            Assert.IsNull(h.Scheduler.ActiveSpaceId);
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").Retired);
+            Assert.AreEqual(2, h.Scheduler.CompletedForSpace("roi"));
+            h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
         }
 
         [Test]
-        public void MistakeRetriesSameRepetitionAfterQuietIntervalWithoutCompressingTime()
+        public void NewRequestAloneCannotCancelPendingRetirement()
         {
-            var h = new Harness(Round(1, "roi"));
-            AdaptiveCompletedAction first = h.Complete();
-            h.Ready(); h.Scheduler.TryBeginAction("roi", h.Now);
-            h.Now += 5; double mistake = h.Now;
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four();
+            var older = h.Register(fourth); h.Boundary(fourth);
+            var newerAction = h.Complete();
+            h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+            older.TbdCount = 0; Assert.IsTrue(h.Scheduler.ApplyResult(older));
+            h.Register(newerAction);
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").RetirementPending);
+            Assert.AreEqual(AdaptiveStudyState.Active, h.Scheduler.State);
+            h.Now += 2; Assert.IsTrue(h.Scheduler.TryCompleteAction("roi", h.Now, out _));
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").Retired);
+        }
+
+        [Test]
+        public void MistakeAfterPendingRetirementRequiresResetThenRetiresWithoutAnotherRepetition()
+        {
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four();
+            var result = h.Register(fourth); h.Boundary(fourth);
+            h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+            result.TbdCount = 0; Assert.IsTrue(h.Scheduler.ApplyResult(result));
+            h.Now += 3; h.Scheduler.InvalidateAction("mistake");
+            Assert.IsTrue(h.Scheduler.RetryRequired);
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").RetirementPending);
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").Retired);
+            h.Now += 90; h.Scheduler.Tick();
+            Assert.AreEqual(AdaptiveStudyState.Idle, h.Scheduler.State);
+            Assert.IsTrue(h.Scheduler.RetryInvalidAction());
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").Retired);
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").RetirementPending);
+            Assert.AreEqual(AdaptiveStudyState.Idle, h.Scheduler.State, "Let coordinator close uncertainty before its next scheduler Tick.");
+            h.Scheduler.Tick();
+            Assert.AreEqual(AdaptiveStudyState.Complete, h.Scheduler.State);
+            Assert.AreEqual(4, h.Scheduler.CompletedActions.Count);
+            Assert.IsFalse(h.Scheduler.TryBeginAction("roi", h.Now));
+        }
+
+        [Test]
+        public void NormalCaptureStoppingCannotRewriteCompletedParticipantSchedule()
+        {
+            var h = new Harness(Round(1, "roi")); var result = h.Register(h.Four());
+            result.TbdCount = 0; Assert.IsTrue(h.Scheduler.ApplyResult(result));
+            Assert.AreEqual(AdaptiveStudyState.Complete, h.Scheduler.State);
+            h.Scheduler.Interrupt("normal_capture_stopping");
+            Assert.AreEqual(AdaptiveStudyState.Complete, h.Scheduler.State);
+            Assert.IsNull(h.Scheduler.ErrorCode);
+        }
+
+        [Test]
+        public void NewerResolvingOutcomeDuringMistakeStillRequiresExplicitReset()
+        {
+            var h = new Harness(Round(1, "roi")); var older = h.Register(h.Four());
+            h.Scheduler.Tick(); var newer = h.Register(h.Complete());
+            h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+            older.TbdCount = 0; Assert.IsTrue(h.Scheduler.ApplyResult(older));
+            h.Now += 3; h.Scheduler.InvalidateAction("mistake");
+            newer.TbdCount = 0; Assert.IsTrue(h.Scheduler.ApplyResult(newer));
+            Assert.IsTrue(h.Scheduler.RetryRequired);
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").RetirementPending);
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").Retired);
+            Assert.AreEqual(AdaptiveStudyState.Idle, h.Scheduler.State);
+            Assert.IsTrue(h.Scheduler.RetryInvalidAction()); h.Scheduler.Tick();
+            Assert.IsTrue(h.Scheduler.GetProgress("roi").Retired);
+            Assert.AreEqual(5, h.Scheduler.CompletedActions.Count);
+        }
+
+        [Test]
+        public void NewUnassessedEvidenceRestoresOnlyRemainingCurrentRoundActionsWithoutPreemptingOtherRoi()
+        {
+            var h = new Harness(Round(1, "a", "b")); var firstA = h.Four();
+            var older = h.Register(firstA); h.Boundary(firstA);
+            h.Boundary(h.Four());
+            var newer = h.Register(h.Complete());
+            older.TbdCount = 0; Assert.IsTrue(h.Scheduler.ApplyResult(older));
+            Assert.IsTrue(h.Scheduler.GetProgress("a").Retired);
+            Assert.IsTrue(h.Scheduler.GetProgress("a").Resolved);
+            h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("b", h.Now));
+            var a = h.Scheduler.GetProgress("a");
+            double anchor = a.CooldownAnchor, deadline = a.NextEligibleAt;
+            newer.Quality = "unassessed_devices"; newer.TbdCount = 0; newer.UnresolvedDeviceCount = 1; newer.Resolved = false;
+            Assert.IsTrue(h.Scheduler.ApplyResult(newer));
+            Assert.IsFalse(a.Retired); Assert.IsFalse(a.Resolved);
+            Assert.AreEqual("b", h.Scheduler.ActiveSpaceId);
+            Assert.AreEqual(AdaptiveStudyState.Active, h.Scheduler.State);
+            Assert.AreEqual(2, a.PhaseIndex); Assert.AreEqual(1, a.CompletedInPhase);
+            Assert.AreEqual(anchor, a.CooldownAnchor); Assert.AreEqual(deadline, a.NextEligibleAt);
+            CollectionAssert.Contains(h.Scheduler.UnresolvedSpaceIds, "a");
+        }
+
+        [Test]
+        public void NewUnassessedEvidenceAfterRoundChangeReportsUnresolvedWithoutRewindingGraph()
+        {
+            var h = new Harness(Round(1, "a"), Round(2, "b")); var fourth = h.Four();
+            var older = h.Register(fourth); h.Boundary(fourth);
+            var newer = h.Register(h.Complete());
+            older.TbdCount = 0; Assert.IsTrue(h.Scheduler.ApplyResult(older));
+            Assert.AreEqual(2, h.Scheduler.CurrentRound.RoundId);
+            double nextRoundDeadline = h.Scheduler.Deadline;
+            newer.Quality = "unassessed_devices"; newer.TbdCount = 0; newer.UnresolvedDeviceCount = 1; newer.Resolved = false;
+            Assert.IsTrue(h.Scheduler.ApplyResult(newer));
+            Assert.IsTrue(h.Scheduler.GetProgress("a").Retired, "Future actions remain removed after the round transition.");
+            Assert.IsFalse(h.Scheduler.GetProgress("a").Resolved, "Latest evidence remains unresolved despite prior scheduling retirement.");
+            Assert.AreEqual(2, h.Scheduler.CurrentRound.RoundId);
+            Assert.AreEqual("b", h.Scheduler.CurrentSpaceId);
+            Assert.AreEqual(nextRoundDeadline, h.Scheduler.Deadline);
+            Assert.AreEqual(2, h.Scheduler.GetPhaseIndex("a"));
+            Assert.AreEqual(1, h.Scheduler.CompletedForSpace("a"));
+        }
+
+        [Test]
+        public void ResolvingOtherRoiDoesNotChangeActiveActionOrUntestedRound()
+        {
+            var h = new Harness(Round(1, "a", "b"), Round(2, "c")); var fourth = h.Four();
+            var result = h.Register(fourth); h.Boundary(fourth); h.Ready();
+            Assert.IsTrue(h.Scheduler.TryBeginAction("b", h.Now));
+            result.TbdCount = 0;
+            Assert.IsTrue(h.Scheduler.ApplyResult(result));
+            Assert.AreEqual(AdaptiveStudyState.Active, h.Scheduler.State);
+            Assert.AreEqual("b", h.Scheduler.ActiveSpaceId);
+            Assert.IsTrue(h.Scheduler.GetProgress("a").Retired);
+            Assert.IsFalse(h.Scheduler.GetProgress("b").Retired);
+            Assert.AreEqual(1, h.Scheduler.GetProgress("b").PhaseIndex);
+            Assert.AreEqual(0, h.Scheduler.GetProgress("c").CompletedInPhase);
+            h.Now += 2; Assert.IsTrue(h.Scheduler.TryCompleteAction("b", h.Now, out _));
+            Assert.AreEqual(2, h.Scheduler.RepetitionIndex);
+            Assert.AreEqual("b", h.Scheduler.CurrentSpaceId);
+        }
+
+        [TestCase("invalid_statistics")]
+        [TestCase("no_eligible_traffic")]
+        [TestCase("timing_invalid")]
+        [TestCase("unassessed_devices")]
+        [TestCase("insufficient_action_history")]
+        public void InvalidCompletedEvidenceContinuesUnresolvedWithoutResultBarrier(string quality)
+        {
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four(); var result = h.Register(fourth);
+            result.Quality = quality; result.TbdCount = 0; result.Resolved = false;
+            h.Now = fourth.CompletedAt + 40;
+            Assert.IsTrue(h.Scheduler.ApplyResult(result));
+            Assert.AreEqual(2, h.Scheduler.PhaseIndex);
+            Assert.AreEqual(270, h.Scheduler.RemainingSeconds);
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").Retired);
+            Assert.AreEqual(quality, h.Scheduler.GetProgress("roi").AnalysisQuality);
+            h.Now = fourth.CompletedAt + 310; h.Scheduler.Tick();
+            Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+        }
+
+        [TestCase("empty")]
+        [TestCase("failed")]
+        [TestCase("unassessed")]
+        [TestCase("server_unresolved")]
+        public void NumericZeroTbdCannotRetireWithoutCompleteValidEvidence(string evidence)
+        {
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four(); var result = h.Register(fourth);
+            result.TbdCount = 0;
+            if (evidence == "empty") result.ObservedDeviceCount = 0;
+            if (evidence == "failed") result.Succeeded = false;
+            if (evidence == "unassessed") result.UnresolvedDeviceCount = 1;
+            if (evidence == "server_unresolved") result.Resolved = false;
+            Assert.IsTrue(h.Scheduler.ApplyResult(result));
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").Retired);
+            Assert.AreEqual(2, h.Scheduler.PhaseIndex);
+            h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+        }
+
+        [Test]
+        public void DeferredCheckpointIsAvailabilityEvidenceAndCannotChangeTimersOrInventResults()
+        {
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four(); var result = h.Register(fourth);
+            h.Boundary(fourth); double deadline = h.Scheduler.Deadline;
+            h.Now += 32;
+            Assert.IsTrue(h.Scheduler.MarkCheckpointDeferred(result.CheckpointId));
+            Assert.IsFalse(h.Scheduler.MarkCheckpointDeferred(result.CheckpointId));
+            Assert.AreEqual(deadline, h.Scheduler.Deadline);
+            Assert.IsNull(h.Scheduler.GetProgress("roi").LastAcceptedDecision);
+            Assert.IsFalse(h.Scheduler.GetProgress("roi").Retired);
+            var continuation = h.Scheduler.ContinuationsWithoutResult.Single();
+            Assert.AreEqual("checkpoint_deferred", continuation.Reason);
+            Assert.AreEqual(1, continuation.PhaseIndex);
+            Assert.AreEqual(result.CheckpointId, continuation.CheckpointId);
+            h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+        }
+
+        [Test]
+        public void FourPhaseMaximumExhaustsEachRoiIndependentlyWithoutAnyResults()
+        {
+            var h = new Harness(Round(1, "a", "b"));
+            for (int phase = 1; phase <= 4; phase++)
+                foreach (string roi in new[] { "a", "b" })
+                {
+                    var fourth = h.Four();
+                    Assert.AreEqual(roi, fourth.SpaceId);
+                    Assert.AreEqual(phase, fourth.PhaseIndex);
+                    h.Boundary(fourth);
+                    if (phase == 4 && roi == "a")
+                    {
+                        Assert.IsTrue(h.Scheduler.GetProgress("a").Exhausted);
+                        Assert.IsFalse(h.Scheduler.GetProgress("b").Exhausted);
+                        Assert.AreEqual("b", h.Scheduler.CurrentSpaceId);
+                    }
+                }
+            Assert.AreEqual(AdaptiveStudyState.Complete, h.Scheduler.State);
+            Assert.AreEqual(32, h.Scheduler.CompletedActions.Count);
+            CollectionAssert.AreEqual(new[] { 30.0, 60.0, 120.0, 240.0 }, h.Scheduler.CompletedActions.Select(a => a.IntervalSeconds).Distinct());
+            Assert.AreEqual(26, h.Scheduler.DueCheckpoints.Count);
+            Assert.IsTrue(h.Scheduler.RoiProgress.All(r => r.Exhausted && !r.Retired));
+            CollectionAssert.AreEqual(new[] { "a", "b" }, h.Scheduler.UnresolvedSpaceIds);
+            CollectionAssert.AreEqual(new[] { 1 }, h.Scheduler.ExhaustedRoundIds);
+        }
+
+        [Test]
+        public void RoundTransitionUsesActualGraphChangeAndRetainsOldRoundJobs()
+        {
+            var h = new Harness(new AdaptiveStudyRound(1, new[] { "a" }, new[] { "b" }),
+                new AdaptiveStudyRound(2, new[] { "b" }, new[] { "a" }));
+            var fourth = h.Four(); var pending = h.Register(fourth);
+            for (int phase = 1; phase <= 4; phase++)
+            { h.Boundary(fourth); if (phase < 4) fourth = h.Four(); }
+            Assert.AreEqual(2, h.Scheduler.CurrentRound.RoundId);
+            Assert.AreEqual(300, h.Scheduler.RemainingSeconds);
+            Assert.AreEqual(fourth.ObservationDeadline, h.Scheduler.GetProgress("b").CooldownAnchor);
+            double nextRoundDeadline = h.Scheduler.Deadline;
+            pending.TbdCount = 0;
+            Assert.IsTrue(h.Scheduler.ApplyResult(pending), "An older-round registered result remains attributable without changing the current graph.");
+            Assert.IsTrue(h.Scheduler.GetProgress("a").Retired);
+            Assert.AreEqual("b", h.Scheduler.CurrentSpaceId);
+            Assert.AreEqual(nextRoundDeadline, h.Scheduler.Deadline);
+            Assert.AreEqual(0, h.Scheduler.GetProgress("b").CompletedInPhase);
+        }
+
+        [Test]
+        public void InvalidAttemptRetriesSameRepetitionAndRetainsCleanBaselineAndObservedClockRules()
+        {
+            var h = new Harness(Round(1, "roi")); h.Ready();
+            Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now)); h.Now += 5;
             h.Scheduler.InvalidateAction("mistake");
-            Assert.AreEqual(1, h.Scheduler.CompletedForSpace("roi"));
-            Assert.AreEqual(2, h.Scheduler.RepetitionIndex);
-            Assert.IsNull(h.Scheduler.ActiveSpaceId);
-            Assert.AreEqual(mistake + 30, h.Scheduler.Deadline);
-            AdaptiveCompletedAction retry = h.Complete();
-            Assert.AreEqual(2, retry.RepetitionIndex);
-            Assert.AreEqual(retry.StartedAt - first.CompletedAt, retry.ActualPerRoiInterval);
-            Assert.Greater(retry.ActualPerRoiInterval.Value, 30);
-        }
-
-        [Test]
-        public void InvalidFirstAttemptRestoresCleanBaselineAndCannotAcceptEarlierAttemptResult()
-        {
-            var h = new Harness(Round(1, "roi"));
-            h.Ready(); h.Scheduler.TryBeginAction("roi", h.Now);
-            h.Now += 2; h.Scheduler.InvalidateAction("mistake");
-            Assert.AreEqual(h.Now + 90, h.Scheduler.Deadline);
-            Assert.AreEqual(1, h.Scheduler.RepetitionIndex);
-            h.PhaseWithTbd();
-            AdaptiveCompletedAction first = h.Complete();
-            h.Ready(); h.Scheduler.TryBeginAction("roi", h.Now);
-            h.Now += 2; h.Scheduler.InvalidateAction("mistake");
-            AdaptiveStudyResult prior = h.Register(first);
-            prior.TbdCount = 0;
-            Assert.IsFalse(h.Scheduler.ApplyResult(prior));
-            Assert.AreEqual(1, h.Scheduler.CompletedForSpace("roi"));
-            Assert.AreEqual(AdaptiveStudyState.Idle, h.Scheduler.State);
-        }
-
-        [Test]
-        public void WrongDoorwayWhileReadyRequiresReturnConfirmationAndFreshBaseline()
-        {
-            var h = new Harness(Round(1, "roi"));
-            h.Ready();
-            h.Scheduler.InvalidateAction("wrong_registered_tag");
-            Assert.AreEqual(AdaptiveStudyState.Idle, h.Scheduler.State);
-            Assert.IsFalse(h.Scheduler.WaitingConfirmed);
-            Assert.IsNull(h.Scheduler.ActiveSpaceId);
             Assert.AreEqual(0, h.Scheduler.CompletedActions.Count);
+            Assert.IsTrue(h.Scheduler.RetryRequired);
+            Assert.IsNull(h.Scheduler.ActiveSpaceId);
+            h.Now += 100; h.Scheduler.Tick();
+            Assert.AreEqual(AdaptiveStudyState.Idle, h.Scheduler.State);
+            Assert.IsTrue(h.Scheduler.RetryInvalidAction());
             Assert.AreEqual(h.Now + 90, h.Scheduler.Deadline);
-            Assert.IsFalse(h.Scheduler.TryBeginAction("roi", h.Now));
-            h.Scheduler.ConfirmWaitingLocation("safe");
-            h.Now += 89; h.Scheduler.Tick();
-            Assert.IsFalse(h.Scheduler.TryBeginAction("roi", h.Now));
-            h.Now++; Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+            var accepted = h.Complete(.99);
+            Assert.AreEqual(1, accepted.RepetitionIndex);
+            Assert.AreEqual(accepted.CompletedAt + 30, h.Scheduler.Deadline);
+            h.Ready(); Assert.IsFalse(h.Scheduler.TryBeginAction("roi", h.Now - 2));
+            Assert.IsFalse(h.Scheduler.TryBeginAction("roi", h.Now + .01));
         }
 
         [Test]
-        public void WrongDoorwayAfterPriorValidActionUsesExistingPhaseQuietInterval()
+        public void NewActionDoesNotInvalidateOldCompletePrefixButTerminalInterruptionRejectsAllJobs()
         {
-            var h = new Harness(Round(1, "roi"));
-            h.Complete(); h.Ready();
-            h.Scheduler.InvalidateAction("unknown_tag");
-            Assert.AreEqual(1, h.Scheduler.CompletedForSpace("roi"));
-            Assert.AreEqual(2, h.Scheduler.RepetitionIndex);
-            Assert.AreEqual(h.Now + 30, h.Scheduler.Deadline);
-            Assert.IsFalse(h.Scheduler.WaitingConfirmed);
-        }
-
-        [Test]
-        public void UncertainReturnRestartsCleanQuietWindowWhileNormalReturnKeepsCompletionDeadline()
-        {
-            var h = new Harness(Round(1, "roi"));
-            h.Ready(); h.Scheduler.InvalidateAction("wrong_registered_tag");
-            h.Now += 60;
-            Assert.IsTrue(h.Scheduler.ConfirmWaitingLocation("safe", resetQuiet: true));
-            Assert.AreEqual(h.Now + 90, h.Scheduler.Deadline, "Uncertain movement cannot count toward a clean baseline.");
-            AdaptiveCompletedAction valid = h.Complete();
-            h.Now += 20;
-            Assert.IsTrue(h.Scheduler.ConfirmWaitingLocation("safe"));
-            Assert.AreEqual(valid.CompletedAt + 30, h.Scheduler.Deadline, "Normal return does not add another interval.");
-            Assert.AreEqual(10, h.Scheduler.RemainingSeconds);
-        }
-
-        [Test]
-        public void PauseInterruptAndClockRegressionCannotAdvanceCounts()
-        {
-            var h = new Harness(Round(1, "roi"));
-            h.Ready(); h.Scheduler.TryBeginAction("roi", h.Now);
+            var h = new Harness(Round(1, "roi")); var fourth = h.Four(); var result = h.Register(fourth);
+            h.Boundary(fourth); h.Ready(); Assert.IsTrue(h.Scheduler.TryBeginAction("roi", h.Now));
+            Assert.IsTrue(h.Scheduler.ApplyResult(result));
+            Assert.AreEqual(AdaptiveStudyState.Active, h.Scheduler.State);
             h.Scheduler.Interrupt("app_paused");
-            h.Now += 1000;
-            Assert.IsFalse(h.Scheduler.TryCompleteAction("roi", h.Now, out _));
-            Assert.AreEqual(0, h.Scheduler.CompletedActions.Count);
-            var other = new Harness(Round(1, "roi"));
-            other.Ready(); other.Now--; other.Scheduler.Tick();
+            h.Now += 1; Assert.IsFalse(h.Scheduler.TryCompleteAction("roi", h.Now, out _));
+            Assert.IsFalse(h.Scheduler.ApplyResult(result));
+            Assert.IsEmpty(h.Scheduler.DueCheckpoints);
+            Assert.AreEqual(4, h.Scheduler.CompletedActions.Count);
+            var other = new Harness(Round(1, "roi")); other.Ready(); other.Now--;
+            other.Scheduler.Tick();
             Assert.AreEqual(AdaptiveStudyState.Interrupted, other.Scheduler.State);
             Assert.AreEqual("MONOTONIC_CLOCK_INVALID", other.Scheduler.ErrorCode);
         }
 
         [Test]
-        public void WaitingConfirmationIsSelfReportAndDoesNotSelectAnyActionChannel()
+        public void HistoricalWaitingPolicyStillRequiresExplicitLocationReport()
         {
-            var h = new Harness(Round(1, "roi"));
-            h.Now = 300; h.Scheduler.Tick();
+            var round = new AdaptiveStudyRound(1, new[] { "roi" }, "safe",
+                new Dictionary<string, string[]> { ["roi"] = new[] { "safe", "roi" } });
+            var h = new Harness(round); h.Now = 300; h.Scheduler.Tick();
             Assert.AreEqual(AdaptiveStudyState.Cooldown, h.Scheduler.State);
             Assert.IsFalse(h.Scheduler.ConfirmWaitingLocation("roi"));
             Assert.IsTrue(h.Scheduler.ConfirmWaitingLocation("safe"));

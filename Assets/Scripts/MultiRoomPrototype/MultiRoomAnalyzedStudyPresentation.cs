@@ -12,7 +12,7 @@ namespace CamDetect.MultiRoomPrototype
             header.BadgeText.text = "MULTI-ROOM STUDY";
             const string classifiers = "Implemented classifier: ClfSpike. ClfSeq is not implemented (neutral placeholder). Analysis policy 2.";
             if (state.Screen == PrototypeScreen.Welcome)
-                SetText(state.Screen, "body", "Register the target-space NFC tags. Follow the round graph while network capture and scoped checkpoint analysis run.");
+                SetText(state.Screen, "body", "Register the target-space NFC tags. Follow the round graph while network capture and background analysis run.");
             if (state.Screen == PrototypeScreen.Method) SetText(state.Screen, "body", "Use NFC doorway taps to mark instructed actions. While waiting, please stay in the safe area.");
             if (state.Screen == PrototypeScreen.Groups)
                 SetText(state.Screen, "detail", string.Join("\n", state.TargetAreas.GroupBy(a => a.Group).Select(g =>
@@ -20,7 +20,7 @@ namespace CamDetect.MultiRoomPrototype
             if (state.Screen == PrototypeScreen.Readiness && (capture?.Phase == CapturePhase.Idle || capture?.Phase == CapturePhase.Failed))
             {
                 SetText(state.Screen, "title", "Ready for multi-room study");
-                SetText(state.Screen, "body", coordinator.AnalyzedStudySupported ? "Capture begins before the initial 300-second cooldown. Analysis feedback controls the timing phases for each round." : "Analyzed study support unavailable on detector.");
+                SetText(state.Screen, "body", coordinator.AnalyzedStudySupported ? "Capture begins before the initial 300-second cooldown. Timing phases continue while background analysis checks which targets still need actions." : "Analyzed study support unavailable on detector.");
                 SetText(state.Screen, "detail", "Timing phases: 30 / 60 / 120 / 240 seconds\nFour valid actions per unresolved ROI per phase\nInitial and inter-phase cooldown: 300 seconds\nReview every round in the graph. Waiting compliance is instructed and assumed; exact location is not measured.");
                 Primary("Start study session", StartPreviewSession, coordinator.CanStartAnalyzedStudy);
                 if (coordinator.HasInterruptedExperimentDetails)
@@ -32,25 +32,33 @@ namespace CamDetect.MultiRoomPrototype
                 string Name(string id) => state.FindArea(id)?.Name ?? id;
                 string target = study.CurrentSpaceId;
                 string details = $"ROUND {study.CurrentRound.RoundId}: {string.Join(", ", study.CurrentRound.TargetSpaceIds.Select(Name))}\nTIMING PHASE {study.PhaseIndex} · IDLE {study.IntervalSeconds}s\n" +
-                    $"Current / next target: {(target == null ? "Awaiting analysis" : Name(target))}\nREPETITION {Math.Max(1, study.RepetitionIndex)} OF 4\n" +
+                    $"Current / next target: {(target == null ? "Finishing recorded data" : Name(target))}\nREPETITION {Math.Max(1, study.RepetitionIndex)} OF 4\n" +
                     $"Safe area this round: {string.Join(", ", study.CurrentRound.SafeSpaceIds.Select(Name))}\n" +
                     $"Waiting compliance is assumed; exact location is unknown.\n{coordinator.StudyQuality}\n" +
                     (string.IsNullOrEmpty(capture.CheckpointPreparationStatus) ? "" : capture.CheckpointPreparationStatus + "\n") + classifiers;
                 if (state.Screen == PrototypeScreen.Readiness)
                 {
-                    string title = study.State == AdaptiveStudyState.AwaitingAnalysis ? "Waiting for scoped analysis" :
-                        study.CurrentRound.RoundId > 1 && study.State == AdaptiveStudyState.Cooldown ? "Round changed: review the safe area" : "Wait in the safe area";
-                    SetText(state.Screen, "title", coordinator.StudyResultTitle ?? title);
-                    string phaseFeedback = coordinator.LatestStudyResultSummary == null ? "" : coordinator.LatestStudyResultSummary + "\n" + coordinator.StudyResultNextStep + "\n\n";
-                    string analysisWait = study.State == AdaptiveStudyState.AwaitingAnalysis && study.AnalysisBlockReason == null ?
-                        "Storing the checkpoint and running analysis. Results appear here when ready.\n" : "";
-                    SetAnalyzedStudyBody(phaseFeedback + analysisWait +
-                        (string.IsNullOrEmpty(capture.CheckpointPreparationStatus) ? "" : capture.CheckpointPreparationStatus + "\n") +
-                        (!capture.StudyTimingReady ? "Checking timing\u2014please keep waiting.\n" : "") + $"{Math.Ceiling(study.RemainingSeconds)} seconds remaining.\n" +
+                    string title = study.CurrentRound.RoundId > 1 && study.State == AdaptiveStudyState.Cooldown ?
+                        "Round changed: review the safe area" : "Wait in the safe area";
+                    SetText(state.Screen, "title", title);
+                    bool analysisFailed = coordinator.HasCurrentStudyAnalysisFailure;
+                    double remaining = Math.Ceiling(study.RemainingSeconds);
+                    string analysisState = capture.HasPendingStudyAnalysis ? "Analysis running" : coordinator.StudyAnalysisStatus;
+                    string clockText = ((int)remaining / 60).ToString("D2") + ":" + ((int)remaining % 60).ToString("D2");
+                    string timing = study.State == AdaptiveStudyState.ObservationTail ? "Finishing the action observation tail: " + clockText + ".\n" :
+                        "Phase " + study.PhaseIndex + " \u2014 next action in " + clockText + "\n";
+                    string guidance = coordinator.StudyRetryRequired ?
+                        "The reported mistake remains in the data. Use Retry action to restart the required waiting period from the retry time before another tap." :
+                        analysisFailed ? "More evidence needed: analysis is unavailable for the affected target. Please stay in the safe area." :
+                        study.AnalysisBlockReason != null ? "More evidence needed: " + study.AnalysisBlockReason + ". This does not resolve the round." :
+                        "The next action opens automatically at its scheduled time. Analysis continues in the background.";
+                    SetAnalyzedStudyBody(MultiRoomSpaceGraphModel.WaitingHint + "\n" + timing +
                         (study.WaitingReason == "first_roi_clean_baseline" ? "The first action in this ROI requires a clean 90-second baseline.\n" : "") +
-                        MultiRoomSpaceGraphModel.WaitingHint + "\n" +
-                        (coordinator.StudyRetryRequired ? "The reported mistake remains in the data. Use Retry action to restart the required waiting period from the retry time before another tap." :
-                        study.AnalysisBlockReason == null ? "The next action opens automatically when timing and data are ready." : "Analysis needs attention: " + study.AnalysisBlockReason + ". This does not resolve the round."));
+                        guidance + "\n\n" + analysisState + "\n" +
+                        (string.IsNullOrEmpty(capture.CheckpointPreparationStatus) ? "" : capture.CheckpointPreparationStatus + "\n") +
+                        (!capture.StudyTimingReady ? "Checking timing\u2014please keep waiting.\n" : "") +
+                        coordinator.StudyResultsWaitingSummary +
+                        (string.IsNullOrEmpty(coordinator.StudyResultNextStep) ? "" : "\n" + coordinator.StudyResultNextStep));
                     SetText(state.Screen, "detail", details);
                     if (coordinator.StudyRetryRequired) Primary("Retry action after reported mistake", coordinator.RetryStudyAction);
                     else Primary("View space graph", ShowSpaceGraph);
@@ -72,11 +80,12 @@ namespace CamDetect.MultiRoomPrototype
                 bool startupFailed = capture?.CaptureStartFailed == true;
                 SetText(state.Screen, "eyebrow", startupFailed ? "CAPTURE START FAILED" : complete ? "STUDY SESSION COMPLETE" : "STUDY SESSION STOPPED");
                 SetText(state.Screen, "title", startupFailed ? "Capture could not start" : complete ? "Multi-room study completed" : "Study interrupted");
-                string completionBody = startupFailed ? CaptureStartFailureMessage : complete ? "Capture, actions and scoped analysis results were stored. Unresolved results at interval exhaustion remain unresolved." :
+                string completionBody = startupFailed ? CaptureStartFailureMessage : complete ? "Capture and actions were stored. Received analysis results are shown below; pending or unresolved outcomes remain unresolved." :
                     "Recorded data was retained. An interrupted session is not a completed study.";
                 SetAnalyzedStudyBody(completionBody + (string.IsNullOrEmpty(coordinator.StudyResultsSummary) ? "" : "\n\n" + coordinator.StudyResultsSummary));
                 SetText(state.Screen, "detail", $"Session: {capture?.ServerSessionId}\nCompleted valid actions: {capture?.CompletedActions}\nCheckpoints: {capture?.CheckpointCount}\n" +
                     $"Uploaded samples: {capture?.UploadedActionSampleCount}\nEvents: {capture?.EventCount}\nCapture stopped: {capture?.CaptureStopped}\nSession finalized: {capture?.SessionFinalized}\n" +
+                    $"Analysis jobs still pending at completion: {capture?.PendingStudyAnalysisCount}\n" +
                     $"Rounds with unresolved results at interval exhaustion: {string.Join(", ", study?.ExhaustedRoundIds ?? Array.Empty<int>())}");
             }
         }

@@ -13,7 +13,7 @@ function Reset-InstallFixture {
         ' scene=MultiRoomStudy mode=Production stage=NfcAnalyzedStudy command_sink=MultiRoomStudyCoordinator' +
         ' connection_service=MultiRoomProductionConnectionService nfc_service=MultiRoomNfcServiceProvider input=AndroidNfcTagInput' +
         ' bridge_count=1 checkpoints=true session_service=MultiRoomProductionSessionService analyzed_study=True' +
-        ' analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 interruption_policy_version=1 source_fingerprint=' + $script:metadata.source_fingerprint +
+        ' analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 interruption_policy_version=1 cooldown_timing_policy=per_roi_tail_boundary_nonblocking_v1 incremental_selection_policy=roi_tbd_only_v1 source_fingerprint=' + $script:metadata.source_fingerprint +
         ' compatible_server_fingerprint=' + $script:metadata.compatible_server_fingerprint + ' runtime_integrity=passed'
 }
 function Invoke-NfcAdb {
@@ -54,6 +54,7 @@ function Expect-NoDeviceFailure {
 Reset-InstallFixture
 $result=Install-Fixture
 if ($result.overall_attestation -cne 'PASS' -or !$result.accepted_build_receipt -or $result.analysis_version -ne 2 -or $result.interruption_policy_version -ne 1 -or
+    $result.cooldown_timing_policy -cne 'per_roi_tail_boundary_nonblocking_v1' -or $result.incremental_selection_policy -cne 'roi_tbd_only_v1' -or
     $result.source_fingerprint -cne $script:metadata.source_fingerprint -or $result.compatible_server_fingerprint -cne $script:metadata.compatible_server_fingerprint -or
     $result.server_policy_negotiation_tested -or $result.physical_nfc_tested -or $result.real_rfcomm_response_tested) {
     throw 'Analyzed attestation must retain exact accepted identity and leave hardware/server negotiation tests unclaimed.'
@@ -77,8 +78,16 @@ Reset-InstallFixture; $script:metadata.source_fingerprint=('f'*64); Save-Sidecar
 Expect-NoDeviceFailure { Install-Fixture } 'Source manifest identity'
 Reset-InstallFixture; $script:metadata.analysis_version=1; Save-Sidecar
 Expect-NoDeviceFailure { Install-Fixture } 'exact adaptive timing profile'
+Reset-InstallFixture; $script:metadata.incremental_selection_policy='all_devices'; Save-Sidecar
+Expect-NoDeviceFailure { Install-Fixture } 'exact adaptive timing profile'
+Reset-InstallFixture; $script:metadata.PSObject.Properties.Remove('incremental_selection_policy'); Save-Sidecar
+Expect-NoDeviceFailure { Install-Fixture } 'missing incremental_selection_policy'
 Reset-InstallFixture; $script:metadata.interruption_policy_version=0; Save-Sidecar
 Expect-NoDeviceFailure { Install-Fixture } 'exact adaptive timing profile'
+Reset-InstallFixture; $script:metadata.cooldown_timing_policy='result_arrival_restart'; Save-Sidecar
+Expect-NoDeviceFailure { Install-Fixture } 'exact adaptive timing profile'
+Reset-InstallFixture; $script:metadata.PSObject.Properties.Remove('cooldown_timing_policy'); Save-Sidecar
+Expect-NoDeviceFailure { Install-Fixture } 'missing cooldown_timing_policy'
 Reset-InstallFixture
 Expect-NoDeviceFailure { Invoke-NfcValidationInstall -Apk $script:testApk -Sidecar $script:testSidecar -Adb 'OFFLINE_ADB' -Aapt 'OFFLINE_AAPT' -LogRoot $testRoot } 'supported Production NFC validation'
 Reset-InstallFixture
@@ -91,7 +100,9 @@ foreach ($replacement in @(
     @('analyzed_study=True','analyzed_study=False'),
     @('analysis_profile=adaptive_round_phase_v1','analysis_profile=legacy'),
     @('analysis_version=2','analysis_version=1'),
+    @('incremental_selection_policy=roi_tbd_only_v1','incremental_selection_policy=all_devices'),
     @('interruption_policy_version=1','interruption_policy_version=0'),
+    @('cooldown_timing_policy=per_roi_tail_boundary_nonblocking_v1','cooldown_timing_policy=result_arrival_restart'),
     @(('source_fingerprint='+('1'*64)),('source_fingerprint='+('f'*64))),
     @(('compatible_server_fingerprint='+('2'*64)),('compatible_server_fingerprint='+('f'*64))),
     @('session_service=MultiRoomProductionSessionService','session_service=MockSessionService'),
@@ -111,6 +122,10 @@ Reset-InstallFixture; $script:bootLine=$script:bootLine.Replace('interruption_po
 Expect-Failure { Install-Fixture } 'expected interruption_policy_version'
 Reset-InstallFixture; $script:bootLine+=' interruption_policy_version=1'
 Expect-Failure { Install-Fixture } 'Duplicate interruption_policy_version'
+Reset-InstallFixture; $script:bootLine=$script:bootLine.Replace('cooldown_timing_policy=per_roi_tail_boundary_nonblocking_v1','')
+Expect-Failure { Install-Fixture } 'expected cooldown_timing_policy'
+Reset-InstallFixture; $script:bootLine+=' cooldown_timing_policy=per_roi_tail_boundary_nonblocking_v1'
+Expect-Failure { Install-Fixture } 'Duplicate cooldown_timing_policy'
 Reset-InstallFixture; $script:installedVersion='old-version'
 Expect-Failure { Install-Fixture } 'versionName/versionCode'
 Reset-InstallFixture; $script:pullMode='mismatch'

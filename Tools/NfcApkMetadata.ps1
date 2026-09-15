@@ -58,7 +58,14 @@ function Assert-NfcLocalApk {
         }
         if ($Expected.PSObject.Properties.Name -contains 'checkpoints' -and $Expected.checkpoints) {
             $isAnalyzed = $Expected.PSObject.Properties.Name -contains 'analyzed_study' -and $Expected.analyzed_study -is [bool] -and $Expected.analyzed_study
-            if ($isAnalyzed) { Assert-NfcAnalyzedBuildProfile -Expected $Expected }
+            if ($isAnalyzed) {
+                Assert-NfcAnalyzedBuildProfile -Expected $Expected
+                foreach ($field in @('cooldown_timing_policy','incremental_selection_policy')) {
+                    $value = [string]$Expected.$field
+                    $prefix = [Text.Encoding]::UTF8.GetString([BitConverter]::GetBytes([Text.Encoding]::UTF8.GetByteCount($value)))
+                    if (!$scene.Contains($prefix + $value)) { throw "Generated player metadata does not match expected $field." }
+                }
+            }
             $profile = if ($isAnalyzed) { Get-NfcAnalyzedBuildProfile } else { 'stage=NfcSessionCaptureValidation checkpoints=true actions_per_target=4' }
             $prefix = [Text.Encoding]::UTF8.GetString([BitConverter]::GetBytes([Text.Encoding]::UTF8.GetByteCount($profile)))
             if (!$scene.Contains($prefix + $profile)) { throw 'Generated player metadata does not attest the checkpoint production profile.' }
@@ -69,12 +76,12 @@ function Assert-NfcLocalApk {
 }
 
 function Get-NfcAnalyzedBuildProfile {
-    return 'stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10 network_metric=wifi_data_frame_bytes_v1 checkpoint_retry_version=1 snapshot_grace=2 retry_budget=30 interruption_policy_version=1'
+    return 'stage=NfcAnalyzedStudy checkpoints=true analyzed_study=true analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 schedule=30,60,120,240 cooldown=300 valid_actions_per_roi=4 end_padding=10 post_action_delay=10 network_metric=wifi_data_frame_bytes_v1 checkpoint_retry_version=1 snapshot_grace=2 retry_budget=30 interruption_policy_version=1 cooldown_timing_policy=per_roi_tail_boundary_nonblocking_v1 incremental_selection_policy=roi_tbd_only_v1'
 }
 
 function Assert-NfcAnalyzedBuildProfile {
     param($Expected)
-    $fields = @('mode', 'stage', 'checkpoints', 'analyzed_study', 'analysis_profile', 'analysis_version', 'checkpoint_timing_version', 'waiting_policy_version', 'schedule_profile', 'phase_intervals_seconds', 'cooldown_seconds', 'valid_actions_per_roi', 'end_padding_seconds', 'post_action_delay_seconds', 'build_profile', 'network_metric', 'network_units', 'network_length_definition', 'checkpoint_retry_version', 'interruption_policy_version', 'snapshot_grace_seconds', 'checkpoint_retry_budget_seconds')
+    $fields = @('mode', 'stage', 'checkpoints', 'analyzed_study', 'analysis_profile', 'analysis_version', 'checkpoint_timing_version', 'waiting_policy_version', 'schedule_profile', 'phase_intervals_seconds', 'cooldown_seconds', 'cooldown_timing_policy', 'incremental_selection_policy', 'valid_actions_per_roi', 'end_padding_seconds', 'post_action_delay_seconds', 'build_profile', 'network_metric', 'network_units', 'network_length_definition', 'checkpoint_retry_version', 'interruption_policy_version', 'snapshot_grace_seconds', 'checkpoint_retry_budget_seconds')
     foreach ($field in $fields) {
         if ($Expected.PSObject.Properties.Name -notcontains $field) { throw "Analyzed study identity is missing $field." }
     }
@@ -85,6 +92,8 @@ function Assert-NfcAnalyzedBuildProfile {
         $Expected.schedule_profile -cne 'adaptive-30-60-120-240-v1' -or
         ($Expected.phase_intervals_seconds -join ',') -cne '30,60,120,240' -or
         $Expected.cooldown_seconds -ne 300 -or $Expected.valid_actions_per_roi -ne 4 -or
+        $Expected.cooldown_timing_policy -isnot [string] -or $Expected.cooldown_timing_policy -cne 'per_roi_tail_boundary_nonblocking_v1' -or
+        $Expected.incremental_selection_policy -isnot [string] -or $Expected.incremental_selection_policy -cne 'roi_tbd_only_v1' -or
         $Expected.end_padding_seconds -ne 10 -or $Expected.post_action_delay_seconds -ne 10 -or
         $Expected.network_metric -cne 'wifi_data_frame_bytes_v1' -or $Expected.network_units -cne 'bytes_per_bin' -or
         $Expected.network_length_definition -cne 'original_80211_frame_length_including_reported_fcs' -or
