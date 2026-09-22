@@ -16,6 +16,13 @@ namespace CamDetect.MultiRoomPrototype
     // added by the transport at send time and is never part of the outbox.
     public sealed class CaptureWireRequest
     {
+        public const float OrdinaryTimeoutSeconds = 10f;
+        // A checkpoint copies and scans the cumulative capture before replying.
+        // The Pi can need more than the ordinary 10s control-request budget even
+        // for a healthy 38MB capture. Keep this wait finite and operation-specific;
+        // capture health uses its independent ordinary lane throughout the build.
+        public const float CheckpointTimeoutSeconds = 120f;
+        public float TimeoutSeconds => Operation == "multiroom.session.checkpoint" ? CheckpointTimeoutSeconds : OrdinaryTimeoutSeconds;
         private static readonly string[] AllowedOperations = { "server_info", "sniffer.status", "sniffer.preserve_capture", "multiroom.session.create", "sniffer.start", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.checkpoint", "multiroom.session.status", "sniffer.stop", "multiroom.session.finalize", "multiroom.session.abort" };
         public string Id { get; }
         public string Operation { get; }
@@ -57,6 +64,13 @@ namespace CamDetect.MultiRoomPrototype
         void Cancel();
         // Independent cleanup is never cancelled by Cancel().
         void SendCleanup(CaptureWireRequest request, Action<string> response);
+    }
+    public enum CaptureTransportFailure { ConnectionLost, Timeout }
+    // Local failures are not server JSON replies and cannot establish whether a
+    // submitted checkpoint committed. Preserve this distinction in the journal.
+    public interface IMultiRoomCaptureFailureTransport : IMultiRoomCaptureObservedTransport
+    {
+        void SendObserved(CaptureWireRequest request, Action<string> response, Action<string> observed, Action<CaptureTransportFailure> failed);
     }
     public interface IMultiRoomCaptureSessionService : IMultiRoomSessionService
     {

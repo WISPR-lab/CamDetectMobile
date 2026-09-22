@@ -744,7 +744,8 @@ public class BluetoothMonitorServerClient : MonoBehaviour
             && status.Trim().Equals("TBD", StringComparison.OrdinalIgnoreCase);
     }
 
-    public IEnumerator SendCaptureValidationRequest(CamDetect.MultiRoomPrototype.CaptureWireRequest packet, Action<string> completed, Action<string> observed = null)
+    public IEnumerator SendCaptureValidationRequest(CamDetect.MultiRoomPrototype.CaptureWireRequest packet, Action<string> completed, Action<string> observed = null,
+        Action<CamDetect.MultiRoomPrototype.CaptureTransportFailure> transportFailed = null)
     {
         // CaptureWireRequest enforces the exact runtime allowlist. Reuse the same
         // correlation, native frame writer and diagnostics as the existing client.
@@ -754,7 +755,17 @@ public class BluetoothMonitorServerClient : MonoBehaviour
             Json = packet.WithToken(ReadToken(), SnifferInterface), Binary = packet.Binary
         };
         bool startsCapture = packet.Operation == "sniffer.start";
-        yield return SendRequest(frame, (ok, message, response) => completed?.Invoke(response?.RawJson), 10f,
+        yield return SendRequest(frame, (ok, message, response) =>
+        {
+            if (!string.IsNullOrWhiteSpace(response?.RawJson)) { completed?.Invoke(response.RawJson); return; }
+            // Native timeout/disconnect replies intentionally have no RawJson.
+            // Do not feed an empty string to the strict server object parser or
+            // fabricate a rejected server acknowledgement for an uncertain send.
+            if (transportFailed == null) { completed?.Invoke(null); return; }
+            string reason = response?.Error ?? message ?? "";
+            transportFailed(reason.StartsWith("TIMEOUT ", StringComparison.Ordinal) || reason.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0
+                ? CamDetect.MultiRoomPrototype.CaptureTransportFailure.Timeout : CamDetect.MultiRoomPrototype.CaptureTransportFailure.ConnectionLost);
+        }, packet.TimeoutSeconds,
             startsCapture ? () => captureStartBarrier.BeforeNativeStart(frame.Id) : (Action)null,
             response => { if (startsCapture) captureStartBarrier.WireResponse(response?.Id, response?.Operation, !string.IsNullOrEmpty(response?.RawJson)); observed?.Invoke(response?.RawJson); },
             startsCapture ? () => captureStartBarrier.NativeRequestNotQueued(frame.Id) : (Action)null);

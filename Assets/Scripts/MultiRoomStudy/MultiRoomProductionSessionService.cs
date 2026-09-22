@@ -40,7 +40,7 @@ public sealed class MultiRoomProductionSessionService : MonoBehaviour, IMultiRoo
     public void StartCapture(MultiRoomPrototypeState state) => throw new InvalidOperationException("Capture belongs to the startup transaction.");
     public void StopCapture(MultiRoomPrototypeState state) => Session.Finish(true);
     public void StopOrFinalizeSession(MultiRoomPrototypeState state) => Session.Finish(true);
-    private sealed class Transport : IMultiRoomCaptureObservedTransport
+    private sealed class Transport : IMultiRoomCaptureFailureTransport
     {
         private readonly MultiRoomProductionSessionService owner;
         private readonly BluetoothMonitorServerClient server;
@@ -50,13 +50,16 @@ public sealed class MultiRoomProductionSessionService : MonoBehaviour, IMultiRoo
         public void Send(CaptureWireRequest request, Action<string> response)
             => SendObserved(request, response, null);
         public void SendObserved(CaptureWireRequest request, Action<string> response, Action<string> observed)
+            => SendObserved(request, response, observed, null);
+        public void SendObserved(CaptureWireRequest request, Action<string> response, Action<string> observed, Action<CaptureTransportFailure> failed)
         {
             // One ordinary upload/health request and one checkpoint build may
             // coexist. Existing RFCOMM IDs correlate their out-of-order replies.
             if (current.Count >= 2) throw new InvalidOperationException("CAPTURE_TRANSPORT_REQUEST_BOUND");
             var pending = new PendingSend(); current.Add(pending);
             pending.coroutine = owner.StartCoroutine(server.SendCaptureValidationRequest(request, json =>
-            { current.Remove(pending); response(json); }, observed));
+            { current.Remove(pending); response(json); }, observed, failure =>
+            { current.Remove(pending); if (failed != null) failed(failure); else response(null); }));
         }
         public void SendCleanup(CaptureWireRequest request, Action<string> response) => server.SendCaptureCleanupRequest(request, response);
         public void Cancel()

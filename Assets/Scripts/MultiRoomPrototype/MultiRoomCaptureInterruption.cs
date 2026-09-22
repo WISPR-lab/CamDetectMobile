@@ -144,7 +144,7 @@ namespace CamDetect.MultiRoomPrototype
                 // capture ID. Queue its emergency stop before another health
                 // round trip; reconnect/startup still verifies identity first.
                 bool verifyIdentity = record == null || (!record.capture_started && !record.capture_start_attempted) ||
-                    failure.code == "CONNECTION_LOST_CAPTURE_UNCONFIRMED";
+                    failure.code == "CONNECTION_LOST_CAPTURE_UNCONFIRMED" || failure.code == "REQUEST_TIMEOUT_CAPTURE_UNCONFIRMED";
                 BeginSafeStop(verifyIdentity, resumeSynchronization: false);
             }
             else if (!safetyBusy) { interruptionCleanupPending = true; SetPhase(CapturePhase.Recovery); }
@@ -222,7 +222,7 @@ namespace CamDetect.MultiRoomPrototype
         }
         private void ObserveHistoricalResponse(CaptureRecoveryRecord owner, CaptureHistoricalRequest submitted, string json)
         {
-            if (submitted == null || json == null) return;
+            if (submitted == null || string.IsNullOrWhiteSpace(json)) return;
             try
             {
                 var envelope = JObject.Parse(json);

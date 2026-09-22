@@ -11,6 +11,37 @@ namespace CamDetect.MultiRoomPrototype.Tests
 {
     public sealed partial class MultiRoomAnalyzedSessionTests
     {
+        private sealed class CheckpointTimeoutTransport : IMultiRoomCaptureFailureTransport
+        {
+            private readonly StudyTransport inner;
+            public CheckpointTimeoutTransport(StudyTransport inner) { this.inner = inner; }
+            public void Cancel() => inner.Cancel();
+            public void SendCleanup(CaptureWireRequest request, Action<string> response) => inner.SendCleanup(request, response);
+            public void Send(CaptureWireRequest request, Action<string> response) => inner.Send(request, response);
+            public void SendObserved(CaptureWireRequest request, Action<string> response, Action<string> observed) => inner.Send(request, response);
+            public void SendObserved(CaptureWireRequest request, Action<string> response, Action<string> observed, Action<CaptureTransportFailure> failed)
+            {
+                if (request.Operation != "multiroom.session.checkpoint") { inner.Send(request, response); return; }
+                inner.Requests.Add(request); observed(""); failed(CaptureTransportFailure.Timeout);
+            }
+        }
+
+        [Test] public void NativeCheckpointTimeoutPreservesUnknownAcknowledgementAndSpecificFailureWithoutJsonParseInterruption()
+        {
+            session = new MultiRoomCaptureSession(new CheckpointTimeoutTransport(wire), disk, () => now, () => 1000000L + (long)(now * 1000));
+            var context = At480Bins(); Select480(context); Advance(2);
+            Assert.IsTrue(session.Interrupted); Assert.IsTrue(session.CaptureStopped);
+            Assert.AreEqual("REQUEST_TIMEOUT_CAPTURE_UNCONFIRMED", session.Interruption.original.code);
+            var intent = disk.Load().checkpoint_intents.Single();
+            Assert.AreEqual(intent.request.id, session.Interruption.original.request_id);
+            Assert.AreEqual("unknown", session.Interruption.submitted_requests.Single(x => x.request.id == intent.request.id).acknowledgement);
+            Assert.IsFalse(session.Interruption.secondary.Any(x => x.code == "RESPONSE_OR_OUTBOX_INVALID" || x.code == "HISTORICAL_ACK_PRESERVATION_FAILED"));
+            Assert.IsNull(session.Interruption.original.response_status, "A local timeout is not a server rejection.");
+            int requests = wire.Requests.Count; Advance(10);
+            Assert.AreEqual(requests, wire.Requests.Count); Assert.AreEqual(0, session.CheckpointCount);
+            Assert.AreEqual(1, wire.Requests.Count(x => x.Operation == "sniffer.stop"));
+        }
+
         private string NotReady(CaptureWireRequest request, int deficit = 125)
         {
             var body = JObject.Parse(request.Json)["body"];
@@ -116,6 +147,53 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsNotNull(disk.Json); Assert.IsFalse(session.SessionFinalized);
             Assert.AreEqual("created", wire.Capture.TerminalState);
             wire.Release(); Pump(); Assert.AreEqual(0, session.CheckpointCount, "Late build receipt cannot revive a stopped generation.");
+            Assert.IsFalse(wire.Requests.Any(x => x.Operation == "multiroom.session.finalize"));
+        }
+
+        [Test] public void HealthyCheckpointBuildBeyondBothOldTimeoutsAcknowledgesOnceWhileHealthAndSamplesContinue()
+        {
+            var context = At480Bins(); wire.HoldOperation = "multiroom.session.checkpoint";
+            Select480(context); Advance(2); Assert.IsNotNull(wire.Release);
+            string fixedRequest = disk.Load().checkpoint_intents.Single().request.json;
+            int health = wire.Requests.Count(x => x.Operation == "sniffer.status");
+            int firstSampleCount = session.Vectors.Samples.Count;
+            Advance(20); // Exceeds both the former 10s RFCOMM and 15s session deadlines.
+            Assert.IsTrue(session.IsActive, session.ErrorCode); Assert.IsTrue(wire.Capture.Running);
+            Assert.AreEqual(health + 4, wire.Requests.Count(x => x.Operation == "sniffer.status"));
+            Assert.AreEqual(firstSampleCount + 20, session.Vectors.Samples.Count);
+            Assert.AreEqual(0, session.CheckpointCount);
+            Assert.AreEqual(1, wire.Requests.Count(x => x.Operation == "multiroom.session.checkpoint"));
+            wire.Release(); Pump();
+            Assert.AreEqual(1, session.CheckpointCount); Assert.IsTrue(session.IsActive, session.ErrorCode);
+            Assert.AreEqual("acknowledged", disk.Load().checkpoint_intents.Single().state);
+            Assert.AreEqual(fixedRequest, disk.Load().checkpoint_intents.Single().request.json);
+            Assert.IsFalse(wire.Requests.Any(x => x.Operation == "sniffer.stop"));
+        }
+
+        [Test] public void CheckpointMissingBeyondBoundInterruptsWithUnknownCommitAndNeverReplaysOrRevivesLateReply()
+        {
+            var context = At480Bins(); wire.HoldOperation = "multiroom.session.checkpoint";
+            Select480(context); Advance(2);
+            var intent = disk.Load().checkpoint_intents.Single();
+            int health = wire.Requests.Count(x => x.Operation == "sniffer.status");
+            Advance((int)CaptureWireRequest.CheckpointTimeoutSeconds + 4);
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+            Assert.GreaterOrEqual(wire.Requests.Count(x => x.Operation == "sniffer.status"), health + 24);
+            Advance(1);
+            Assert.IsTrue(session.Interrupted); Assert.IsTrue(session.CaptureStopped);
+            Assert.AreEqual("REQUEST_TIMEOUT_CAPTURE_UNCONFIRMED", session.ErrorCode);
+            Assert.AreEqual(intent.request.id, session.Interruption.original.request_id);
+            Assert.AreEqual("cp_0001", session.Interruption.original.checkpoint_id);
+            var retained = disk.Load().checkpoint_intents.Single();
+            Assert.AreEqual(intent.request.json, retained.request.json);
+            Assert.AreEqual(intent.request.binary_base64, retained.request.binary_base64);
+            Assert.AreEqual("unknown", session.Interruption.submitted_requests.Single(x => x.request.id == intent.request.id).acknowledgement);
+            int requests = wire.Requests.Count;
+            wire.Release(); Advance(5);
+            Assert.IsTrue(session.Interrupted); Assert.AreEqual(0, session.CheckpointCount);
+            Assert.AreEqual(requests, wire.Requests.Count, "A late callback must not restart or replay experimental requests.");
+            Assert.AreEqual(1, wire.Requests.Count(x => x.Operation == "multiroom.session.checkpoint"));
+            Assert.AreEqual(1, wire.Requests.Count(x => x.Operation == "sniffer.stop"));
             Assert.IsFalse(wire.Requests.Any(x => x.Operation == "multiroom.session.finalize"));
         }
 

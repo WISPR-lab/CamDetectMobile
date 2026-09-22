@@ -71,7 +71,7 @@ namespace CamDetect.MultiRoomPrototype
                 // Keep correlation for this one uncertain build. Deferring does
                 // not create a concurrent retry, and Stop still cancels it.
                 if (checkpointInFlight != null && clock() >= checkpointRequestDeadline)
-                    LatchInterruption(Failure("CONNECTION_LOST_CAPTURE_UNCONFIRMED", "Checkpoint acknowledgement timed out", checkpointInFlight));
+                    LatchInterruption(Failure("REQUEST_TIMEOUT_CAPTURE_UNCONFIRMED", "Checkpoint acknowledgement timed out; remote commit is unknown", checkpointInFlight));
                 return;
             }
             // Only the proven retryable response enables this budget path. A

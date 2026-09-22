@@ -398,7 +398,7 @@ namespace CamDetect.MultiRoomPrototype
             int currentGeneration = generation;
             var ownerRecord = record;
             var submitted = Interrupted ? null : TrackSubmitted(request);
-            if (checkpointLane) { checkpointInFlight = request; checkpointRequestDeadline = clock() + RequestTimeoutSeconds; }
+            if (checkpointLane) { checkpointInFlight = request; checkpointRequestDeadline = clock() + request.TimeoutSeconds + 5; }
             else { inFlight = request; deadline = clock() + RequestTimeoutSeconds; }
             Action<string> receive = json =>
             {
@@ -406,7 +406,7 @@ namespace CamDetect.MultiRoomPrototype
                 if (currentGeneration != generation || (checkpointLane ? checkpointInFlight : inFlight) != request) return;
                 if (Interrupted && !InterruptionControl(request.Operation)) return;
                 if (checkpointLane) checkpointInFlight = null; else inFlight = null;
-                if (json == null)
+                if (string.IsNullOrWhiteSpace(json))
                 {
                     if (Interrupted) ArchiveFailed("CAPTURE_PRESERVATION_CONNECTION_LOST");
                     else LatchInterruption(Failure("CONNECTION_LOST_CAPTURE_UNCONFIRMED", "Request acknowledgement unavailable", request));
@@ -450,7 +450,16 @@ namespace CamDetect.MultiRoomPrototype
                 }
                 Changed?.Invoke();
             };
-            if (transport is IMultiRoomCaptureObservedTransport observed)
+            if (transport is IMultiRoomCaptureFailureTransport failureAware)
+                failureAware.SendObserved(request, receive, json => ObserveHistoricalResponse(ownerRecord, submitted, json), failure =>
+                {
+                    if (currentGeneration != generation || (checkpointLane ? checkpointInFlight : inFlight) != request) return;
+                    if (checkpointLane) checkpointInFlight = null; else inFlight = null;
+                    if (Interrupted) { ArchiveFailed("CAPTURE_PRESERVATION_CONNECTION_LOST"); return; }
+                    LatchInterruption(Failure(failure == CaptureTransportFailure.Timeout ? "REQUEST_TIMEOUT_CAPTURE_UNCONFIRMED" : "CONNECTION_LOST_CAPTURE_UNCONFIRMED",
+                        failure == CaptureTransportFailure.Timeout ? "Request acknowledgement timed out; remote commit is unknown" : "Request acknowledgement unavailable", request));
+                });
+            else if (transport is IMultiRoomCaptureObservedTransport observed)
                 observed.SendObserved(request, receive, json => ObserveHistoricalResponse(ownerRecord, submitted, json));
             else transport.Send(request, receive);
         }
