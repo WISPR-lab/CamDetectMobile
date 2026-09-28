@@ -36,6 +36,11 @@ namespace CamDetect.MultiRoomPrototype
         void End();
     }
 
+    public interface INfcForegroundInterception
+    {
+        void SetForegroundInterception(bool enabled);
+    }
+
     // The Editor test seam replaces only Android calls. Production still uses the
     // real provider, input, bridge and operation-correlated native callbacks.
     public interface INfcUidReaderPlatform
@@ -274,6 +279,7 @@ namespace CamDetect.MultiRoomPrototype
         private long generation;
         private string registrationId;
         private bool subscribed;
+        private bool foregroundInterception;
         private double readerAcknowledgementDeadline;
         public const double ReaderAcknowledgementTimeoutSeconds = 3;
         public bool ReaderEnabled { get; private set; }
@@ -299,6 +305,11 @@ namespace CamDetect.MultiRoomPrototype
             State = !Available ? MultiRoomNfcState.Unavailable : !Enabled ? MultiRoomNfcState.Disabled : MultiRoomNfcState.Idle;
             Emit("nfc_availability_checked");
             if (!Available) Emit("nfc_unavailable"); else if (!Enabled) Emit("nfc_disabled");
+        }
+        public void SetForegroundInterception(bool enabled)
+        {
+            foregroundInterception = enabled;
+            (input as INfcForegroundInterception)?.SetForegroundInterception(enabled);
         }
         public void CheckReaderHealth()
         {
@@ -346,7 +357,12 @@ namespace CamDetect.MultiRoomPrototype
         { Cancel(MultiRoomNfcState.Failed); Emit("reader_start_timeout"); }
         private void OnScan(NfcTagScan scan)
         {
-            if (!subscribed || scan == null || scan.Generation != generation || !ReaderEnabled || !acceptsScan()) { Emit("scan_outside_window"); return; }
+            if (!subscribed || scan == null || scan.Generation != generation || !ReaderEnabled || !acceptsScan() ||
+                registrationId == null && !Machine.WindowOpen)
+            {
+                if (!foregroundInterception) Emit("scan_outside_window");
+                return;
+            }
             LastScanUnixMs = scan.ObservedUnixMs;
             LastFingerprint = MultiRoomNfcUidNormalizer.Fingerprint(scan.Uid);
             if (State == MultiRoomNfcState.RegistrationArmed && registrationId != null)

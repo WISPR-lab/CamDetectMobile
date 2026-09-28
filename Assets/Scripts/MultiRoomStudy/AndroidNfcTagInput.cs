@@ -3,12 +3,13 @@ using CamDetect.MultiRoomPrototype;
 using UnityEngine;
 
 /// <summary>Only this adapter subscribes to the existing Android bridge.</summary>
-public sealed class AndroidNfcTagInput : INfcTagInput, INfcReaderFailureDetails
+public sealed class AndroidNfcTagInput : INfcTagInput, INfcReaderFailureDetails, INfcForegroundInterception
 {
     private readonly NfcBridge bridge;
     private long generation;
     private string operationId;
     private bool listening;
+    private bool foregroundInterception;
     public int SubscriptionCount => listening ? 1 : 0;
     public string LastCallbackSource { get; private set; } = "none";
     public string LastReaderErrorCode { get; private set; } = "";
@@ -41,6 +42,17 @@ public sealed class AndroidNfcTagInput : INfcTagInput, INfcReaderFailureDetails
         LastCallbackSource = tag.callbackSource;
         Scanned?.Invoke(new NfcTagScan(tag.uidHex, generation, tag.scannedAtUnixMs, tag.scannedAtUnixMs));
     }
+    public void SetForegroundInterception(bool enabled)
+    {
+        if (foregroundInterception == enabled) return;
+        foregroundInterception = enabled;
+        if (!enabled) { bridge.StopUidReader(); return; }
+        // Idle scans stay in reader mode without an action subscriber. Resuming
+        // an armed step rotates its native identity to reject queued old scans.
+        string readerOperation = Guid.NewGuid().ToString("N");
+        if (listening) operationId = readerOperation;
+        if (!bridge.StartUidReader(readerOperation) && listening) OnError("reader_start_rejected");
+    }
     public void End()
     {
         listening = false;
@@ -48,9 +60,9 @@ public sealed class AndroidNfcTagInput : INfcTagInput, INfcReaderFailureDetails
         bridge.OnTagScanned -= OnTag;
         bridge.OnUidReaderEnabled -= OnReaderEnabled;
         bridge.OnError -= OnError;
-        bridge.StopUidReader();
+        if (!foregroundInterception) bridge.StopUidReader();
     }
-    public void Dispose() { End(); }
+    public void Dispose() { foregroundInterception = false; End(); }
     private void OnError(string error)
     {
         if (!listening) return;

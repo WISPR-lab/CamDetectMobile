@@ -354,9 +354,8 @@ namespace CamDetect.MultiRoomPrototype
             if (repetition == ActionsPerPhase)
             { roi.NextEligibleAt = action.ObservationDeadline; roi.ObservationDeadline = action.ObservationDeadline; roi.State = AdaptiveStudyState.ObservationTail; }
             if (roi.RetirementPending) { roi.Retired = true; roi.RetirementPending = false; roi.State = AdaptiveStudyState.Complete; }
-            // Another instructed action is not clean idle. Preserve each fixed
-            // phase anchor and apply the existing clean-baseline/interval lower
-            // bound using the latest actual accepted exit.
+            // Keep repeated actions anchored to this ROI's accepted exit.
+            // Only an untested ROI needs the separate clean-baseline wait.
             RefreshQuietDeadlines();
             State = roi.State;
             SelectParticipantStep(now);
@@ -545,8 +544,10 @@ namespace CamDetect.MultiRoomPrototype
             {
                 var roi = progress[id];
                 if (roi.Retired || roi.Exhausted || roi.ObservationDeadline.HasValue) continue;
-                roi.NextEligibleAt = Math.Max(roi.NextEligibleAt, lastGlobalCompletion.Value +
-                    (roi.PreviousCompletion.HasValue ? roi.IntervalSeconds : FirstRoiBaselineSeconds));
+                double quietDeadline = roi.PreviousCompletion.HasValue
+                    ? roi.PreviousCompletion.Value + roi.IntervalSeconds
+                    : lastGlobalCompletion.Value + FirstRoiBaselineSeconds;
+                roi.NextEligibleAt = Math.Max(roi.NextEligibleAt, quietDeadline);
             }
         }
 

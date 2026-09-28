@@ -85,6 +85,7 @@ namespace CamDetect.MultiRoomPrototype
         }
         private void HandleAnalyzedCaptureState()
         {
+            SyncAnalyzedNfcInterception();
             if (captureSession.IsActive && AdaptiveStudy == null && adaptiveRounds != null)
             {
                 AdaptiveStudy = new MultiRoomAdaptiveStudyScheduler(captureSession.ServerSessionId, adaptiveRounds, () => StudyNow, endPadding, postActionAlgoDelay);

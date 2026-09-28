@@ -23,6 +23,7 @@ namespace CamDetect.MultiRoomPrototype
         private string registrationContext;
         private string lastDeviceEvent = "";
         private double nextNfcHealthCheck;
+        private bool nfcAppFocused = true, nfcAppPaused;
         public event Action DeviceChanged;
         public bool IsNfcDeviceValidation => RuntimeMode == MultiRoomRuntimeMode.Production && productionStage == MultiRoomProductionStage.NfcDeviceValidation;
         public bool UsesProductionNfc => IsNfcDeviceValidation || UsesCaptureSession;
@@ -65,7 +66,7 @@ namespace CamDetect.MultiRoomPrototype
         {
             if (nfc != null) { nfc.Changed -= HandleNfc; nfc.Dispose(); }
             nfc = new MultiRoomNfcActionMethodService(input, () => Time.realtimeSinceStartupAsDouble,
-                () => CanContinueFromConnection && (deviceRunning
+                () => (!IsNfcAnalyzedStudy || nfcAppFocused && !nfcAppPaused) && CanContinueFromConnection && (deviceRunning
                     ? state.Screen == PrototypeScreen.ActionReady || state.Screen == PrototypeScreen.ActionActive || state.Screen == PrototypeScreen.WrongTag
                     : state.Screen == PrototypeScreen.Registration && state.CurrentArea?.Id == registrationContext));
             actionMethodService = nfc;
@@ -98,8 +99,9 @@ namespace CamDetect.MultiRoomPrototype
             vectors.SetActive(null, Time.realtimeSinceStartupAsDouble);
             bool armed = nfc?.RegistrationArmed == true || nfc?.Machine.WindowOpen == true;
             nfc?.Cancel(cancellationState); registrationContext = null;
+            SyncAnalyzedNfcInterception();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (armed) Debug.Log($"[MultiRoomNfc] reader=disabled reason={cancellationState}", this);
+            if (armed) Debug.Log($"[MultiRoomNfc] operation=cancelled reason={cancellationState}", this);
 #endif
         }
         private bool StartNfcTest(out string error)
@@ -122,7 +124,7 @@ namespace CamDetect.MultiRoomPrototype
         }
         private void OpenExpectedNfcAction()
         {
-            if (!deviceRunning || !CanContinueFromConnection || nfc == null) return;
+            if (!deviceRunning || IsNfcAnalyzedStudy && (!nfcAppFocused || nfcAppPaused) || !CanContinueFromConnection || nfc == null) return;
             if (IsNfcAnalyzedStudy && AdaptiveStudy?.State != AdaptiveStudyState.Ready) return;
             if (!nfc.Machine.WindowOpen && !nfc.OpenAction(state.ActiveArea.Id))
             {
@@ -203,8 +205,20 @@ namespace CamDetect.MultiRoomPrototype
             recoveryPending = deviceRunning;
             if (affected) { LogDevice(reason); LogDevice("action_reset"); }
         }
+        private void SyncAnalyzedNfcInterception()
+        {
+            nfc?.SetForegroundInterception(IsNfcAnalyzedStudy && nfcAppFocused && !nfcAppPaused &&
+                captureSession?.HasRecovery == true && !captureSession.Interrupted && captureSession.Phase != CapturePhase.Recovery);
+        }
+        private void OnApplicationFocus(bool focused)
+        {
+            nfcAppFocused = focused;
+            if (initialized) SyncAnalyzedNfcInterception();
+        }
         private void OnApplicationPause(bool paused)
         {
+            nfcAppPaused = paused;
+            if (initialized) SyncAnalyzedNfcInterception();
             if (!paused || !initialized || !UsesProductionNfc) return;
             AbortNfc("app_paused_during_action");
             InvalidateActivePreflight(false);
@@ -214,10 +228,12 @@ namespace CamDetect.MultiRoomPrototype
         private void TickNfc()
         {
             if (!UsesProductionNfc || nfc == null) return;
+            SyncAnalyzedNfcInterception();
             if (registrationContext != null && (state.Screen != PrototypeScreen.Registration || state.CurrentArea?.Id != registrationContext))
                 CancelNfcOperation();
             if (UsesCaptureSession) CaptureSession?.Tick(); else vectors.Tick(Time.realtimeSinceStartupAsDouble);
             if (IsNfcAnalyzedStudy) TickAnalyzedStudy();
+            SyncAnalyzedNfcInterception();
             if (Time.realtimeSinceStartupAsDouble >= nextNfcHealthCheck)
             { nextNfcHealthCheck = Time.realtimeSinceStartupAsDouble + 1; nfc.CheckReaderHealth(); }
         }
