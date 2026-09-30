@@ -95,6 +95,11 @@ namespace CamDetect.MultiRoomPrototype
                 { FailStudyTiming("clock_alignment_drift"); return; }
                 RejectStudyClock("clock_observation_rejected"); return;
             }
+            // A candidate must remain usable while it ages between health polls.
+            // Keep the valid prior evidence and retry if the candidate would cross
+            // the existing bound during its maximum observation lifetime.
+            if (StudyClockUncertainty(observation, StudyClockMaximumObservationAgeMs) > StudyClockMaximumUncertaintyMs)
+            { RejectStudyClock("clock_observation_rejected"); return; }
             record.clock_diagnostics["reason"] = "clock_alignment_usable";
             record.clock_observation = observation;
             lastAcceptedClockRequestId = requestId;

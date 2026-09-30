@@ -59,6 +59,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [TestCase("multiroom.session.checkpoint", 120f)]
+        [TestCase("sniffer.preserve_capture", 120f)]
         [TestCase("sniffer.status", 10f)]
         [TestCase("multiroom.session.upload_action", 10f)]
         [TestCase("multiroom.session.append_events", 10f)]

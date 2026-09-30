@@ -35,8 +35,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
             public string CaptureId = new string('a', 32), SessionId;
             public bool PreservationSupported = true, Preserve = true;
             public string PreservationFailure;
-            public bool HoldStoppedCleanup;
-            public Action ReleaseStoppedCleanup;
+            public bool HoldStoppedCleanup, HoldPreservation;
+            public Action ReleaseStoppedCleanup, ReleasePreservation;
             public void Cancel() => Capture.Cancel();
             public void SendCleanup(CaptureWireRequest request, Action<string> response) => Send(request, json =>
             {
@@ -62,11 +62,13 @@ namespace CamDetect.MultiRoomPrototype.Tests
                             ["status"] = 409, ["error"] = "CAPTURE_OWNER_CHANGED", ["body"] = new JObject() }.ToString());
                         return;
                     }
-                    response(new JObject { ["id"] = request.Id, ["op"] = request.Operation, ["ok"] = true, ["status"] = 200,
+                    string receipt = new JObject { ["id"] = request.Id, ["op"] = request.Operation, ["ok"] = true, ["status"] = 200,
                         ["error"] = null, ["body"] = new JObject { ["schema_version"] = 2, ["session_id"] = requestBody["session_id"],
                             ["capture_id"] = CaptureId, ["sniffer_t0_unix_ms"] = requestBody["sniffer_t0_unix_ms"],
                             ["capture_preserved"] = Preserve, ["capture_stopped"] = !Capture.Running, ["ownership_verified"] = Capture.OwnershipVerified,
-                            ["capture_sha256"] = new string('a', 64), ["capture_path"] = "retained/capture.pcapng", ["capture_byte_count"] = 48 } }.ToString());
+                            ["capture_sha256"] = new string('a', 64), ["capture_path"] = "retained/capture.pcapng", ["capture_byte_count"] = 48 } }.ToString();
+                    if (HoldPreservation) ReleasePreservation = () => response(receipt);
+                    else response(receipt);
                     return;
                 }
                 if (request.Operation == "multiroom.session.create")
@@ -188,10 +190,48 @@ namespace CamDetect.MultiRoomPrototype.Tests
             StoppedInterruptedRecord(); string before = JsonConvert.SerializeObject(disk.Load().pending);
             int stopRequests = wire.Capture.Requests.Count(r => r.Operation == "sniffer.stop"); wire.PreservationFailure = failure;
             CompleteStoppedAcknowledgement();
-            if (failure == "timeout") { now += MultiRoomCaptureSession.RequestTimeoutSeconds + 1; session.Tick(); }
+            if (failure == "timeout")
+            { now += wire.Capture.Requests.Single(r => r.Operation == "sniffer.preserve_capture").TimeoutSeconds + 6; session.Tick(); }
             Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsTrue(wire.Capture.Running);
             Assert.AreEqual(stopRequests, wire.Capture.Requests.Count(r => r.Operation == "sniffer.stop"));
             Assert.IsEmpty(disk.Archives); AssertPendingUnchanged(before); Assert.IsTrue(session.InterruptionPreservationFailed);
+        }
+        [Test] public void PreservationReplyWithin120SecondsArchivesWithoutReplayingPendingData()
+        {
+            StoppedInterruptedRecord(); string before = JsonConvert.SerializeObject(disk.Load().pending);
+            wire.HoldPreservation = true; CompleteStoppedAcknowledgement();
+            var request = wire.Capture.Requests.Single(r => r.Operation == "sniffer.preserve_capture");
+            Assert.AreEqual(120f, request.TimeoutSeconds);
+            Assert.IsTrue(wire.Capture.Requests.Where(r => r.Operation == "sniffer.status").All(r => r.TimeoutSeconds == 10f));
+            Assert.IsNotNull(wire.ReleasePreservation); int sent = wire.Capture.Requests.Count;
+            now = 16; session.Tick();
+            Assert.AreEqual(CapturePhase.Archiving, session.Phase, "The old 15-second outer deadline must not end preservation.");
+            now = 119; session.Tick();
+            Assert.AreEqual(CapturePhase.Archiving, session.Phase); Assert.IsFalse(session.InterruptionPreservationFailed);
+            AssertPendingUnchanged(before); wire.ReleasePreservation(); Pump();
+            Assert.AreEqual(CapturePhase.Archived, session.Phase); Assert.IsFalse(session.IsActive);
+            var archived = JsonConvert.DeserializeObject<CaptureRecoveryRecord>(disk.Archives.Single());
+            Assert.AreEqual(before, JsonConvert.SerializeObject(archived.pending));
+            Assert.AreEqual("CLOCK_ALIGNMENT_DRIFT", archived.archive.error_code);
+            Assert.IsTrue((bool)archived.archive.capture_source_receipt["capture_preserved"]);
+            Assert.AreEqual(sent, wire.Capture.Requests.Count, "Delayed preservation must not replay or resume experimental work.");
+        }
+        [Test] public void PreservationOuterDeadlineExpiresAt125SecondsAndLateReplyCannotResumeOrReplay()
+        {
+            StoppedInterruptedRecord(); string before = JsonConvert.SerializeObject(disk.Load().pending);
+            wire.HoldPreservation = true; CompleteStoppedAcknowledgement();
+            Assert.AreEqual(120f, wire.Capture.Requests.Single(r => r.Operation == "sniffer.preserve_capture").TimeoutSeconds);
+            Assert.IsNotNull(wire.ReleasePreservation); int sent = wire.Capture.Requests.Count;
+            now = 124.999; session.Tick();
+            Assert.AreEqual(CapturePhase.Archiving, session.Phase); Assert.IsFalse(session.InterruptionPreservationFailed);
+            now = 125; session.Tick();
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase); AssertSecondary("CAPTURE_PRESERVATION_TIMEOUT");
+            Assert.IsTrue(session.InterruptionPreservationFailed); Assert.IsEmpty(disk.Archives); AssertPendingUnchanged(before);
+            string retained = disk.Active.Json;
+            wire.ReleasePreservation(); Pump();
+            Assert.AreEqual(CapturePhase.Recovery, session.Phase); Assert.IsFalse(session.IsActive);
+            Assert.AreEqual(retained, disk.Active.Json); Assert.IsEmpty(disk.Archives);
+            Assert.AreEqual(sent, wire.Capture.Requests.Count, "An expired preservation reply must not retry, replay or resume work.");
         }
         [Test] public void ArchiveRetryKeepsOriginalFailureReason()
         {

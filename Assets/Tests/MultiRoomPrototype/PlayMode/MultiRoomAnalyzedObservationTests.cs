@@ -26,6 +26,103 @@ namespace CamDetect.MultiRoomPrototype.Tests
             ObserveDelayedClock(15, 608, 108);
         }
 
+        private void ObserveAgingMarginClock(double requestAt, int rttMs, int outboundMs)
+        {
+            // A constant true offset permits the incident's asymmetric exchanges.
+            // The tiny receipt epsilon avoids Ceiling manufacturing an extra RTT
+            // millisecond; rounded UTC still records the exact integer times.
+            wire.Capture.Utc = () => 1002092L + (long)Math.Round(now * 1000) + outboundMs;
+            wire.HoldOperation = "sniffer.status";
+            AdvanceTo(requestAt); Assert.IsNotNull(wire.Release, session.ErrorCode);
+            AdvanceTo(requestAt + (rttMs - .000001) / 1000.0);
+            wire.Release(); wire.Release = null;
+            wire.Capture.Utc = () => 1002092L + (long)Math.Round(now * 1000);
+            Pump();
+        }
+
+        private void StartWithAgingMarginClockEvidence()
+        {
+            session = new MultiRoomCaptureSession(wire, disk, () => now, () => 1000000L + (long)Math.Round(now * 1000));
+            Start();
+            ObserveAgingMarginClock(5, 92, 46); // Anchor: offset +92, radius 96, relative to the fake's 2000 ms axis.
+            ObserveAgingMarginClock(10, 79, 29); // Prior bound 100 ms, growing to 101 ms before the next reply.
+        }
+
+        [Test] public void FiveHundredMillisecondIncidentCandidateKeepsValidEvidenceAfterFiftyFourMilliseconds()
+        {
+            StartWithAgingMarginClockEvidence();
+            string anchor = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            string accepted = JsonConvert.SerializeObject(disk.Load().clock_observation);
+            long zero = disk.Load().client_t0_unix_ms;
+            ObserveAgingMarginClock(15, 506, 56);
+
+            var diagnostic = disk.Load().clock_diagnostics;
+            Assert.AreEqual(506, (long)diagnostic["round_trip_ms"]);
+            Assert.AreEqual(96, (long)diagnostic["anchor_uncertainty_ms"]);
+            Assert.AreEqual(303, (long)diagnostic["observation_uncertainty_ms"]);
+            Assert.AreEqual(-197, (long)diagnostic["offset_delta_ms"]);
+            Assert.AreEqual(500, (long)diagnostic["total_uncertainty_ms"]);
+            Assert.AreEqual(5427, (long)diagnostic["last_accepted_age_ms"]);
+            Assert.AreEqual(101, (long)diagnostic["prior_projected_bound_ms"]);
+            Assert.IsTrue((bool)diagnostic["overlaps_prior_interval"]);
+            Assert.AreEqual("clock_observation_rejected", (string)diagnostic["reason"]);
+
+            AdvanceTo(15.560);
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+            Assert.IsTrue(session.EnsureStudyTimingUsable());
+            Assert.IsTrue(wire.Capture.Running);
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+            Assert.AreEqual(zero, disk.Load().client_t0_unix_ms);
+            Assert.AreEqual(16, session.NextSampleIndex);
+            Assert.IsTrue(session.Vectors.Samples.All(sample => sample.Vector.All(value => value == 0)));
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "sniffer.stop"));
+        }
+
+        [Test] public void AgingMarginRejectionUsesExistingRetryToRefreshEvidenceWithoutReanchoring()
+        {
+            StartWithAgingMarginClockEvidence();
+            string anchor = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            long acceptedAt = disk.Load().clock_observation.client_receive_unix_ms;
+            ObserveAgingMarginClock(15, 506, 56);
+            int beforeRetry = wire.Requests.Count(request => request.Operation == "sniffer.status");
+
+            ObserveAgingMarginClock(16.507, 79, 29);
+
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+            Assert.IsTrue(session.EnsureStudyTimingUsable());
+            Assert.AreEqual(beforeRetry + 1, wire.Requests.Count(request => request.Operation == "sniffer.status"));
+            Assert.Greater(disk.Load().clock_observation.client_receive_unix_ms, acceptedAt);
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Assert.AreEqual("clock_alignment_usable", (string)disk.Load().clock_diagnostics["reason"]);
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "sniffer.stop"));
+        }
+
+        [Test] public void AgingMarginRejectionDoesNotRenewEvidenceAndRetriesRemainBoundedUntilExpiry()
+        {
+            StartWithAgingMarginClockEvidence();
+            string anchor = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            string accepted = JsonConvert.SerializeObject(disk.Load().clock_observation);
+            ObserveAgingMarginClock(15, 506, 56);
+            var pollTimes = new List<double>();
+            session.Diagnostic += message => {
+                if (message.StartsWith("send op=sniffer.status ", StringComparison.Ordinal)) pollTimes.Add(now);
+            };
+            wire.Capture.ClockTimestamp = false;
+            AdvanceTo(25.080);
+
+            Assert.IsFalse(session.IsActive);
+            Assert.IsFalse(wire.Capture.Running);
+            Assert.AreEqual("STUDY_CLOCK_ALIGNMENT_FAILED", session.ErrorCode);
+            Assert.AreEqual("clock_observation_stale", (string)disk.Load().clock_diagnostics["failure"]);
+            Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Assert.AreEqual(15001, (long)disk.Load().clock_diagnostics["observation_age_ms"]);
+            Assert.AreEqual(2, pollTimes.Count(time => time >= 15 && time < 20));
+            Assert.AreEqual(3, pollTimes.Count(time => time >= 20 && time < 25));
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "multiroom.session.finalize"));
+        }
+
         [Test] public void SixHundredFortyFourMillisecondCandidateKeepsValidCooldownEvidenceAndFrozenAxis()
         {
             StartWithIncidentClockEvidence();

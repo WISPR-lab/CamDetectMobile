@@ -399,7 +399,7 @@ namespace CamDetect.MultiRoomPrototype
             var ownerRecord = record;
             var submitted = Interrupted ? null : TrackSubmitted(request);
             if (checkpointLane) { checkpointInFlight = request; checkpointRequestDeadline = clock() + request.TimeoutSeconds + 5; }
-            else { inFlight = request; deadline = clock() + RequestTimeoutSeconds; }
+            else { inFlight = request; deadline = clock() + request.TimeoutSeconds + 5; }
             Action<string> receive = json =>
             {
                 ObserveHistoricalResponse(ownerRecord, submitted, json);

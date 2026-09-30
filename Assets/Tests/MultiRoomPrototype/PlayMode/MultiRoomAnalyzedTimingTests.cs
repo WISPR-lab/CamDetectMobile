@@ -140,14 +140,15 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsFalse(wire.Requests.Any(r => r.Operation == "sniffer.stop"));
         }
 
-        [TestCase(449, true)] [TestCase(450, true)] [TestCase(451, false)]
-        [TestCase(-450, true)] [TestCase(-451, false)]
+        [TestCase(448, true)] [TestCase(449, true)] [TestCase(450, true)] [TestCase(451, false)]
+        [TestCase(-448, true)] [TestCase(-449, true)] [TestCase(-450, true)] [TestCase(-451, false)]
         public void ImmutableAxisKeepsFiveHundredMillisecondBoundary(int offsetStepMs, bool accepted)
         {
             var diagnostics = new System.Collections.Generic.List<string>();
             session.Diagnostic += diagnostics.Add;
             Start(); Advance(5);
             string original = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            string acceptedObservation = JsonConvert.SerializeObject(disk.Load().clock_observation);
             wire.Capture.Utc = () => 1000000L + (long)(now * 1000) + offsetStepMs;
             Advance(4);
             // One tick observes the exact boundary before any evidence aging.
@@ -155,6 +156,17 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(accepted, session.IsActive, session.ErrorCode);
             Assert.AreEqual(original, JsonConvert.SerializeObject(disk.Load().clock_sync));
             Assert.AreEqual(50 + Math.Abs(offsetStepMs), (long)disk.Load().clock_diagnostics["total_uncertainty_ms"]);
+            if (accepted)
+            {
+                bool hasAgingMargin = 50 + Math.Abs(offsetStepMs) <= 498;
+                Assert.AreEqual(hasAgingMargin ? "clock_alignment_usable" : "clock_observation_rejected",
+                    (string)disk.Load().clock_diagnostics["reason"]);
+                if (hasAgingMargin) Assert.AreEqual(1010000, disk.Load().clock_observation.client_receive_unix_ms);
+                else Assert.AreEqual(acceptedObservation, JsonConvert.SerializeObject(disk.Load().clock_observation));
+                now = 10.054; session.Tick();
+                Assert.IsTrue(session.IsActive, session.ErrorCode);
+                Assert.IsTrue(session.EnsureStudyTimingUsable());
+            }
             if (!accepted)
             {
                 Assert.AreEqual("STUDY_CLOCK_ALIGNMENT_FAILED", session.ErrorCode);
@@ -162,6 +174,34 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 StringAssert.Contains("total_uncertainty_ms=501", diagnostics.Single(x => x.StartsWith("study_clock_alignment=failed")));
             }
             Assert.AreEqual(1, diagnostics.Count(x => x.StartsWith("study_clock_alignment=anchored")));
+        }
+
+        [Test] public void AcceptedFourHundredNinetyEightMillisecondEvidenceSurvivesItsFullLifetimeThenExpires()
+        {
+            Start(); Advance(5);
+            string anchor = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            wire.Capture.Utc = () => 1000000L + (long)(now * 1000) + 448;
+            AdvanceTo(10);
+            Assert.AreEqual("clock_alignment_usable", (string)disk.Load().clock_diagnostics["reason"]);
+            Assert.AreEqual(498, (long)disk.Load().clock_diagnostics["total_uncertainty_ms"]);
+            string accepted = JsonConvert.SerializeObject(disk.Load().clock_observation);
+            wire.Capture.ClockTimestamp = false;
+
+            AdvanceTo(25);
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+            Assert.IsTrue(session.EnsureStudyTimingUsable());
+            Assert.IsTrue(session.StudyTimingReady);
+            Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "sniffer.stop"));
+
+            now = 25.002; session.Tick();
+            Assert.IsFalse(session.IsActive);
+            Assert.IsFalse(wire.Capture.Running);
+            Assert.AreEqual("clock_observation_stale", (string)disk.Load().clock_diagnostics["failure"]);
+            Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "multiroom.session.finalize"));
         }
 
         [Test] public void SixHourFiftyPpmReviewCaseStopsBeforeClockBudgetExceeded()

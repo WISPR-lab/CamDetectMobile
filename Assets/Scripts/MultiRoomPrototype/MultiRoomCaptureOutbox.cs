@@ -17,12 +17,12 @@ namespace CamDetect.MultiRoomPrototype
     public sealed class CaptureWireRequest
     {
         public const float OrdinaryTimeoutSeconds = 10f;
-        // A checkpoint copies and scans the cumulative capture before replying.
-        // The Pi can need more than the ordinary 10s control-request budget even
-        // for a healthy 38MB capture. Keep this wait finite and operation-specific;
-        // capture health uses its independent ordinary lane throughout the build.
+        // Checkpoint preparation and preservation copy the cumulative capture.
+        // Keep their longer wait bounded; capture health retains its independent
+        // ordinary request budget while a checkpoint is being prepared.
         public const float CheckpointTimeoutSeconds = 120f;
-        public float TimeoutSeconds => Operation == "multiroom.session.checkpoint" ? CheckpointTimeoutSeconds : OrdinaryTimeoutSeconds;
+        public float TimeoutSeconds => Operation == "multiroom.session.checkpoint" || Operation == "sniffer.preserve_capture"
+            ? CheckpointTimeoutSeconds : OrdinaryTimeoutSeconds;
         private static readonly string[] AllowedOperations = { "server_info", "sniffer.status", "sniffer.preserve_capture", "multiroom.session.create", "sniffer.start", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.checkpoint", "multiroom.session.status", "sniffer.stop", "multiroom.session.finalize", "multiroom.session.abort" };
         public string Id { get; }
         public string Operation { get; }
