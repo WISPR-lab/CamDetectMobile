@@ -323,7 +323,7 @@ namespace CamDetect.MultiRoomPrototype
                     }); break;
                 case CapturePhase.StartingCapture:
                     record.capture_start_attempted = record.capture_may_be_running = true; Save();
-                    Send(CaptureWireRequest.Control("sniffer.start", utc()), body =>
+                    Send(CaptureWireRequest.Control("sniffer.start", utc(), new JObject { ["session_id"] = record.server_session_id }), body =>
                     {
                         if (!IsCaptureHealthy(body) || body["sniffer_t0_unix_ms"]?.Type != JTokenType.Integer || (long)body["sniffer_t0_unix_ms"] <= 0)
                         { StartupCaptureFailure(); return; }

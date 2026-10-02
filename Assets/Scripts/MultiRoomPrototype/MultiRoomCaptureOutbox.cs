@@ -23,7 +23,7 @@ namespace CamDetect.MultiRoomPrototype
         public const float CheckpointTimeoutSeconds = 120f;
         public float TimeoutSeconds => Operation == "multiroom.session.checkpoint" || Operation == "sniffer.preserve_capture"
             ? CheckpointTimeoutSeconds : OrdinaryTimeoutSeconds;
-        private static readonly string[] AllowedOperations = { "server_info", "sniffer.status", "sniffer.preserve_capture", "multiroom.session.create", "sniffer.start", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.checkpoint", "multiroom.session.status", "sniffer.stop", "multiroom.session.finalize", "multiroom.session.abort" };
+        private static readonly string[] AllowedOperations = { "server_info", "sniffer.status", "sniffer.start_outcome", "sniffer.preserve_capture", "multiroom.session.create", "sniffer.start", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.checkpoint", "multiroom.session.status", "sniffer.stop", "multiroom.session.finalize", "multiroom.session.abort" };
         public string Id { get; }
         public string Operation { get; }
         public string Json { get; }
@@ -94,7 +94,7 @@ namespace CamDetect.MultiRoomPrototype
         public string pending_payload_sha256, checkpoint_intents_sha256;
         public long archived_unix_ms;
         public string failure_reason, error_code;
-        public JObject capture_source_receipt;
+        public JObject capture_source_receipt, capture_start_outcome;
     }
     [Serializable] public sealed class CapturePending
     {
@@ -196,6 +196,9 @@ namespace CamDetect.MultiRoomPrototype
                 (bool?)receipt["ownership_verified"] != true || (string)receipt["session_id"] != record.server_session_id ||
                 (long?)receipt["sniffer_t0_unix_ms"] != record.sniffer_t0_unix_ms))
                 throw new InvalidDataException("CAPTURE_ARCHIVE_SOURCE_UNCONFIRMED");
+            if (!record.capture_started && record.capture_start_attempted &&
+                !MultiRoomCaptureSession.VerifiedNeverStarted(record, record.archive.capture_start_outcome))
+                throw new InvalidDataException("CAPTURE_START_EVIDENCE_UNCONFIRMED");
             if (record.archive.interruption_policy_version == MultiRoomCaptureSession.InterruptionPolicyVersion &&
                 (record.archive.pending_request_count != record.pending.Count || record.archive.checkpoint_intent_count != record.checkpoint_intents.Count ||
                  record.archive.pending_payload_sha256 != MultiRoomCaptureProtocol.Hash(JsonConvert.SerializeObject(record.pending)) ||

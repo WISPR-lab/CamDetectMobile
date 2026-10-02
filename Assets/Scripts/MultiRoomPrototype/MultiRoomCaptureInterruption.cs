@@ -63,7 +63,7 @@ namespace CamDetect.MultiRoomPrototype
                 interruptionScheduler = (JObject)snapshot.DeepClone();
         }
         private static bool InterruptionControl(string operation) => operation == "server_info" || operation == "sniffer.status" ||
-            operation == "sniffer.stop" || operation == "sniffer.preserve_capture";
+            operation == "sniffer.stop" || operation == "sniffer.start_outcome" || operation == "sniffer.preserve_capture";
         private CaptureInterruptionFailure Failure(string code, string message = null, CaptureWireRequest request = null, JObject response = null)
         {
             var body = response?["body"] as JObject;
