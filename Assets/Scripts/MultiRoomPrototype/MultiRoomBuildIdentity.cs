@@ -75,7 +75,7 @@ namespace CamDetect.MultiRoomPrototype
             identity.analysis_version = AnalysisVersion;
             identity.waiting_policy_version = WaitingPolicyVersion;
             identity.interruption_policy_version = InterruptionPolicyVersion;
-            identity.checkpoint_timing_version = 1;
+            identity.checkpoint_timing_version = CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.CheckpointTimingVersion;
             identity.network_metric = CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeMetric;
             identity.network_units = CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeUnits;
             identity.network_length_definition = CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeLengthDefinition;
@@ -97,7 +97,7 @@ namespace CamDetect.MultiRoomPrototype
         {
             return identity != null && identity.mode == "Production" && identity.stage == "NfcAnalyzedStudy" &&
                 identity.checkpoints && identity.analyzed_study && identity.analysis_profile == AnalysisProfile &&
-                identity.analysis_version == AnalysisVersion && identity.waiting_policy_version == WaitingPolicyVersion && identity.checkpoint_timing_version == 1 && identity.schedule_profile == ScheduleProfile &&
+                identity.analysis_version == AnalysisVersion && identity.waiting_policy_version == WaitingPolicyVersion && identity.checkpoint_timing_version == CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.CheckpointTimingVersion && identity.schedule_profile == ScheduleProfile &&
                 identity.network_metric == CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeMetric &&
                 identity.network_units == CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeUnits &&
                 identity.network_length_definition == CamDetect.MultiRoom.ProtocolV2.MultiRoomProtocolV2Validation.ByteVolumeLengthDefinition &&

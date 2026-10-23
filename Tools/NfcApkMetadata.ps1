@@ -88,7 +88,9 @@ function Assert-NfcAnalyzedBuildProfile {
     if ($Expected.mode -cne 'Production' -or $Expected.stage -cne 'NfcAnalyzedStudy' -or
         $Expected.checkpoints -isnot [bool] -or !$Expected.checkpoints -or
         $Expected.analyzed_study -isnot [bool] -or !$Expected.analyzed_study -or
-        $Expected.analysis_profile -cne 'adaptive_round_phase_v1' -or $Expected.analysis_version -ne 2 -or $Expected.checkpoint_timing_version -ne 1 -or $Expected.waiting_policy_version -ne 2 -or
+        $Expected.analysis_profile -cne 'adaptive_round_phase_v1' -or $Expected.analysis_version -ne 2 -or
+        ($Expected.checkpoint_timing_version -isnot [int] -and $Expected.checkpoint_timing_version -isnot [long]) -or
+        $Expected.checkpoint_timing_version -notin @(1, 2) -or $Expected.waiting_policy_version -ne 2 -or
         $Expected.schedule_profile -cne 'adaptive-30-60-120-240-v1' -or
         ($Expected.phase_intervals_seconds -join ',') -cne '30,60,120,240' -or
         $Expected.cooldown_seconds -ne 300 -or $Expected.valid_actions_per_roi -ne 4 -or

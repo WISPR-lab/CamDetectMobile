@@ -296,12 +296,21 @@ namespace CamDetect.MultiRoomPrototype
                     {
                         if (IsAnalyzedStudy && recovering && !inspectionOnly && (OutstandingCheckpointIntents || record.pending.Any(p => MultiRoomAnalyzedProtocol.IsAnalysisOperation(p.operation))) && !MultiRoomAnalyzedProtocol.Supports(body, requireCurrentWaitingPolicy: (int?)record.manifest.study?["waiting_policy_version"] == MultiRoomProtocolV2Validation.CurrentWaitingPolicyVersion, requireByteVolume: record.manifest.network_metric != null))
                         { PreserveFailure("ANALYZED_STUDY_REQUIRED"); return; }
+                        if (!recovering && IsAnalyzedStudy && MultiRoomAnalyzedProtocol.SelectTimingPolicy(body) == 0)
+                        { FailBeforeCreate("STUDY_TIMING_POLICY_UNSUPPORTED"); return; }
                         if (!recovering && IsAnalyzedStudy && !MultiRoomAnalyzedProtocol.Supports(body))
                         { FailBeforeCreate("WAITING_POLICY_UNSUPPORTED"); return; }
                         if (!MultiRoomCaptureProtocol.SupportsV2(body.ToString()) || (!recovering && (!MultiRoomCaptureProtocol.SupportsCheckpoints(body) || !MultiRoomCaptureProtocol.SupportsCaptureWithoutAnalysis(body.ToString()) || (IsAnalyzedStudy ? !MultiRoomAnalyzedProtocol.Supports(body) : !MultiRoomCaptureProtocol.IsCaptureOnly(body.ToString())))) || (int?)body["multiroom_max_spaces"] < record.manifest.spaces.Length || (string)body["service"] != "CamDetectRfcommDebug" ||
                             (string)body["uuid"] != "8f2f6a20-4b7a-4f7a-9f5b-2f8f3d9f4c21" ||
                             (string)body["protocol"] != "uint32_be_json_len + uint32_be_binary_len + json + binary")
                         { if (recovering) PreserveFailure("V2_UNSUPPORTED"); else FailBeforeCreate("V2_UNSUPPORTED"); return; }
+                        if (!recovering && IsAnalyzedStudy)
+                        {
+                            record.study_timing_policy_version = MultiRoomAnalyzedProtocol.SelectTimingPolicy(body);
+                            Diagnostic?.Invoke("study_timing_policy=" + record.study_timing_policy_version +
+                                " maximum_observation_age_ms=" + MaximumStudyClockObservationAgeMs);
+                            Save();
+                        }
                         SetPhase(recovering ? string.IsNullOrEmpty(record.server_session_id) ? inspectionOnly ? CapturePhase.RecoveringCapture : CapturePhase.CreatingSession : CapturePhase.RecoveringSession : CapturePhase.CheckingCapture);
                     }); break;
                 case CapturePhase.CheckingCapture:
@@ -398,8 +407,8 @@ namespace CamDetect.MultiRoomPrototype
             int currentGeneration = generation;
             var ownerRecord = record;
             var submitted = Interrupted ? null : TrackSubmitted(request);
-            if (checkpointLane) { checkpointInFlight = request; checkpointRequestDeadline = clock() + request.TimeoutSeconds + 5; }
-            else { inFlight = request; deadline = clock() + request.TimeoutSeconds + 5; }
+            if (checkpointLane) { checkpointInFlight = request; checkpointRequestDeadline = clock() + request.WatchdogTimeoutSeconds; }
+            else { inFlight = request; deadline = clock() + request.WatchdogTimeoutSeconds; }
             Action<string> receive = json =>
             {
                 ObserveHistoricalResponse(ownerRecord, submitted, json);

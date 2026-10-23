@@ -5,7 +5,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NfcAnalyzedArtifactTestFixture.ps1')
 
 function Reset-InstallFixture {
-    Reset-Scenario
+    param([int]$CheckpointTimingVersion = 2)
+    Reset-Scenario -CheckpointTimingVersion $CheckpointTimingVersion
     $script:calls = New-Object 'System.Collections.Generic.List[string]'
     $script:installedVersion = $script:metadata.version_name; $script:installedCode = [string]$script:metadata.version_code
     $script:pullMode = 'match'
@@ -15,6 +16,7 @@ function Reset-InstallFixture {
         ' bridge_count=1 checkpoints=true session_service=MultiRoomProductionSessionService analyzed_study=True' +
         ' analysis_profile=adaptive_round_phase_v1 analysis_version=2 waiting_policy_version=2 interruption_policy_version=1 cooldown_timing_policy=per_roi_tail_boundary_nonblocking_v1 incremental_selection_policy=roi_tbd_only_v2 source_fingerprint=' + $script:metadata.source_fingerprint +
         ' compatible_server_fingerprint=' + $script:metadata.compatible_server_fingerprint + ' runtime_integrity=passed'
+    if ($CheckpointTimingVersion -eq 2) { $script:bootLine += ' checkpoint_timing_version=2' }
 }
 function Invoke-NfcAdb {
     param([string]$Executable, [string[]]$Command)
@@ -63,6 +65,17 @@ if (@($script:calls | Where-Object { $_ -match ' install -r -d ' }).Count -ne 1 
     throw 'Analyzed entry must reuse exactly one preserving replacement installation.'
 }
 $script:passed++
+
+Reset-InstallFixture -CheckpointTimingVersion 1
+$result=Install-Fixture
+if ($result.checkpoint_timing_version -ne 1 -or $result.overall_attestation -cne 'PASS') { throw 'Preserved policy-1 rollback artifact must remain installable without a new boot field.' }
+$script:passed++
+Reset-InstallFixture; $script:bootLine=$script:bootLine.Replace(' checkpoint_timing_version=2','')
+Expect-Failure { Install-Fixture } 'expected checkpoint_timing_version'
+Reset-InstallFixture; $script:bootLine=$script:bootLine.Replace('checkpoint_timing_version=2','checkpoint_timing_version=1')
+Expect-Failure { Install-Fixture } 'expected checkpoint_timing_version'
+Reset-InstallFixture; $script:bootLine+=' checkpoint_timing_version=2'
+Expect-Failure { Install-Fixture } 'Duplicate checkpoint_timing_version'
 
 foreach ($state in @('REJECTED','CANDIDATE','')) {
     Reset-InstallFixture; $script:metadata.verification_result=$state; Save-Sidecar

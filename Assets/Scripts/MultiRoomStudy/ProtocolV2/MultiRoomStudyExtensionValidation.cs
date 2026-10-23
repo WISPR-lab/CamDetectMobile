@@ -9,7 +9,7 @@ namespace CamDetect.MultiRoom.ProtocolV2
     {
         public const string StudyProfile = "adaptive_round_phase_v1";
         public const int CurrentAnalysisVersion = 2;
-        public const int CheckpointTimingVersion = 1;
+        public const int CheckpointTimingVersion = 2;
         public const int CurrentWaitingPolicyVersion = 2;
         public const string IncrementalSelectionPolicy = "roi_tbd_only_v2";
         public const string HistoricalIncrementalSelectionPolicy = "roi_tbd_only_v1";

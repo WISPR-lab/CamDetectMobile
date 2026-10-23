@@ -173,7 +173,7 @@ namespace CamDetect.MultiRoom.ProtocolV2
                 if (b["study_context"] != null) ValidateStudyContext((JObject)b["study_context"], (int)b["sample_end_index"]);
                 if (b["timing_policy_version"] != null || b["clock_observation"] != null)
                 {
-                    Int(b["timing_policy_version"], CheckpointTimingVersion, CheckpointTimingVersion);
+                    Int(b["timing_policy_version"], 1, CheckpointTimingVersion);
                     Require(!Null(b["clock_sync"]) && b["study_context"] is JObject, "Timing observations require a study checkpoint and original anchor");
                     var observation = b["clock_observation"];
                     Obj(observation, "client_send_unix_ms client_receive_unix_ms round_trip_ms server_unix_ms client_sample_zero_elapsed_ms");

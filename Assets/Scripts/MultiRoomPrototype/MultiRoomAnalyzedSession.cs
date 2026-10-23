@@ -20,11 +20,16 @@ namespace CamDetect.MultiRoomPrototype
                 body["multiroom_checkpoint_retry_versions"] is JArray retryVersions && retryVersions.Any(x => (int?)x == 1)) &&
             body["multiroom_study_profiles"] is JArray profiles && profiles.Any(x => (string)x == MultiRoomProtocolV2Validation.StudyProfile) &&
             body["multiroom_analysis_versions"] is JArray versions && versions.Any(x => (int?)x == MultiRoomProtocolV2Validation.CurrentAnalysisVersion) &&
-            body["multiroom_checkpoint_timing_versions"] is JArray timingVersions && timingVersions.Any(x => (int?)x == StudyTimingVersion) &&
+            SelectTimingPolicy(body) != 0 &&
             body["capabilities"] is JArray ops && new[] { "multiroom.session.analyze", "multiroom.session.results" }.All(op => ops.Any(x => (string)x == op)) &&
             (!requireIncrementalPolicy || ops.Any(x => (string)x == "multiroom.session.checkpoint_state"));
         public static bool Supports(string body) { try { return Supports(JObject.Parse(body)); } catch (Exception) { return false; } }
-        private const int StudyTimingVersion = 1;
+        public static int SelectTimingPolicy(JObject body)
+        {
+            if (body["multiroom_checkpoint_timing_versions"] is not JArray versions) return 0;
+            if (versions.Any(x => x.Type == JTokenType.Integer && (long)x == 2)) return 2;
+            return versions.Any(x => x.Type == JTokenType.Integer && (long)x == 1) ? 1 : 0;
+        }
     }
     public sealed partial class MultiRoomCaptureSession
     {
@@ -168,7 +173,7 @@ namespace CamDetect.MultiRoomPrototype
                 sample_end_index = end, checkpoint_unix_ms = utc(), channel_map_hash = record.channel_map_hash,
                 round_index = roundIndex, repetition_index = repetitionIndex, action_index = globalActionId,
                 clock_sync = record.clock_sync, clock_observation = record.clock_observation,
-                timing_policy_version = StudyTimingPolicyVersion, study_context = (JObject)context.DeepClone(),
+                timing_policy_version = NegotiatedStudyTimingPolicyVersion, study_context = (JObject)context.DeepClone(),
                 network_metric = record.manifest.network_metric
             }, null, NewId(), utc());
             AddCheckpointIntent(CaptureWireRequest.From(request));
@@ -183,7 +188,8 @@ namespace CamDetect.MultiRoomPrototype
         private void QueueStudyAnalysis(JObject checkpoint)
         {
             if (!IsAnalyzedStudy) throw new InvalidOperationException("ANALYZED_STUDY_NOT_NEGOTIATED");
-            int version = (int?)checkpoint["timing_policy_version"] == StudyTimingPolicyVersion ? MultiRoomProtocolV2Validation.CurrentAnalysisVersion : 1;
+            int? timingVersion = (int?)checkpoint["timing_policy_version"];
+            int version = timingVersion == 1 || timingVersion == 2 ? MultiRoomProtocolV2Validation.CurrentAnalysisVersion : 1;
             string id = "an_" + (string)checkpoint["checkpoint_id"] + "_v" + version;
             var body = new JObject { ["schema_version"] = 2, ["session_id"] = record.server_session_id,
                 ["analysis_id"] = id, ["checkpoint_id"] = checkpoint["checkpoint_id"], ["analysis_version"] = version };

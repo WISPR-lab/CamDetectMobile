@@ -10,6 +10,23 @@ if ($result.local_apk_identity -cne 'verified' -or $result.stage -cne 'NfcAnalyz
 }
 $script:passed++
 
+# Both the new negotiated holdover build and preserved policy-1 rollback artifacts
+# must remain inspectable, with matching policy in every bound manifest.
+foreach ($timingVersion in @(1, 2)) {
+    Reset-Scenario -CheckpointTimingVersion $timingVersion
+    $result = Inspect
+    if ($result.checkpoint_timing_version -ne $timingVersion) { throw 'Inspection lost the artifact timing policy.' }
+    $script:passed++
+}
+foreach ($invalidTimingVersion in @($true, '2', 0, 3, @(1, 2))) {
+    Reset-Scenario; $script:metadata.checkpoint_timing_version=$invalidTimingVersion; Save-Sidecar
+    Expect-Failure { Inspect } 'exact adaptive timing profile'
+}
+Reset-Scenario; $script:recipe.checkpoint_timing_version=1; Save-Bound 'build_recipe' $script:recipe; Save-Sidecar
+Expect-Failure { Inspect } 'recipe effective checkpoint_timing_version'
+Reset-Scenario; $script:identity.checkpoint_timing_version=1; Save-Identity; Save-Sidecar
+Expect-Failure { Inspect } 'Build identity does not match receipt checkpoint_timing_version'
+
 $invalid = [ordered]@{
     mode = 'Mock'; stage = 'NfcSessionCaptureValidation'; checkpoints = $false; analyzed_study = $false
     analysis_profile = 'legacy'; analysis_version = 1; checkpoint_timing_version = 0; waiting_policy_version = 1; schedule_profile = 'fixed-smoke'

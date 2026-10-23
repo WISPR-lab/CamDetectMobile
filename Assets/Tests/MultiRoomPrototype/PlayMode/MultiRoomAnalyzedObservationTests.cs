@@ -2,12 +2,151 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 
 namespace CamDetect.MultiRoomPrototype.Tests
 {
     public sealed partial class MultiRoomAnalyzedSessionTests
     {
+        private void UseHoldoverPolicy() => wire.ChangeInfo = info => info["multiroom_checkpoint_timing_versions"] = new JArray(1, 2);
+
+        [TestCase(1)] [TestCase(2)]
+        public void NegotiatedClockPolicyIsPersistedAndUsedByCheckpointWithAnalysisTwo(int version)
+        {
+            wire.ChangeInfo = info => info["multiroom_checkpoint_timing_versions"] = new JArray(version);
+            var context = FourActionsAndTail(); QueueCheckpoint(context); Pump();
+            Assert.AreEqual(version, session.NegotiatedStudyTimingPolicyVersion);
+            Assert.AreEqual(version, disk.Load().study_timing_policy_version);
+            var checkpoint = JObject.Parse(wire.Capture.Checkpoints["cp_0001"].Json)["body"];
+            Assert.AreEqual(version, (int)checkpoint["timing_policy_version"]);
+            Assert.IsTrue(wire.Analyses.ContainsKey("an_cp_0001_v2"));
+        }
+
+        [Test] public void UnknownTimingPolicyRejectsStartBeforeCreatingOrCapturing()
+        {
+            wire.ChangeInfo = info => info["multiroom_checkpoint_timing_versions"] = new JArray(3);
+            Start();
+            Assert.AreEqual(CapturePhase.Failed, session.Phase);
+            Assert.AreEqual("STUDY_TIMING_POLICY_UNSUPPORTED", session.ErrorCode);
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "multiroom.session.create" || request.Operation == "sniffer.start"));
+        }
+
+        [TestCase(1, 15)] [TestCase(2, 120)]
+        public void NegotiatedClockEvidenceHasInclusiveAgeBoundaryAndCannotSurviveExpiry(int version, int ageSeconds)
+        {
+            wire.ChangeInfo = info => info["multiroom_checkpoint_timing_versions"] = new JArray(version);
+            Start(); Advance(5);
+            string accepted = JsonConvert.SerializeObject(disk.Load().clock_observation);
+            wire.Capture.ClockTimestamp = false;
+            AdvanceTo(5 + ageSeconds);
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+            Assert.IsTrue(session.StudyTimingReady);
+            Assert.IsTrue(session.EnsureStudyTimingUsable());
+            Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+            now += .002; session.Tick();
+            Assert.IsFalse(session.IsActive);
+            Assert.AreEqual("clock_observation_stale", (string)disk.Load().clock_diagnostics["failure"]);
+            Assert.IsFalse(wire.Capture.Running);
+        }
+
+        [Test] public void HoldoverStatusWaitSurvivesOrdinaryTimeoutAndRejectedReplyNeverRenewsEvidence()
+        {
+            UseHoldoverPolicy(); Start(); Advance(5);
+            string anchor = JsonConvert.SerializeObject(disk.Load().clock_sync);
+            string accepted = JsonConvert.SerializeObject(disk.Load().clock_observation);
+            wire.HoldOperation = "sniffer.status"; AdvanceTo(10);
+            var health = wire.Requests.Last(request => request.Operation == "sniffer.status");
+            Assert.AreEqual(115, health.TimeoutSeconds);
+            Assert.AreEqual(115, health.WatchdogTimeoutSeconds);
+            AdvanceTo(30);
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+            Assert.IsTrue(session.StudyTimingReady);
+            Action delayed = wire.Release; wire.Release = null;
+            delayed();
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+            Assert.AreEqual("clock_observation_rejected", (string)disk.Load().clock_diagnostics["reason"]);
+            Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+            Pump(); // A precise reply refreshes evidence on the unchanged anchor.
+            Assert.Greater(disk.Load().clock_observation.client_receive_unix_ms, 1005000);
+            Assert.AreEqual(anchor, JsonConvert.SerializeObject(disk.Load().clock_sync));
+        }
+
+        [Test] public void HoldoverMissingInitialCalibrationKeepsFifteenSecondStartupGrace()
+        {
+            UseHoldoverPolicy(); wire.Capture.ClockTimestamp = false; Start();
+            AdvanceTo(15); Assert.IsTrue(session.IsActive, session.ErrorCode);
+            now += .002; session.Tick();
+            Assert.IsFalse(session.IsActive);
+            Assert.AreEqual("clock_observation_missing", (string)disk.Load().clock_diagnostics["failure"]);
+        }
+
+        [TestCase(438, true)] [TestCase(439, false)]
+        public void HoldoverCandidateMustReserveTwelveMillisecondsOfDriftMargin(int offset, bool accepted)
+        {
+            UseHoldoverPolicy(); Start(); Advance(5);
+            string prior = JsonConvert.SerializeObject(disk.Load().clock_observation);
+            wire.Capture.Utc = () => 1000000L + (long)(now * 1000) + offset;
+            AdvanceTo(10);
+            Assert.IsTrue(session.IsActive, session.ErrorCode);
+            Assert.AreEqual(accepted ? "clock_alignment_usable" : "clock_observation_rejected", (string)disk.Load().clock_diagnostics["reason"]);
+            if (accepted)
+            {
+                wire.Capture.ClockTimestamp = false;
+                AdvanceTo(130);
+                Assert.IsTrue(session.StudyTimingReady);
+                Assert.IsTrue(session.EnsureStudyTimingUsable());
+            }
+            else Assert.AreEqual(prior, JsonConvert.SerializeObject(disk.Load().clock_observation));
+        }
+
+        [TestCase(451)] [TestCase(-451)]
+        public void HoldoverStillRejectsEvidenceBeyondFiveHundredMillisecondBound(int offset)
+        {
+            UseHoldoverPolicy(); Start(); Advance(5);
+            wire.Capture.Utc = () => 1000000L + (long)(now * 1000) + offset;
+            AdvanceTo(10);
+            Assert.IsFalse(session.IsActive);
+            Assert.AreEqual("clock_alignment_drift", (string)disk.Load().clock_diagnostics["failure"]);
+            Assert.IsFalse(wire.Capture.Running);
+        }
+
+        [TestCase(51)] [TestCase(-51)]
+        public void HoldoverStillRejectsPhoneClockJump(int step)
+        {
+            long wallStep = 0;
+            session = new MultiRoomCaptureSession(wire, disk, () => now, () => 1000000L + (long)(now * 1000) + wallStep);
+            UseHoldoverPolicy(); Start(); Advance(5); wallStep = step;
+            session.Tick();
+            Assert.IsFalse(session.IsActive);
+            // Tick's sampling-continuity guard latches this before the later
+            // clock-observation guard; inspect the preserved original cause.
+            Assert.AreEqual("CLOCK_DISCONTINUITY_ABORTED", session.ErrorCode);
+            Assert.AreEqual("CLOCK_DISCONTINUITY_ABORTED", disk.Load().interruption.original.code);
+            Assert.AreEqual("clock_discontinuity", disk.Load().interruption.original.message);
+            Assert.IsFalse(wire.Capture.Running);
+            Assert.IsFalse(wire.Requests.Any(request => request.Operation == "multiroom.session.finalize"));
+        }
+
+        [Test] public void HoldoverCannotHideDisconnectionOrApplyLateStatusAfterInterruption()
+        {
+            UseHoldoverPolicy(); Start(); Advance(5);
+            wire.HoldOperation = "sniffer.status"; AdvanceTo(10);
+            Action late = wire.Release; wire.Release = null;
+            string accepted = JsonConvert.SerializeObject(disk.Load().clock_observation);
+            session.Interrupt("connection_lost"); Pump();
+            Assert.IsTrue(session.Interrupted);
+            Assert.IsFalse(wire.Capture.Running);
+            var phase = session.Phase;
+            int requests = wire.Requests.Count;
+            late(); Pump();
+            Assert.AreEqual(phase, session.Phase);
+            Assert.AreEqual(requests, wire.Requests.Count);
+            Assert.AreEqual(accepted, JsonConvert.SerializeObject(disk.Load().clock_observation));
+            Assert.AreEqual("CONNECTION_LOST_CAPTURE_UNCONFIRMED", session.ErrorCode);
+        }
+
         private void StartWithIncidentClockEvidence()
         {
             Start();

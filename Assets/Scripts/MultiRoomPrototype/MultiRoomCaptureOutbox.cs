@@ -18,11 +18,13 @@ namespace CamDetect.MultiRoomPrototype
     {
         public const float OrdinaryTimeoutSeconds = 10f;
         // Checkpoint preparation and preservation copy the cumulative capture.
-        // Keep their longer wait bounded; capture health retains its independent
-        // ordinary request budget while a checkpoint is being prepared.
+        // Keep their longer wait bounded. Only negotiated active-study health
+        // requests may use a separate budget tied to accepted clock evidence.
         public const float CheckpointTimeoutSeconds = 120f;
-        public float TimeoutSeconds => Operation == "multiroom.session.checkpoint" || Operation == "sniffer.preserve_capture"
-            ? CheckpointTimeoutSeconds : OrdinaryTimeoutSeconds;
+        private readonly float? healthTimeoutSeconds;
+        public float TimeoutSeconds => healthTimeoutSeconds ?? (Operation == "multiroom.session.checkpoint" || Operation == "sniffer.preserve_capture"
+            ? CheckpointTimeoutSeconds : OrdinaryTimeoutSeconds);
+        public double WatchdogTimeoutSeconds => healthTimeoutSeconds ?? (TimeoutSeconds + 5);
         private static readonly string[] AllowedOperations = { "server_info", "sniffer.status", "sniffer.start_outcome", "sniffer.preserve_capture", "multiroom.session.create", "sniffer.start", "multiroom.session.upload_action", "multiroom.session.append_events", "multiroom.session.checkpoint", "multiroom.session.status", "sniffer.stop", "multiroom.session.finalize", "multiroom.session.abort" };
         public string Id { get; }
         public string Operation { get; }
@@ -31,9 +33,13 @@ namespace CamDetect.MultiRoomPrototype
         public byte[] Binary => (byte[])binary.Clone();
         public CaptureWireRequest(string id, string operation, string json, byte[] bytes = null)
             : this(id, operation, json, bytes, false) { }
-        private CaptureWireRequest(string id, string operation, string json, byte[] bytes, bool analyzedStudy)
+        private CaptureWireRequest(string id, string operation, string json, byte[] bytes, bool analyzedStudy, float? healthTimeout = null)
         {
             if (!AllowedOperations.Contains(operation) && !(analyzedStudy && MultiRoomAnalyzedProtocol.IsStudyOperation(operation))) throw new InvalidOperationException("CAPTURE_OPERATION_FORBIDDEN");
+            if (healthTimeout.HasValue && (operation != "sniffer.status" || float.IsNaN(healthTimeout.Value) ||
+                float.IsInfinity(healthTimeout.Value) || healthTimeout.Value < 1 || healthTimeout.Value > 120))
+                throw new InvalidOperationException("CAPTURE_HEALTH_TIMEOUT_INVALID");
+            healthTimeoutSeconds = healthTimeout;
             Id = id; Operation = operation; Json = json; binary = (byte[])(bytes ?? Array.Empty<byte>()).Clone();
             if (Encoding.UTF8.GetByteCount(json) > 48 * 1024 || binary.Length > 256 * 1024) throw new InvalidOperationException("CAPTURE_FRAME_BOUND");
         }
@@ -47,6 +53,13 @@ namespace CamDetect.MultiRoomPrototype
         {
             string id = Guid.NewGuid().ToString("N");
             return new CaptureWireRequest(id, operation, new JObject { ["id"] = id, ["op"] = operation, ["sent_unix_ms"] = utc, ["body"] = body?.DeepClone() ?? new JObject() }.ToString(Formatting.None));
+        }
+        // This factory is used only by active negotiated clock-health polling.
+        // Startup, shutdown and ordinary control requests retain their budgets.
+        internal static CaptureWireRequest HealthStatus(long utc, float remainingClockSeconds)
+        {
+            var request = Control("sniffer.status", utc);
+            return new CaptureWireRequest(request.Id, request.Operation, request.Json, null, false, remainingClockSeconds);
         }
         public string WithToken(string token, string snifferInterface)
         {
@@ -140,6 +153,8 @@ namespace CamDetect.MultiRoomPrototype
         public int next_sample_index, completed_actions, retries, wrong_tags, unknown_tags;
         public int next_checkpoint_index = 1;
         public int acknowledged_checkpoints;
+        // Older outboxes omitted this field and retain strict policy 1.
+        public int study_timing_policy_version = 1;
         public CheckpointClockSync clock_sync;
         public CheckpointClockSync clock_observation;
         public JObject clock_diagnostics;
@@ -239,6 +254,8 @@ namespace CamDetect.MultiRoomPrototype
                 r.interruption.original == null || r.interruption.secondary == null || r.interruption.secondary.Count > 16 ||
                 r.interruption.submitted_requests == null || r.interruption.submitted_requests.Count > 128))
                 throw new InvalidDataException("INTERRUPTION_RECORD_SCHEMA");
+            if (r.study_timing_policy_version != 1 && r.study_timing_policy_version != 2)
+                throw new InvalidDataException("CAPTURE_OUTBOX_TIMING_POLICY");
             if (r.submitted_requests == null || r.submitted_requests.Count > 64)
                 throw new InvalidDataException("CAPTURE_SUBMITTED_REQUEST_BOUND");
             var manifest = MultiRoomProtocolV2Validation.ValidateBody("multiroom.session.create", JObject.FromObject(r.manifest));

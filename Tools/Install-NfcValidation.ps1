@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$ApkPath,
     [string]$SidecarPath,
@@ -91,6 +91,7 @@ function Assert-NfcBootIdentity {
         $required['analyzed_study'] = 'True'
         $required['analysis_profile'] = $Expected.analysis_profile
         $required['analysis_version'] = [string]$Expected.analysis_version
+        if ($Expected.checkpoint_timing_version -eq 2) { $required['checkpoint_timing_version'] = '2' }
         $required['waiting_policy_version'] = [string]$Expected.waiting_policy_version
         $required['interruption_policy_version'] = [string]$Expected.interruption_policy_version
         $required['cooldown_timing_policy'] = $Expected.cooldown_timing_policy

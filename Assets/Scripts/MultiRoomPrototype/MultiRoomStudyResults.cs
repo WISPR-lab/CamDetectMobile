@@ -104,7 +104,19 @@ namespace CamDetect.MultiRoomPrototype
             if (unavailable > 0)
                 lines.Add("Evidence unavailable for " + unavailable + " additional device entries; these are not conclusive Not-monitoring results.");
             if (cohortPolicy && excludedCount > 0)
-                lines.Add("Invalid phase-1 assessments and devices absent from that assessment are excluded from ongoing candidates. Their evidence remains stored.");
+            {
+                if (valid) lines.Add("Phase-1 cohort assessment completed. The exclusions below apply to individual devices.");
+                lines.Add(excludedCount + " individual devices excluded from ongoing candidates; their evidence remains stored.");
+                var excluded = devices.Where(d => !d.EligibleCandidate).ToArray();
+                int noTraffic = excluded.Count(d => d.ExclusionReason == "phase1_invalid" && d.DataQuality == "no_eligible_traffic");
+                int otherInvalid = excluded.Count(d => d.ExclusionReason == "phase1_invalid") - noTraffic;
+                int absent = excluded.Count(d => d.ExclusionReason == "absent_from_phase1");
+                var reasons = new List<string>();
+                if (noTraffic > 0) reasons.Add(noTraffic + " lacked usable phase-1 traffic");
+                if (otherInvalid > 0) reasons.Add(otherInvalid + " lacked valid phase-1 evidence");
+                if (absent > 0) reasons.Add(absent + " were absent from the phase-1 assessment");
+                if (reasons.Count > 0) lines.Add("In the available device details: " + string.Join("; ", reasons) + ".");
+            }
             else if (unassessed > 0) lines.Add(unassessed + " newly observed device entries are unassessed; no classification is claimed for them.");
             if (!devices.Any(d => d.Classification == MultiRoomDeviceClassification.Monitoring || d.Classification == MultiRoomDeviceClassification.Tbd))
                 lines.Add("No Monitoring or TBD entries in the available details. This does not establish absence of devices or cameras.");

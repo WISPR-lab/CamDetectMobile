@@ -193,6 +193,33 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [UnityTest]
+        public IEnumerator CompletedAnalysisExplainsIndividualNoTrafficExclusionWithoutClaimingPhaseFailure()
+        {
+            wire.AnalysisReply = request => {
+                var body = ResultReply(request, false);
+                if ((string)body["state"] == "completed")
+                    foreach (var space in (JArray)body["spaces"])
+                    {
+                        space["cohort_device_count"] = 3; space["excluded_device_count"] = 1;
+                        var device = space["devices"][3];
+                        device["monitoring"] = false; device["data_quality"] = "no_eligible_traffic";
+                        device["eligible_candidate"] = false; device["exclusion_reason"] = "phase1_invalid";
+                    }
+                return body;
+            };
+            Click(presenter.Footer.PrimaryButton); yield return AwaitPhase(CapturePhase.Active);
+            yield return CompleteResultPhase("040001");
+            Assert.IsFalse(coordinator.CaptureSession.Interrupted, coordinator.CaptureSession.ErrorCode);
+            Assert.AreEqual("Results updated", coordinator.StudyAnalysisStatus);
+            StringAssert.Contains("3 eligible phase-1 devices; 1 excluded records retained", coordinator.StudyResultsSummary);
+            StringAssert.Contains("Phase-1 cohort assessment completed", coordinator.StudyResultsSummary);
+            StringAssert.Contains("1 lacked usable phase-1 traffic", coordinator.StudyResultsSummary);
+            StringAssert.DoesNotContain("Invalid phase-1 assessments", coordinator.StudyResultsSummary);
+            Assert.AreEqual(4, ((JArray)RetainedStudyResults()["space_01"]["devices"]).Count);
+            Assert.AreEqual(0, Count("sniffer.stop"));
+        }
+
+        [UnityTest]
         public IEnumerator AllExcludedInitialAssessmentCompletesOnlyItsCohortAndContinuesUntestedRoi()
         {
             wire.AnalysisReply = request => {
@@ -214,6 +241,10 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(2, coordinator.AdaptiveStudy.CurrentRound.RoundId);
             Assert.AreEqual(0, coordinator.AdaptiveStudy.CompletedForSpace("space_02"));
             StringAssert.Contains("0 eligible phase-1 devices; 4 excluded records retained", coordinator.StudyResultsSummary);
+            StringAssert.Contains("Phase-1 cohort assessment completed", coordinator.StudyResultsSummary);
+            StringAssert.Contains("exclusions below apply to individual devices", coordinator.StudyResultsSummary);
+            StringAssert.Contains("4 lacked valid phase-1 evidence", coordinator.StudyResultsSummary);
+            StringAssert.DoesNotContain("Invalid phase-1 assessments", coordinator.StudyResultsSummary);
             StringAssert.Contains("assessed phase-1 cohort is complete", coordinator.StudyResultsSummary);
             StringAssert.DoesNotContain("**:**:**:**:", coordinator.StudyResultsSummary);
             Assert.AreEqual(4, ((JArray)RetainedStudyResults()["space_01"]["devices"]).Count);

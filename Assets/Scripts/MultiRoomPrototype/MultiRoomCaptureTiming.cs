@@ -6,8 +6,13 @@ namespace CamDetect.MultiRoomPrototype
 {
     public sealed partial class MultiRoomCaptureSession
     {
-        public const int StudyTimingPolicyVersion = 1;
-        public const long StudyClockMaximumUncertaintyMs = 500, StudyClockMaximumObservationAgeMs = 15000;
+        public const int StudyTimingPolicyVersion = 2;
+        public const long StudyClockMaximumUncertaintyMs = 500, StudyClockMaximumObservationAgeMs = 120000;
+        public const long LegacyStudyClockMaximumObservationAgeMs = 15000;
+        private const long StudyClockInitialCalibrationGraceMs = 15000;
+        public int NegotiatedStudyTimingPolicyVersion => record?.study_timing_policy_version ?? 1;
+        private long MaximumStudyClockObservationAgeMs => NegotiatedStudyTimingPolicyVersion == 2
+            ? StudyClockMaximumObservationAgeMs : LegacyStudyClockMaximumObservationAgeMs;
         public const long StudyClockDriftBudgetPpm = 100;
         public const int StudyClockRetryLimit = 2;
         public const double StudyClockRetryDelaySeconds = 1;
@@ -21,7 +26,7 @@ namespace CamDetect.MultiRoomPrototype
                 if (!IsActive || record?.clock_sync == null || record.clock_observation == null) return false;
                 long age = utc() - record.clock_observation.client_receive_unix_ms;
                 double monotonicAge = (clock() - recordingStart) * 1000 - record.clock_observation.client_sample_zero_elapsed_ms;
-                return age >= 0 && age <= StudyClockMaximumObservationAgeMs && Math.Abs(age - monotonicAge) <= 50 &&
+                return age >= 0 && age <= MaximumStudyClockObservationAgeMs && Math.Abs(age - monotonicAge) <= 50 &&
                     StudyClockUncertainty(record.clock_observation, age) <= StudyClockMaximumUncertaintyMs;
             }
         }
@@ -46,7 +51,8 @@ namespace CamDetect.MultiRoomPrototype
             record.clock_diagnostics = new JObject { ["request_id"] = requestId, ["observation_id"] = requestId,
                 ["received_unix_ms"] = receivedUtc, ["round_trip_ms"] = rtt, ["client_send_unix_ms"] = sentUtc,
                 ["exchange_continuity_residual_ms"] = continuity, ["axis_continuity_residual_ms"] = axisContinuity,
-                ["last_accepted_observation_id"] = lastAcceptedClockRequestId, ["maximum_uncertainty_ms"] = StudyClockMaximumUncertaintyMs };
+                ["last_accepted_observation_id"] = lastAcceptedClockRequestId, ["maximum_uncertainty_ms"] = StudyClockMaximumUncertaintyMs,
+                ["timing_policy_version"] = NegotiatedStudyTimingPolicyVersion, ["maximum_observation_age_ms"] = MaximumStudyClockObservationAgeMs };
             // Delivery quality never suppresses evidence of a local clock jump.
             if (rtt < 0 || Math.Abs(continuity) > 50 || Math.Abs(axisContinuity) > 50)
             { FailStudyTiming("clock_domain_discontinuity"); return; }
@@ -98,7 +104,7 @@ namespace CamDetect.MultiRoomPrototype
             // A candidate must remain usable while it ages between health polls.
             // Keep the valid prior evidence and retry if the candidate would cross
             // the existing bound during its maximum observation lifetime.
-            if (StudyClockUncertainty(observation, StudyClockMaximumObservationAgeMs) > StudyClockMaximumUncertaintyMs)
+            if (StudyClockUncertainty(observation, MaximumStudyClockObservationAgeMs) > StudyClockMaximumUncertaintyMs)
             { RejectStudyClock("clock_observation_rejected"); return; }
             record.clock_diagnostics["reason"] = "clock_alignment_usable";
             record.clock_observation = observation;
@@ -126,6 +132,19 @@ namespace CamDetect.MultiRoomPrototype
             nextStudyClockRetry = double.PositiveInfinity;
             double sentClock = clock(); long sentUtc = utc();
             var request = CaptureWireRequest.Control("sniffer.status", sentUtc);
+            if (IsAnalyzedStudy && NegotiatedStudyTimingPolicyVersion == 2 && record.clock_observation != null)
+            {
+                long ageMs = sentUtc - record.clock_observation.client_receive_unix_ms;
+                long baseBound = ClockUncertainty(record.clock_observation) +
+                    Math.Abs(ClockOffset(record.clock_observation) - ClockOffset(record.clock_sync));
+                long uncertaintyLifetimeMs = Math.Max(0, StudyClockMaximumUncertaintyMs - baseBound) * 1000000 / StudyClockDriftBudgetPpm;
+                long remainingMs = Math.Min(MaximumStudyClockObservationAgeMs, uncertaintyLifetimeMs) - ageMs;
+                // RFCOMM has a one-second minimum request timeout. Do not launch
+                // a new request that cannot fit inside the remaining lifetime;
+                // the normal timing guard still enforces the exact expiry.
+                if (remainingMs < 1000) return;
+                request = CaptureWireRequest.HealthStatus(sentUtc, remainingMs / 1000f);
+            }
             Send(request, body =>
             {
                 if (!IsCaptureHealthy(body)) { LatchInterruption(Failure("CAPTURE_BACKEND_FAILED", "Capture backend is no longer healthy", request)); return; }
@@ -138,7 +157,7 @@ namespace CamDetect.MultiRoomPrototype
             if (!IsAnalyzedStudy || !IsActive) return !IsAnalyzedStudy || IsActive;
             if (record.clock_sync == null || record.clock_observation == null)
             {
-                if (allowInitialGrace && clock() - recordingStart <= StudyClockMaximumObservationAgeMs / 1000.0) return true;
+                if (allowInitialGrace && clock() - recordingStart <= StudyClockInitialCalibrationGraceMs / 1000.0) return true;
                 FailStudyTiming("clock_observation_missing"); return false;
             }
             long ageMs = utc() - record.clock_observation.client_receive_unix_ms;
@@ -146,12 +165,12 @@ namespace CamDetect.MultiRoomPrototype
             if (ageMs < 0 || Math.Abs(ageMs - monotonicAgeMs) > 50)
             { FailStudyTiming("clock_domain_discontinuity"); return false; }
             long uncertainty = StudyClockUncertainty(record.clock_observation, ageMs);
-            if (ageMs > StudyClockMaximumObservationAgeMs || uncertainty > StudyClockMaximumUncertaintyMs)
+            if (ageMs > MaximumStudyClockObservationAgeMs || uncertainty > StudyClockMaximumUncertaintyMs)
             {
                 record.clock_diagnostics ??= new JObject();
                 record.clock_diagnostics["observation_age_ms"] = ageMs;
                 record.clock_diagnostics["total_uncertainty_ms"] = uncertainty;
-                FailStudyTiming(ageMs > StudyClockMaximumObservationAgeMs ? "clock_observation_stale" : "clock_alignment_uncertainty");
+                FailStudyTiming(ageMs > MaximumStudyClockObservationAgeMs ? "clock_observation_stale" : "clock_alignment_uncertainty");
                 return false;
             }
             return true;

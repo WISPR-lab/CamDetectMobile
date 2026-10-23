@@ -72,6 +72,18 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.That(adapter.Deadline(request.Id), Is.InRange(before + seconds, Time.realtimeSinceStartup + seconds));
         }
 
+        [Test] public void ActualAdapterUsesRemainingNegotiatedHealthBudgetWithoutExtendingOtherOperations()
+        {
+            using var adapter = new Adapter();
+            var request = (CaptureWireRequest)typeof(CaptureWireRequest).GetMethod("HealthStatus", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { 1000000L, 113.25f });
+            float before = Time.realtimeSinceStartup;
+            adapter.Begin(request, _ => Assert.Fail("No wire reply was delivered."), _ => Assert.Fail("Not timed out."));
+            Assert.That(adapter.Deadline(request.Id), Is.InRange(before + 113.25f, Time.realtimeSinceStartup + 113.25f));
+            Assert.AreEqual(113.25, request.WatchdogTimeoutSeconds);
+            Assert.AreEqual(10, CaptureWireRequest.Control("sniffer.stop", 1000000).TimeoutSeconds);
+        }
+
         [Test] public void ActualNativeTimeoutReportsTypedFailureWithoutPassingEmptyJsonToServerParser()
         {
             using var adapter = new Adapter();
