@@ -15,14 +15,16 @@ namespace CamDetect.MultiRoomPrototype
     {
         [SerializeField] private float cellHeight = 58f;
         [SerializeField] private float spacing = 10f;
+        [SerializeField] private int regularColumns = 3;
 
         public int ColumnCount { get; private set; }
         public int ActiveCellCount { get; private set; }
 
-        public void Configure(float chipHeight = 58f, float chipSpacing = 10f)
+        public void Configure(float chipHeight = 58f, float chipSpacing = 10f, int columns = 3)
         {
             cellHeight = Mathf.Max(1f, chipHeight);
             spacing = Mathf.Max(0f, chipSpacing);
+            regularColumns = Mathf.Max(1, columns);
             ConstrainWidth(GetComponent<LayoutElement>());
         }
 
@@ -32,7 +34,7 @@ namespace CamDetect.MultiRoomPrototype
             LayoutElement layout = GetComponent<LayoutElement>();
             RectTransform rect = transform as RectTransform;
             ConstrainWidth(layout);
-            ColumnCount = profile == MultiRoomLayoutProfile.CompactPhone ? 2 : 3;
+            ColumnCount = profile == MultiRoomLayoutProfile.CompactPhone ? 2 : regularColumns;
             float appliedCellHeight = profile == MultiRoomLayoutProfile.CompactPhone
                 ? Mathf.Min(cellHeight, 44f)
                 : cellHeight;

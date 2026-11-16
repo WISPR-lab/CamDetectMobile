@@ -8,6 +8,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
+using UnityEngine.TextCore.LowLevel;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
@@ -44,6 +45,14 @@ namespace CamDetect.MultiRoomPrototype.Editor
 
         private static Sprite roundedRectangleSprite;
         private static Sprite circleSprite;
+        // Redesign v2 (screens 1 to 5): generated large-radius card and soft shadow sprites.
+        private static Sprite v2CardSprite;
+        private static Sprite v2ShadowSprite;
+        private const string V2SpriteFolder = "Assets/UI/MultiRoomPrototype/Generated";
+        private const string V2FontFolder = "Assets/UI/MultiRoomPrototype/Fonts";
+        private const string V2IconFolder = "Assets/UI/MultiRoomPrototype/Icons";
+        private static TMP_FontAsset v2Font;
+        private static Material v2TextMaterial;
         private static TMP_FontAsset font;
         private static Material cleanTextMaterial;
 
@@ -52,6 +61,7 @@ namespace CamDetect.MultiRoomPrototype.Editor
         {
             LoadBuiltInAssets();
             EnsureFolders();
+            EnsureV2Sprites();
             EnsureCleanTextMaterial();
             CreateComponentPrefabs();
             CreateSerializedScene();
@@ -91,6 +101,214 @@ namespace CamDetect.MultiRoomPrototype.Editor
             EnsureFolder("Assets/UI", "MultiRoomPrototype");
             EnsureFolder("Assets/UI/MultiRoomPrototype", "Prefabs");
             EnsureFolder("Assets/UI/MultiRoomPrototype", "Materials");
+        }
+
+        private static void EnsureV2Sprites()
+        {
+            EnsureFolder("Assets/UI/MultiRoomPrototype", "Generated");
+            v2CardSprite = GenerateRoundedSprite(V2SpriteFolder + "/V2Card.png", 128, 44f, 0f, 46);
+            v2ShadowSprite = GenerateRoundedSprite(V2SpriteFolder + "/V2Shadow.png", 192, 44f, 30f, 80);
+            EnsureV2Font();
+        }
+
+        private static bool IsV2Screen(PrototypeScreen screen)
+        {
+            return screen == PrototypeScreen.Welcome || screen == PrototypeScreen.Method ||
+                   screen == PrototypeScreen.Connection || screen == PrototypeScreen.SpaceCount;
+        }
+
+        private static void EnsureV2Font()
+        {
+            v2Font = LoadOrCreateFontAsset("Inter-Regular");
+            TMP_FontAsset bold = LoadOrCreateFontAsset("Inter-Bold");
+            TMP_FontWeightPair[] table = v2Font.fontWeightTable;
+            if (table != null && table.Length > 7 && table[7].regularTypeface != bold)
+            {
+                table[7].regularTypeface = bold;
+                EditorUtility.SetDirty(v2Font);
+                AssetDatabase.SaveAssets();
+            }
+            EnsureV2TextMaterial();
+        }
+
+        // Same "clean" treatment as PrototypeTextClean (no outline or underlay), applied to the Inter
+        // font asset's own material. A separate copy gets swapped back by TMP when it reloads the scene,
+        // so the font's material itself is cleaned and given the name the scene test expects.
+        private static void EnsureV2TextMaterial()
+        {
+            TMP_FontAsset bold = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(V2FontFolder + "/Inter-Bold SDF.asset");
+            CleanV2Material(bold != null ? bold.material : null);
+            v2TextMaterial = CleanV2Material(v2Font.material);
+            AssetDatabase.SaveAssets();
+        }
+
+        private static Material CleanV2Material(Material material)
+        {
+            if (material == null)
+                return null;
+            material.name = "PrototypeTextClean";
+            material.shaderKeywords = Array.Empty<string>();
+            material.DisableKeyword("OUTLINE_ON");
+            material.DisableKeyword("UNDERLAY_ON");
+            SetMaterialFloatIfPresent(material, "_OutlineWidth", 0f);
+            SetMaterialFloatIfPresent(material, "_UnderlayOffsetX", 0f);
+            SetMaterialFloatIfPresent(material, "_UnderlayOffsetY", 0f);
+            SetMaterialFloatIfPresent(material, "_UnderlayDilate", 0f);
+            SetMaterialFloatIfPresent(material, "_UnderlaySoftness", 0f);
+            if (material.HasProperty("_UnderlayColor"))
+                material.SetColor("_UnderlayColor", Color.clear);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        private static TMP_FontAsset LoadOrCreateFontAsset(string name)
+        {
+            string assetPath = V2FontFolder + "/" + name + " SDF.asset";
+            TMP_FontAsset existing = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(assetPath);
+            if (existing != null)
+                return existing;
+            Font source = AssetDatabase.LoadAssetAtPath<Font>(V2FontFolder + "/" + name + ".ttf");
+            if (source == null)
+                throw new InvalidOperationException("Missing font file " + V2FontFolder + "/" + name + ".ttf");
+            TMP_FontAsset asset = TMP_FontAsset.CreateFontAsset(source, 90, 9, GlyphRenderMode.SDFAA, 1024, 1024,
+                AtlasPopulationMode.Dynamic, false);
+            asset.name = name + " SDF";
+            AssetDatabase.CreateAsset(asset, assetPath);
+            asset.material.name = name + " SDF Material";
+            AssetDatabase.AddObjectToAsset(asset.material, asset);
+            asset.atlasTexture.name = name + " SDF Atlas";
+            AssetDatabase.AddObjectToAsset(asset.atlasTexture, asset);
+            AssetDatabase.SaveAssets();
+            return asset;
+        }
+
+        private static void ApplyV2Font(GameObject root)
+        {
+            if (v2Font == null)
+                return;
+            foreach (TMP_Text text in root.GetComponentsInChildren<TMP_Text>(true))
+            {
+                text.font = v2Font;
+                text.fontSharedMaterial = v2TextMaterial != null ? v2TextMaterial : v2Font.material;
+            }
+        }
+
+        private static Sprite LoadV2Icon(string name)
+        {
+            string path = V2IconFolder + "/" + name + ".png";
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (importer == null)
+                throw new InvalidOperationException("Missing icon " + path);
+            if (importer.textureType != TextureImporterType.Sprite || importer.mipmapEnabled)
+            {
+                importer.textureType = TextureImporterType.Sprite;
+                importer.spriteImportMode = SpriteImportMode.Single;
+                importer.alphaIsTransparency = true;
+                importer.mipmapEnabled = false;
+                importer.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+        }
+
+        private static GameObject AddV2Icon(string name, Transform parent, string icon, Color color, float size)
+        {
+            GameObject glyph = CreateImage(name, parent, color, false, false, LoadV2Icon(icon));
+            glyph.GetComponent<Image>().preserveAspect = true;
+            SetCenteredSize(glyph.GetComponent<RectTransform>(), size, size);
+            glyph.AddComponent<LayoutElement>().ignoreLayout = true;
+            return glyph;
+        }
+
+        private static Sprite GenerateRoundedSprite(string path, int size, float radius, float blur, int border)
+        {
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            float half = size * 0.5f;
+            float extent = half - blur;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float px = Mathf.Abs(x + 0.5f - half) - (extent - radius);
+                    float py = Mathf.Abs(y + 0.5f - half) - (extent - radius);
+                    float outside = new Vector2(Mathf.Max(px, 0f), Mathf.Max(py, 0f)).magnitude;
+                    float inside = Mathf.Min(Mathf.Max(px, py), 0f);
+                    float distance = outside + inside - radius;
+                    float alpha = blur > 0f
+                        ? 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-blur * 0.5f, blur, distance))
+                        : Mathf.Clamp01(0.5f - distance);
+                    texture.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
+                }
+            }
+            texture.Apply();
+            File.WriteAllBytes(path, texture.EncodeToPNG());
+            Object.DestroyImmediate(texture);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single;
+            importer.spriteBorder = new Vector4(border, border, border, border);
+            importer.spritePixelsPerUnit = 100f;
+            importer.alphaIsTransparency = true;
+            importer.mipmapEnabled = false;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.SaveAndReimport();
+            Sprite sprite = AssetDatabase.LoadAssetAtPath<Sprite>(path);
+            if (sprite == null)
+                throw new InvalidOperationException("Could not generate " + path);
+            return sprite;
+        }
+
+        // A card container: soft shadow and rounded surface behind whatever layout the caller adds.
+        private static GameObject CreateV2Card(string name, Transform parent, float height, Color color,
+            bool shadow, out Image surface)
+        {
+            GameObject root = CreateUiObject(name, parent, typeof(LayoutElement));
+            SetFixedHeight(root.GetComponent<LayoutElement>(), height);
+            if (shadow)
+            {
+                GameObject shadowObject = CreateImage("Shadow", root.transform, new Color(0.09f, 0.10f, 0.17f, 0.10f),
+                    true, false, v2ShadowSprite);
+                RectTransform shadowRect = shadowObject.GetComponent<RectTransform>();
+                shadowRect.anchorMin = Vector2.zero;
+                shadowRect.anchorMax = Vector2.one;
+                shadowRect.pivot = new Vector2(0.5f, 0.5f);
+                shadowRect.offsetMin = new Vector2(-30f, -42f);
+                shadowRect.offsetMax = new Vector2(30f, 18f);
+                shadowObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            }
+            GameObject surfaceObject = CreateImage("Surface", root.transform, color, true, false, v2CardSprite);
+            Stretch(surfaceObject.GetComponent<RectTransform>());
+            surfaceObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            surface = surfaceObject.GetComponent<Image>();
+            return root;
+        }
+
+        // Same contract as CreateBorderedCard (root image = border, child "Fill" = surface) with v2 corners.
+        private static GameObject CreateV2BorderedCard(string name, Transform parent, float height, Color border,
+            Color fillColor, bool raycast, out Image fillImage)
+        {
+            GameObject root = CreateImage(name, parent, border, true, raycast, v2CardSprite);
+            SetFixedHeight(root.AddComponent<LayoutElement>(), height);
+            GameObject fill = CreateImage("Fill", root.transform, fillColor, true, false, v2CardSprite);
+            StretchInset(fill.GetComponent<RectTransform>(), 3f);
+            fill.AddComponent<LayoutElement>().ignoreLayout = true;
+            fillImage = fill.GetComponent<Image>();
+            return root;
+        }
+
+        private static void StyleV2ButtonLabel(TMP_Text label)
+        {
+            label.fontSize = 30f;
+            label.GetComponent<ResponsiveTypography>().Configure(30f);
+        }
+
+        private static void UseV2Shape(GameObject target, float cornerScale = 1f)
+        {
+            Image image = target.GetComponent<Image>();
+            image.sprite = v2CardSprite;
+            image.type = Image.Type.Sliced;
+            image.pixelsPerUnitMultiplier = cornerScale;
         }
 
         private static void EnsureFolder(string parent, string child)
@@ -401,7 +619,17 @@ namespace CamDetect.MultiRoomPrototype.Editor
             HorizontalLayoutGroup setupLayout = setup.GetComponent<HorizontalLayoutGroup>();
             ConfigureHorizontal(setupLayout, new RectOffset(), 18f, TextAnchor.MiddleLeft);
 
-            GameObject backObject = CreateButton("BackButton", setup.transform, "<", SafeSoft, Ink, 72f, 72f);
+            GameObject backObject = CreateButton("BackButton", setup.transform, "<", Border, Ink, 80f, 80f);
+            Image backImage = backObject.GetComponent<Image>();
+            backImage.sprite = v2CardSprite;
+            backImage.type = Image.Type.Sliced;
+            backImage.pixelsPerUnitMultiplier = 46f / 40f;
+            backObject.GetComponentInChildren<TMP_Text>().gameObject.SetActive(false);
+            GameObject backFill = CreateImage("Fill", backObject.transform, Card, true, false, v2CardSprite);
+            backFill.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / 37f;
+            StretchInset(backFill.GetComponent<RectTransform>(), 3f);
+            backFill.AddComponent<LayoutElement>().ignoreLayout = true;
+            AddV2Icon("BackIcon", backObject.transform, "back", Ink, 40f);
             Button back = backObject.GetComponent<Button>();
             TMP_Text step = CreateText("StepText", setup.transform, "Step 1 of 7", 22f, Muted, 72f,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
@@ -411,15 +639,18 @@ namespace CamDetect.MultiRoomPrototype.Editor
             stepLayout.flexibleWidth = 0f;
 
             GameObject track = CreateImage("ProgressTrack", setup.transform, Border, true, false);
+            UseV2Shape(track, 9.5f);
             LayoutElement trackLayout = track.AddComponent<LayoutElement>();
             trackLayout.flexibleWidth = 1f;
             SetFixedHeight(trackLayout, 10f);
             GameObject fill = CreateImage("Fill", track.transform, Primary, true, false);
+            UseV2Shape(fill, 9.5f);
             RectTransform fillRect = fill.GetComponent<RectTransform>();
             Stretch(fillRect);
             fillRect.anchorMax = new Vector2(0f, 1f);
 
             setup.SetActive(false);
+            ApplyV2Font(root);
             view = root.AddComponent<MultiRoomPrototypeHeaderView>();
             view.Configure(branding, setup, back, step, badgeText, fillRect);
             return root;
@@ -435,6 +666,8 @@ namespace CamDetect.MultiRoomPrototype.Editor
             secondaryLayout.flexibleWidth = 0f;
             Button secondary = secondaryObject.GetComponent<Button>();
             TMP_Text secondaryLabel = secondaryObject.GetComponentInChildren<TMP_Text>();
+            UseV2Shape(secondaryObject, 1.2f);
+            StyleV2ButtonLabel(secondaryLabel);
             secondaryObject.SetActive(false);
 
             GameObject primaryObject = CreateButton("PrimaryButton", root.transform, "Begin setup  >", Primary, Color.white, 96f, 0f);
@@ -442,6 +675,9 @@ namespace CamDetect.MultiRoomPrototype.Editor
             primaryLayout.flexibleWidth = 1f;
             Button primary = primaryObject.GetComponent<Button>();
             TMP_Text primaryLabel = primaryObject.GetComponentInChildren<TMP_Text>();
+            UseV2Shape(primaryObject, 1.2f);
+            StyleV2ButtonLabel(primaryLabel);
+            ApplyV2Font(root);
 
             view = root.AddComponent<MultiRoomPrototypeFooterView>();
             view.Configure(secondary, secondaryLabel, primary, primaryLabel);
@@ -509,7 +745,13 @@ namespace CamDetect.MultiRoomPrototype.Editor
             var elements = new List<MultiRoomPrototypeElementReference>();
             PopulateScreen(screen, contentObject.transform, elements);
             if (screen != PrototypeScreen.Welcome && screen != PrototypeScreen.Method)
+            {
                 AddNotice(contentObject.transform, elements);
+                if (IsV2Screen(screen))
+                    StyleV2Notice(contentObject.transform.Find("Notice"));
+            }
+            if (IsV2Screen(screen))
+                ApplyV2Font(root);
 
             MultiRoomAdaptiveSectionLayout adaptiveSectionLayout = null;
             if (screen == PrototypeScreen.Welcome || screen == PrototypeScreen.Method ||
@@ -519,6 +761,10 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 adaptiveSectionLayout.Configure(scroll, contentLayout);
                 if (screen == PrototypeScreen.Welcome)
                     adaptiveSectionLayout.ConfigureExpansionLimits(120f, 120f, 128f, 160f);
+                else if (screen == PrototypeScreen.Method || screen == PrototypeScreen.SpaceCount)
+                    // Redesign v2: these stack top-down like the mockups. Caps equal the base spacing
+                    // (16 standard, 18 tall), so gaps and margins never stretch to fill the screen.
+                    adaptiveSectionLayout.ConfigureExpansionLimits(16f, 18f, 16f, 18f);
                 else
                     adaptiveSectionLayout.ConfigureExpansionLimits(144f, 160f, 128f, 160f);
             }
@@ -579,20 +825,13 @@ namespace CamDetect.MultiRoomPrototype.Editor
                     PopulateWelcomeScreen(content, elements);
                     break;
                 case PrototypeScreen.Method:
-                    PopulateMethodScreen(content, elements);
+                    PopulateMethodScreenV2(content, elements);
                     break;
                 case PrototypeScreen.Connection:
-                    AddIntro(content, elements, "DETECTOR LINK", "Connect the Raspberry Pi",
-                        "Verify the detector before configuring spaces.");
-                    AddConnectionDiagram(content);
-                    TMP_Text status = AddDetailCard(content, "ConnectionStatus",
-                        "Run the connection test before setup can continue.\n\nBluetooth        Not checked\nDetection server Not checked\nWi-Fi sniffer    Not checked\nNetwork capture  Starts with Detection", 276f);
-                    elements.Add(new MultiRoomPrototypeElementReference("detail", status.gameObject, status));
-                    GameObject runTest = CreateButton("RunConnectionTestButton", content, "Run connection test", PrimarySoft, PrimaryText, 82f, 0f);
-                    elements.Add(ReferenceForButton("runTest", runTest));
+                    PopulateConnectionScreenV2(content, elements);
                     break;
                 case PrototypeScreen.SpaceCount:
-                    PopulateSpaceCountScreen(content, elements);
+                    PopulateSpaceCountScreenV2(content, elements);
                     break;
                 case PrototypeScreen.Registration:
                     PopulateRegistrationScreen(content, elements);
@@ -919,7 +1158,11 @@ namespace CamDetect.MultiRoomPrototype.Editor
             Transform content,
             List<MultiRoomPrototypeElementReference> elements)
         {
+            // Redesign v2: centered branding, one privacy line, Begin setup in the footer.
+            // Older sections stay in the hierarchy (inactive) so element IDs and presenters keep working.
+            AddWelcomeSpacer("WelcomeTopSpacer", content);
             AddWelcomeBranding(content);
+
             Transform intro = CreateSemanticSection("IntroSection", content, 8f, TextAnchor.UpperLeft);
             TMP_Text eyebrow = CreateText("Eyebrow", intro, "GUIDED USER STUDY", 21f, PrimaryText, 34f,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
@@ -931,43 +1174,53 @@ namespace CamDetect.MultiRoomPrototype.Editor
             elements.Add(new MultiRoomPrototypeElementReference("eyebrow", eyebrow.gameObject, eyebrow));
             elements.Add(new MultiRoomPrototypeElementReference("title", title.gameObject, title));
             elements.Add(new MultiRoomPrototypeElementReference("body", body.gameObject, body));
+            intro.gameObject.SetActive(false);
 
+            // Not configured as adaptive sections, so hidden cards never take layout space.
             GameObject map = AddWelcomeMap(content);
-            ConfigureAdaptiveSection(map, 320f, 440f, 580f, 3f,
-                MultiRoomAdaptiveGrowthStrategy.GrowContainerHeight);
+            map.SetActive(false);
             GameObject disclosure = AddDisclosureCard(content);
-            ConfigureAdaptiveSection(disclosure, 268f, 300f, 360f, 1f,
-                MultiRoomAdaptiveGrowthStrategy.GrowInternalPadding);
-            TMP_Text stop = CreateText("StopSessionNote", content, "You may stop the session at any time.", 20f, Muted, 44f,
+            disclosure.SetActive(false);
+
+            AddWelcomeSpacer("WelcomeBottomSpacer", content);
+            TMP_Text stop = CreateText("StopSessionNote", content, "No names, audio, or video. Stop anytime.", 22f, Muted, 44f,
                 TextAlignmentOptions.Center);
             stop.gameObject.AddComponent<MultiRoomAdaptiveSection>().ConfigureSemanticOnly();
+        }
+
+        private static void AddWelcomeSpacer(string name, Transform parent)
+        {
+            GameObject spacer = CreateUiObject(name, parent, typeof(LayoutElement));
+            SetFixedHeight(spacer.GetComponent<LayoutElement>(), 0f);
+            MultiRoomAdaptiveSection section = spacer.AddComponent<MultiRoomAdaptiveSection>();
+            section.Configure(0f, 0f, 2000f, 1f, MultiRoomAdaptiveGrowthStrategy.GrowContainerHeight, false, false);
         }
 
         private static void AddWelcomeBranding(Transform parent)
         {
             GameObject branding = CreateUiObject("BrandingSection", parent,
-                typeof(HorizontalLayoutGroup), typeof(LayoutElement));
-            SetFixedHeight(branding.GetComponent<LayoutElement>(), 82f);
-            ConfigureHorizontal(branding.GetComponent<HorizontalLayoutGroup>(), new RectOffset(), 18f,
-                TextAnchor.MiddleLeft);
-
-            GameObject appIcon = CreateImage("AppIcon", branding.transform, Primary, true, false);
-            SetFixedSize(appIcon.AddComponent<LayoutElement>(), 72f, 72f);
-            TMP_Text appMark = CreateText("AppMark", appIcon.transform, "C", 32f, Color.white, 72f,
-                TextAlignmentOptions.Center, FontStyles.Bold);
-            Stretch(appMark.rectTransform);
-
-            GameObject brandText = CreateUiObject("BrandText", branding.transform,
                 typeof(VerticalLayoutGroup), typeof(LayoutElement));
-            brandText.GetComponent<LayoutElement>().flexibleWidth = 1f;
-            SetFixedHeight(brandText.GetComponent<LayoutElement>(), 72f);
-            ConfigureVertical(brandText.GetComponent<VerticalLayoutGroup>(), new RectOffset(), 0f,
-                TextAnchor.MiddleLeft);
-            CreateText("Title", brandText.transform, "CamDetect", 31f, Ink, 38f,
-                TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            CreateText("Subtitle", brandText.transform, "Multi-room study", 21f, Muted, 28f,
-                TextAlignmentOptions.MidlineLeft);
-            CreatePill("Badge", branding.transform, "v1 prototype", SafeSoft, Muted, 180f, 46f);
+            SetFixedHeight(branding.GetComponent<LayoutElement>(), 420f);
+            VerticalLayoutGroup brandingLayout = branding.GetComponent<VerticalLayoutGroup>();
+            ConfigureVertical(brandingLayout, new RectOffset(), 18f, TextAnchor.MiddleCenter);
+            brandingLayout.childForceExpandWidth = false;
+
+            GameObject appIcon = CreateImage("AppIcon", branding.transform, Primary, true, false, v2CardSprite);
+            appIcon.GetComponent<Image>().pixelsPerUnitMultiplier = 0.75f;
+            SetFixedSize(appIcon.AddComponent<LayoutElement>(), 220f, 220f);
+            GameObject lensOuter = CreateImage("LensOuter", appIcon.transform, Color.white, false, false, circleSprite);
+            SetCenteredSize(lensOuter.GetComponent<RectTransform>(), 120f, 120f);
+            GameObject lensInner = CreateImage("LensInner", appIcon.transform, Primary, false, false, circleSprite);
+            SetCenteredSize(lensInner.GetComponent<RectTransform>(), 92f, 92f);
+            GameObject lensDot = CreateImage("LensDot", appIcon.transform, Color.white, false, false, circleSprite);
+            SetCenteredSize(lensDot.GetComponent<RectTransform>(), 36f, 36f);
+
+            TMP_Text brandTitle = CreateText("Title", branding.transform, "CamDetect", 80f, Ink, 100f,
+                TextAlignmentOptions.Center, FontStyles.Bold);
+            brandTitle.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            TMP_Text brandSubtitle = CreateText("Subtitle", branding.transform, "Multi-room study", 40f, Muted, 52f,
+                TextAlignmentOptions.Center);
+            brandSubtitle.GetComponent<LayoutElement>().flexibleWidth = 1f;
             branding.AddComponent<MultiRoomAdaptiveSection>().ConfigureSemanticOnly();
         }
 
@@ -978,9 +1231,9 @@ namespace CamDetect.MultiRoomPrototype.Editor
             Transform intro = CreateSemanticSection("IntroSection", content, 8f, TextAnchor.UpperLeft);
             TMP_Text eyebrow = CreateText("Eyebrow", intro, "ACTION SIGNAL", 21f, PrimaryText, 34f,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            TMP_Text title = CreateText("Title", intro, "Choose your method", 50f, Ink, 72f,
+            TMP_Text title = CreateText("Title", intro, "Choose your method", 62f, Ink, 80f,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            TMP_Text body = CreateText("Body", intro, "Use the condition assigned for this study session.", 25f, Muted, 58f,
+            TMP_Text body = CreateText("Body", intro, "Use the condition assigned for this study session.", 30f, Muted, 84f,
                 TextAlignmentOptions.TopLeft);
             elements.Add(new MultiRoomPrototypeElementReference("eyebrow", eyebrow.gameObject, eyebrow));
             elements.Add(new MultiRoomPrototypeElementReference("title", title.gameObject, title));
@@ -989,18 +1242,17 @@ namespace CamDetect.MultiRoomPrototype.Editor
             GameObject options = CreateUiObject("MethodOptionsSection", content, typeof(VerticalLayoutGroup), typeof(LayoutElement));
             SetFixedHeight(options.GetComponent<LayoutElement>(), 587f);
             ConfigureVertical(options.GetComponent<VerticalLayoutGroup>(), new RectOffset(), 16f, TextAnchor.UpperCenter);
+            AddMethodOption(elements, "nfc", options.transform, "NFC", "NFC Tag",
+                "Tap the assigned space tag before and\nafter the action.");
             AddMethodOption(elements, "ar", options.transform, "AR", "AR + Button",
                 "Tap Start Action before entry and\nAction Finished after exit.");
             AddMethodOption(elements, "qr", options.transform, "QR", "QR Code",
                 "Scan the assigned space code before\nand after the action.");
-            AddMethodOption(elements, "nfc", options.transform, "NFC", "NFC Tag",
-                "Tap the assigned space tag before and\nafter the action.");
             ConfigureAdaptiveSection(options, 512f, 587f, 692f, 3f,
                 MultiRoomAdaptiveGrowthStrategy.GrowContainerHeight, resizeChildren: true,
                 childMinimum: 150f, childMaximum: 220f);
 
-            GameObject preview = CreateBorderedCard("SelectedMethodPreview", content, 300f, Border, PrimarySoft,
-                false, out _);
+            GameObject preview = CreateV2Card("SelectedMethodPreview", content, 300f, Card, true, out _);
             VerticalLayoutGroup previewLayout = preview.AddComponent<VerticalLayoutGroup>();
             ConfigureVertical(previewLayout, new RectOffset(24, 24, 20, 20), 6f, TextAnchor.MiddleLeft);
             GameObject previewHeader = CreateUiObject("PreviewHeader", preview.transform,
@@ -1014,10 +1266,10 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             previewTitle.GetComponent<LayoutElement>().flexibleWidth = 1f;
             TMP_Text previewStep1 = CreateText("BeforeStep", preview.transform,
-                "1  Before entering  ·  Tap the assigned space tag", 20f, Ink, 50f,
+                "1  Before entering  ·  Tap the assigned space tag", 24f, Ink, 56f,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             TMP_Text previewStep2 = CreateText("AfterStep", preview.transform,
-                "2  After exiting  ·  Tap the same space tag", 20f, Ink, 50f,
+                "2  After exiting  ·  Tap the same space tag", 24f, Ink, 56f,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             elements.Add(new MultiRoomPrototypeElementReference("methodPreviewIcon", previewIcon.gameObject, previewIcon));
             elements.Add(new MultiRoomPrototypeElementReference("methodPreviewTitle", previewTitle.gameObject, previewTitle));
@@ -1028,6 +1280,7 @@ namespace CamDetect.MultiRoomPrototype.Editor
 
             GameObject callout = AddOneActionCallout(content);
             callout.AddComponent<MultiRoomAdaptiveSection>().ConfigureSemanticOnly();
+            callout.SetActive(false);
         }
 
         private static void PopulateSpaceCountScreen(
@@ -1035,10 +1288,18 @@ namespace CamDetect.MultiRoomPrototype.Editor
             List<MultiRoomPrototypeElementReference> elements)
         {
             Transform intro = CreateSemanticSection("IntroSection", content, 8f, TextAnchor.UpperLeft);
-            AddIntro(intro, elements, "SPACE SETUP", "How many spaces will you map?",
-                "Include target spaces and any hallway or pass-through space needed to describe movement during the study.");
+            TMP_Text countEyebrow = CreateText("Eyebrow", intro, "SPACE SETUP", 21f, PrimaryText, 34f,
+                TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            TMP_Text countTitle = CreateText("Title", intro, "How many spaces will you map?", 62f, Ink, 160f,
+                TextAlignmentOptions.TopLeft, FontStyles.Bold);
+            TMP_Text countBody = CreateText("Body", intro,
+                "Include target spaces and any hallway or pass-through space needed to describe movement during the study.",
+                30f, Muted, 130f, TextAlignmentOptions.TopLeft);
+            elements.Add(new MultiRoomPrototypeElementReference("title", countTitle.gameObject, countTitle));
+            elements.Add(new MultiRoomPrototypeElementReference("body", countBody.gameObject, countBody));
+            elements.Add(new MultiRoomPrototypeElementReference("eyebrow", countEyebrow.gameObject, countEyebrow));
 
-            GameObject hero = CreateCard("CountHeroCard", content, 360f, Card, true);
+            GameObject hero = CreateV2Card("CountHeroCard", content, 360f, Card, true, out _);
             VerticalLayoutGroup heroLayout = hero.AddComponent<VerticalLayoutGroup>();
             ConfigureVertical(heroLayout, new RectOffset(24, 24, 24, 24), 8f, TextAnchor.MiddleCenter);
             CreateText("CountLabel", hero.transform, "SPACES TO MAP", 19f, PrimaryText, 34f,
@@ -1048,7 +1309,8 @@ namespace CamDetect.MultiRoomPrototype.Editor
             SetFixedHeight(counter.GetComponent<LayoutElement>(), 132f);
             ConfigureHorizontal(counter.GetComponent<HorizontalLayoutGroup>(), new RectOffset(), 18f,
                 TextAnchor.MiddleCenter);
-            GameObject minus = CreateButton("SpaceCountMinusButton", counter.transform, "−", SafeSoft, Ink, 104f, 104f);
+            GameObject minus = CreateButton("SpaceCountMinusButton", counter.transform, "−", PrimarySoft, PrimaryText, 104f, 104f);
+            StyleRoundCounterButton(minus);
             TMP_InputField countInput = CreateInputField("SpaceCountInput", counter.transform, "5", "Space count");
             LayoutElement countLayout = countInput.GetComponent<LayoutElement>();
             countLayout.minWidth = 240f;
@@ -1061,7 +1323,8 @@ namespace CamDetect.MultiRoomPrototype.Editor
             countInput.textComponent.alignment = TextAlignmentOptions.Center;
             countInput.textComponent.fontSize = 88f;
             countInput.textComponent.GetComponent<ResponsiveTypography>().Configure(88f);
-            GameObject plus = CreateButton("SpaceCountPlusButton", counter.transform, "+", SafeSoft, Ink, 104f, 104f);
+            GameObject plus = CreateButton("SpaceCountPlusButton", counter.transform, "+", PrimarySoft, PrimaryText, 104f, 104f);
+            StyleRoundCounterButton(plus);
             elements.Add(ReferenceForButton("minus", minus));
             elements.Add(new MultiRoomPrototypeElementReference("countInput", countInput.gameObject, input: countInput));
             elements.Add(ReferenceForButton("plus", plus));
@@ -1073,7 +1336,7 @@ namespace CamDetect.MultiRoomPrototype.Editor
             ConfigureAdaptiveSection(hero, 320f, 400f, 480f, 3f,
                 MultiRoomAdaptiveGrowthStrategy.GrowInternalPadding);
 
-            GameObject preview = CreateCard("GeneratedSpacesPreview", content, 320f, SafeSoft, true);
+            GameObject preview = CreateV2Card("GeneratedSpacesPreview", content, 320f, Card, true, out _);
             VerticalLayoutGroup previewLayout = preview.AddComponent<VerticalLayoutGroup>();
             ConfigureVertical(previewLayout, new RectOffset(24, 24, 20, 20), 12f, TextAnchor.MiddleCenter);
             GameObject previewHeader = CreateUiObject("PreviewHeader", preview.transform,
@@ -1095,13 +1358,15 @@ namespace CamDetect.MultiRoomPrototype.Editor
             var chipLabels = new List<TMP_Text>();
             for (int index = 1; index <= 6; index++)
             {
-                GameObject chip = CreatePill($"Space{index}Chip", grid.transform, $"space{index}", Card,
+                GameObject chip = CreatePill($"Space{index}Chip", grid.transform, $"space{index}", PrimarySoft,
                     PrimaryText, 0f, 58f);
+                UseV2Shape(chip, 1.7f);
                 chip.GetComponent<LayoutElement>().flexibleWidth = 1f;
                 chipLabels.Add(chip.GetComponentInChildren<TMP_Text>());
             }
             GameObject morePill = CreatePill("MoreSpacesChip", grid.transform, "+ 0 more", PrimarySoft,
                 PrimaryText, 0f, 58f);
+            UseV2Shape(morePill, 1.7f);
             morePill.GetComponent<LayoutElement>().flexibleWidth = 1f;
             TMP_Text moreLabel = morePill.GetComponentInChildren<TMP_Text>();
             GameObject empty = CreateText("EmptyState", preview.transform,
@@ -1116,7 +1381,436 @@ namespace CamDetect.MultiRoomPrototype.Editor
             TMP_Text guidance = AddInfoBlock(content, "NEXT", "You will name, assign a role, and register each space on the next screen.",
                 PrimarySoft, PrimaryText, 112f);
             guidance.transform.parent.name = "GuidanceCard";
+            UseV2Shape(guidance.transform.parent.gameObject);
             guidance.transform.parent.gameObject.AddComponent<MultiRoomAdaptiveSection>().ConfigureSemanticOnly();
+        }
+
+        // ===== Redesign v2, screens 2 to 5 =====
+        // Sizes are written in mockup pixels (390 px wide phone) and multiplied by V2 (1080 / 390).
+        private const float V2 = 2.77f;
+        private const int V2ConnectionRows = 7;
+        private static readonly Color V2Muted = Hex("646A7E");
+        private static readonly Color V2Accent = Hex("4A3BD0");
+        private static readonly Color V2Primary = Hex("5B4BE0");
+        private static readonly Color V2Disabled = Hex("F1F2F7");
+        private static readonly Color V2Line = Hex("EEF0F6");
+        private static readonly Color V2Info = Hex("EEF0FB");
+        private static readonly Color V2InfoText = Hex("2F2785");
+        private static readonly Color V2Secondary = Hex("454B5E");
+
+        private static TMP_Text V2Text(string name, Transform parent, string value, float px, Color color,
+            float heightPx, TextAlignmentOptions alignment, bool bold = false)
+        {
+            TMP_Text text = CreateText(name, parent, value, px * V2, color, heightPx * V2, alignment,
+                bold ? FontStyles.Bold : FontStyles.Normal);
+            text.overflowMode = TextOverflowModes.Overflow;
+            return text;
+        }
+
+        private static RectOffset V2Pad(float left, float right, float top, float bottom)
+        {
+            return new RectOffset(Mathf.RoundToInt(left * V2), Mathf.RoundToInt(right * V2),
+                Mathf.RoundToInt(top * V2), Mathf.RoundToInt(bottom * V2));
+        }
+
+        private static Transform CreateV2Body(Transform content, float gapPx)
+        {
+            Transform body = CreateFlowRegion("V2Body", content, gapPx * V2, TextAnchor.UpperLeft);
+            body.GetComponent<VerticalLayoutGroup>().padding = V2Pad(0f, 0f, 18f, 12f);
+            return body;
+        }
+
+        private static void AddV2Intro(Transform parent, List<MultiRoomPrototypeElementReference> elements,
+            string eyebrow, string title, string body, int titleLines, int bodyLines)
+        {
+            Transform intro = CreateSemanticSection("IntroSection", parent, 6f * V2, TextAnchor.UpperLeft);
+            TMP_Text eyebrowText = V2Text("Eyebrow", intro, eyebrow, 11f, V2Accent, 15f, TextAlignmentOptions.MidlineLeft, true);
+            eyebrowText.characterSpacing = 10f;
+            TMP_Text titleText = V2Text("Title", intro, title, 26f, Ink, 32f * titleLines, TextAlignmentOptions.TopLeft, true);
+            TMP_Text bodyText = V2Text("Body", intro, body, 14f, V2Muted, 20f * bodyLines, TextAlignmentOptions.TopLeft);
+            elements.Add(new MultiRoomPrototypeElementReference("title", titleText.gameObject, titleText));
+            elements.Add(new MultiRoomPrototypeElementReference("body", bodyText.gameObject, bodyText));
+            elements.Add(new MultiRoomPrototypeElementReference("eyebrow", eyebrowText.gameObject, eyebrowText));
+        }
+
+        private static void AddV2Spacer(Transform parent, float px)
+        {
+            GameObject spacer = CreateUiObject("Spacer", parent, typeof(LayoutElement));
+            SetFixedHeight(spacer.GetComponent<LayoutElement>(), px * V2);
+        }
+
+        private static GameObject V2Row(string name, Transform parent, float heightPx, float spacingPx, TextAnchor alignment)
+        {
+            GameObject row = CreateUiObject(name, parent, typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            SetFixedHeight(row.GetComponent<LayoutElement>(), heightPx * V2);
+            ConfigureHorizontal(row.GetComponent<HorizontalLayoutGroup>(), new RectOffset(), spacingPx * V2, alignment);
+            return row;
+        }
+
+        private static GameObject V2Column(string name, Transform parent, float spacingPx, TextAnchor alignment)
+        {
+            GameObject column = CreateUiObject(name, parent, typeof(VerticalLayoutGroup), typeof(LayoutElement));
+            ConfigureVertical(column.GetComponent<VerticalLayoutGroup>(), new RectOffset(), spacingPx * V2, alignment);
+            column.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            return column;
+        }
+
+        private static GameObject V2Tile(string name, Transform parent, float sizePx, float radiusPx, Color color,
+            string icon, Color iconColor, float iconPx)
+        {
+            GameObject tile = CreateImage(name, parent, color, true, false, v2CardSprite);
+            tile.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (radiusPx * V2);
+            SetFixedSize(tile.AddComponent<LayoutElement>(), sizePx * V2, sizePx * V2);
+            if (!string.IsNullOrEmpty(icon))
+                AddV2Icon("Glyph", tile.transform, icon, iconColor, iconPx * V2);
+            return tile;
+        }
+
+        private static GameObject AddV2IconSlot(string name, Transform parent, string icon, Color color, float px)
+        {
+            GameObject slot = CreateUiObject(name, parent, typeof(LayoutElement));
+            SetFixedSize(slot.GetComponent<LayoutElement>(), px * V2, px * V2);
+            AddV2Icon("Glyph", slot.transform, icon, color, px * V2);
+            return slot;
+        }
+
+        private static void FitHeightToContent(GameObject target)
+        {
+            LayoutElement layout = target.GetComponent<LayoutElement>();
+            layout.minHeight = 0f;
+            layout.preferredHeight = -1f;
+        }
+
+        // ---- Screen 2: Choose method ----
+        private static void PopulateMethodScreenV2(Transform content, List<MultiRoomPrototypeElementReference> elements)
+        {
+            Transform body = CreateV2Body(content, 10f);
+            AddV2Intro(body, elements, "ACTION SIGNAL", "Choose your method",
+                "Use NFC doorway taps to mark instructed actions. While waiting, please stay in the safe area.", 1, 2);
+            AddV2Spacer(body, 0f);
+
+            GameObject options = CreateUiObject("MethodOptionsSection", body, typeof(VerticalLayoutGroup), typeof(LayoutElement));
+            ConfigureVertical(options.GetComponent<VerticalLayoutGroup>(), new RectOffset(), 10f * V2, TextAnchor.UpperCenter);
+            FitHeightToContent(options);
+            AddMethodOptionV2(elements, "nfc", options.transform, "NFC Tag",
+                "Tap the assigned space tag before and after the action.", 87f, 2);
+            AddMethodOptionV2(elements, "ar", options.transform, "AR + Button",
+                "Tap Start Action before entry and Action Finished after exit.", 69f, 1);
+            AddMethodOptionV2(elements, "qr", options.transform, "QR Code",
+                "Scan the assigned space code before and after the action.", 69f, 1);
+
+            GameObject preview = CreateV2Card("SelectedMethodPreview", body, 146f * V2, Card, true, out _);
+            ConfigureVertical(preview.AddComponent<VerticalLayoutGroup>(), V2Pad(16f, 16f, 16f, 16f), 12f * V2,
+                TextAnchor.UpperLeft);
+            GameObject header = V2Row("PreviewHeader", preview.transform, 20f, 8f, TextAnchor.MiddleLeft);
+            AddV2IconSlot("MethodGlyph", header.transform, "nfc", V2Accent, 16f);
+            TMP_Text previewIcon = V2Text("MethodIconLabel", header.transform, "NFC", 12f, V2Accent, 16f,
+                TextAlignmentOptions.MidlineLeft, true);
+            previewIcon.gameObject.SetActive(false);
+            TMP_Text previewTitle = V2Text("MethodName", header.transform, "NFC Tag", 14f, Ink, 20f,
+                TextAlignmentOptions.MidlineLeft, true);
+            previewTitle.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            TMP_Text step1 = AddMethodStepV2(preview.transform, "BeforeStep", "1", "Before entering", "Tap the assigned space tag");
+            TMP_Text step2 = AddMethodStepV2(preview.transform, "AfterStep", "2", "After exiting", "Tap the same space tag");
+            elements.Add(new MultiRoomPrototypeElementReference("methodPreviewIcon", previewIcon.gameObject, previewIcon));
+            elements.Add(new MultiRoomPrototypeElementReference("methodPreviewTitle", previewTitle.gameObject, previewTitle));
+            elements.Add(new MultiRoomPrototypeElementReference("methodPreviewStep1", step1.gameObject, step1));
+            elements.Add(new MultiRoomPrototypeElementReference("methodPreviewStep2", step2.gameObject, step2));
+
+            // Removed from the design; kept inactive because tests look it up.
+            GameObject callout = AddOneActionCallout(body);
+            callout.SetActive(false);
+        }
+
+        private static void AddMethodOptionV2(List<MultiRoomPrototypeElementReference> elements, string id,
+            Transform parent, string title, string description, float heightPx, int descriptionLines)
+        {
+            GameObject root = CreateV2BorderedCard(id + "Option", parent, heightPx * V2, Border, Card, true, out Image fill);
+            StretchInset(fill.rectTransform, 5f);
+            Button button = root.AddComponent<Button>();
+            button.targetGraphic = root.GetComponent<Image>();
+            HorizontalLayoutGroup row = root.AddComponent<HorizontalLayoutGroup>();
+            ConfigureHorizontal(row, V2Pad(16f, 16f, 14f, 14f), 14f * V2, TextAnchor.MiddleLeft);
+
+            bool primary = id == "nfc";
+            GameObject icon = V2Tile("Icon", root.transform, 44f, 12f, primary ? PrimarySoft : Border, id,
+                primary ? V2Accent : V2Muted, 22f);
+            TMP_Text iconLabel = V2Text("IconLabel", icon.transform, id.ToUpperInvariant(), 12f, V2Muted, 44f,
+                TextAlignmentOptions.Center, true);
+            Stretch(iconLabel.rectTransform);
+            iconLabel.gameObject.SetActive(false);
+
+            GameObject copy = V2Column("Copy", root.transform, 2f, TextAnchor.MiddleLeft);
+            TMP_Text titleText = V2Text("Title", copy.transform, title, 15f, Ink, 21f, TextAlignmentOptions.MidlineLeft, true);
+            V2Text("Description", copy.transform, description, 13f, V2Muted, 18f * descriptionLines,
+                TextAlignmentOptions.TopLeft);
+            TMP_Text selectedCaption = V2Text("SelectedCaption", copy.transform, string.Empty, 12f, V2Accent, 0f,
+                TextAlignmentOptions.MidlineLeft, true);
+            selectedCaption.GetComponent<LayoutElement>().ignoreLayout = true;
+            selectedCaption.gameObject.SetActive(false);
+
+            GameObject selection = CreateUiObject("Selection", root.transform, typeof(LayoutElement));
+            SetFixedSize(selection.GetComponent<LayoutElement>(), 22f * V2, 22f * V2);
+            GameObject dot = CreateImage("SelectedDot", selection.transform, V2Primary, false, false, circleSprite);
+            Stretch(dot.GetComponent<RectTransform>());
+            AddV2Icon("Check", dot.transform, "check", Color.white, 13f * V2);
+            dot.SetActive(false);
+
+            elements.Add(new MultiRoomPrototypeElementReference(id, root, titleText, button, root.GetComponent<Image>(),
+                fill, dot, selectedCaption));
+        }
+
+        private static TMP_Text AddMethodStepV2(Transform parent, string name, string number, string label, string value)
+        {
+            GameObject row = V2Row(name, parent, 34f, 12f, TextAnchor.MiddleLeft);
+            GameObject badge = CreateImage("Number", row.transform, PrimarySoft, false, false, circleSprite);
+            SetFixedSize(badge.AddComponent<LayoutElement>(), 26f * V2, 26f * V2);
+            TMP_Text numberText = V2Text("Label", badge.transform, number, 13f, V2Accent, 26f, TextAlignmentOptions.Center, true);
+            Stretch(numberText.rectTransform);
+            GameObject column = V2Column("Copy", row.transform, 0f, TextAnchor.MiddleLeft);
+            V2Text("StepLabel", column.transform, label, 12f, V2Muted, 15f, TextAlignmentOptions.MidlineLeft, true);
+            return V2Text("StepValue", column.transform, value, 14f, Ink, 19f, TextAlignmentOptions.MidlineLeft);
+        }
+
+        // ---- Screens 3 and 4: Connect the Raspberry Pi ----
+        private static void PopulateConnectionScreenV2(Transform content, List<MultiRoomPrototypeElementReference> elements)
+        {
+            Transform body = CreateV2Body(content, 12f);
+            AddV2Intro(body, elements, "DETECTOR LINK", "Connect the Raspberry Pi",
+                "Verify the detector before configuring spaces.", 1, 1);
+            AddV2Spacer(body, -4f);
+
+            GameObject diagram = CreateV2Card("ConnectionDiagram", body, 109f * V2, Card, true, out _);
+            ConfigureHorizontal(diagram.AddComponent<HorizontalLayoutGroup>(), V2Pad(24f, 24f, 18f, 18f), 10f * V2,
+                TextAnchor.MiddleCenter);
+            AddConnectionEndpointV2(diagram.transform, "Phone", "Phone", "phone", PrimarySoft, V2Accent);
+            GameObject link = V2Column("Link", diagram.transform, 6f, TextAnchor.MiddleCenter);
+            link.GetComponent<VerticalLayoutGroup>().padding = V2Pad(0f, 0f, 0f, 20f);
+            GameObject line = CreateImage("Line", link.transform, Hex("C3C7D4"), false, false);
+            SetFixedHeight(line.AddComponent<LayoutElement>(), 2f * V2);
+            TMP_Text linkLabel = V2Text("Label", link.transform, "RFCOMM", 11f, V2Muted, 14f, TextAlignmentOptions.Center, true);
+            linkLabel.characterSpacing = 6f;
+            GameObject detectorTile = AddConnectionEndpointV2(diagram.transform, "Detector", "RPi", "chip", V2Disabled, V2Muted);
+            // Presenter turns the link and RPi tile green once the connection test passes.
+            elements.Add(new MultiRoomPrototypeElementReference("connLink", line, linkLabel, image: line.GetComponent<Image>()));
+            elements.Add(new MultiRoomPrototypeElementReference("connDetector", detectorTile, image: detectorTile.GetComponent<Image>(),
+                fillImage: detectorTile.transform.Find("Glyph").GetComponent<Image>()));
+
+            GameObject status = CreateV2Card("ConnectionStatus", body, 0f, Card, true, out _);
+            FitHeightToContent(status);
+            ConfigureVertical(status.AddComponent<VerticalLayoutGroup>(), V2Pad(16f, 16f, 4f, 4f), 0f, TextAnchor.UpperLeft);
+            TMP_Text message = V2Text("Detail", status.transform, "Run the connection test before setup can continue.",
+                13f, V2Secondary, 42f, TextAlignmentOptions.MidlineLeft);
+            message.margin = new Vector4(0f, 14f * V2, 0f, 10f * V2);
+            FitHeightToContent(message.gameObject);
+            elements.Add(new MultiRoomPrototypeElementReference("detail", message.gameObject, message));
+            for (int index = 0; index < V2ConnectionRows; index++)
+                AddConnectionRowV2(status.transform, elements, index);
+
+            GameObject runTest = CreateButton("RunConnectionTestButton", body, "Run connection test", PrimarySoft, V2Accent,
+                48f * V2, 0f);
+            UseV2Shape(runTest, 46f / (12f * V2));
+            TMP_Text runLabel = runTest.GetComponentInChildren<TMP_Text>();
+            runLabel.fontSize = 14f * V2;
+            runLabel.GetComponent<ResponsiveTypography>().Configure(14f * V2);
+            // Inner fill so the button can switch to a white, outlined look after a passed test.
+            GameObject runFill = CreateImage("Fill", runTest.transform, PrimarySoft, true, false, v2CardSprite);
+            runFill.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (12f * V2);
+            StretchInset(runFill.GetComponent<RectTransform>(), 4f);
+            runFill.AddComponent<LayoutElement>().ignoreLayout = true;
+            runFill.transform.SetAsFirstSibling();
+            elements.Add(ReferenceForButton("runTest", runTest));
+            elements.Add(new MultiRoomPrototypeElementReference("runTestFill", runFill, image: runFill.GetComponent<Image>()));
+        }
+
+        private static GameObject AddConnectionEndpointV2(Transform parent, string name, string label, string icon,
+            Color tile, Color iconColor)
+        {
+            GameObject column = CreateUiObject(name, parent, typeof(VerticalLayoutGroup), typeof(LayoutElement));
+            VerticalLayoutGroup layout = column.GetComponent<VerticalLayoutGroup>();
+            ConfigureVertical(layout, new RectOffset(), 6f * V2, TextAnchor.MiddleCenter);
+            layout.childForceExpandWidth = false;
+            SetFixedSize(column.GetComponent<LayoutElement>(), 60f * V2, 73f * V2);
+            GameObject tileObject = V2Tile("Tile", column.transform, 52f, 16f, tile, icon, iconColor, 22f);
+            V2Text("Label", column.transform, label, 12f, V2Muted, 15f, TextAlignmentOptions.Center, true);
+            return tileObject;
+        }
+
+        private static void AddConnectionRowV2(Transform parent, List<MultiRoomPrototypeElementReference> elements, int index)
+        {
+            GameObject row = V2Row("StatusRow" + index, parent, 44f, 10f, TextAnchor.MiddleLeft);
+            GameObject divider = CreateImage("Divider", row.transform, V2Line, false, false);
+            RectTransform dividerRect = divider.GetComponent<RectTransform>();
+            dividerRect.anchorMin = new Vector2(0f, 1f);
+            dividerRect.anchorMax = new Vector2(1f, 1f);
+            dividerRect.pivot = new Vector2(0.5f, 1f);
+            dividerRect.offsetMin = new Vector2(0f, -3f);
+            dividerRect.offsetMax = Vector2.zero;
+            divider.AddComponent<LayoutElement>().ignoreLayout = true;
+
+            GameObject stateIcon = CreateImage("StateIcon", row.transform, Border, false, false, circleSprite);
+            SetFixedSize(stateIcon.AddComponent<LayoutElement>(), 18f * V2, 18f * V2);
+            GameObject check = AddV2Icon("Check", stateIcon.transform, "check", Color.white, 11f * V2);
+            check.SetActive(false);
+
+            TMP_Text label = V2Text("Label", row.transform, "Component", 14f, Ink, 20f, TextAlignmentOptions.MidlineLeft);
+            label.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            label.enableWordWrapping = false;
+            TMP_Text value = V2Text("Value", row.transform, "Not checked", 12f, V2Muted, 20f, TextAlignmentOptions.MidlineRight);
+            value.enableWordWrapping = false;
+
+            elements.Add(new MultiRoomPrototypeElementReference("connRow" + index, row, label,
+                image: stateIcon.GetComponent<Image>(), selectedIndicator: check));
+            elements.Add(new MultiRoomPrototypeElementReference("connValue" + index, value.gameObject, value));
+            row.SetActive(false);
+        }
+
+        // ---- Screen 5: How many spaces ----
+        private static void PopulateSpaceCountScreenV2(Transform content, List<MultiRoomPrototypeElementReference> elements)
+        {
+            Transform body = CreateV2Body(content, 12f);
+            AddV2Intro(body, elements, "SPACE SETUP", "How many spaces will you map?",
+                "Include target spaces and any hallway or pass-through space needed to describe movement during the study.", 2, 3);
+            AddV2Spacer(body, -2f);
+
+            GameObject hero = CreateV2Card("CountHeroCard", body, 191f * V2, Card, true, out _);
+            ConfigureVertical(hero.AddComponent<VerticalLayoutGroup>(), V2Pad(20f, 20f, 20f, 20f), 12f * V2,
+                TextAnchor.UpperCenter);
+            TMP_Text countLabel = V2Text("CountLabel", hero.transform, "SPACES TO MAP", 11f, V2Accent, 15f,
+                TextAlignmentOptions.Center, true);
+            countLabel.characterSpacing = 10f;
+            GameObject counter = V2Row("SpaceCountControls", hero.transform, 76f, 22f, TextAnchor.MiddleCenter);
+            GameObject minus = CreateButton("SpaceCountMinusButton", counter.transform, "−", Border, Ink, 56f * V2, 56f * V2);
+            StyleV2CircleButton(minus, "minus", Ink, Card);
+            TMP_InputField countInput = CreateInputField("SpaceCountInput", counter.transform, "5", "Space count");
+            LayoutElement countLayout = countInput.GetComponent<LayoutElement>();
+            countLayout.minWidth = 96f * V2;
+            countLayout.preferredWidth = 96f * V2;
+            countLayout.flexibleWidth = 0f;
+            SetFixedHeight(countLayout, 76f * V2);
+            countInput.GetComponent<Image>().color = Color.clear;
+            countInput.contentType = TMP_InputField.ContentType.IntegerNumber;
+            countInput.keyboardType = TouchScreenKeyboardType.NumberPad;
+            countInput.characterLimit = 2;
+            countInput.textComponent.alignment = TextAlignmentOptions.Center;
+            countInput.textComponent.fontStyle = FontStyles.Bold;
+            countInput.textComponent.fontSize = 60f * V2;
+            countInput.textComponent.GetComponent<ResponsiveTypography>().Configure(60f * V2);
+            countInput.textComponent.overflowMode = TextOverflowModes.Overflow;
+            countInput.textComponent.enableWordWrapping = false;
+            countInput.textComponent.color = Ink;
+            countInput.textViewport.offsetMin = Vector2.zero;
+            countInput.textViewport.offsetMax = Vector2.zero;
+            if (countInput.placeholder is TMP_Text countPlaceholder)
+            {
+                countPlaceholder.text = string.Empty;
+                countPlaceholder.overflowMode = TextOverflowModes.Overflow;
+            }
+            GameObject plus = CreateButton("SpaceCountPlusButton", counter.transform, "+", V2Primary, Color.white, 56f * V2, 56f * V2);
+            StyleV2CircleButton(plus, "plus", Color.white);
+            elements.Add(ReferenceForButton("minus", minus));
+            elements.Add(new MultiRoomPrototypeElementReference("countInput", countInput.gameObject, input: countInput));
+            elements.Add(ReferenceForButton("plus", plus));
+            GameObject limits = V2Column("CountLimits", hero.transform, 2f, TextAnchor.UpperCenter);
+            V2Text("CountRange", limits.transform, "Minimum 1 · Maximum 20", 12f, V2Muted, 16f, TextAlignmentOptions.Center);
+            TMP_Text validation = V2Text("CountValidation", limits.transform, "Choose between 1 and 20 spaces.", 13f,
+                V2Secondary, 18f, TextAlignmentOptions.Center);
+            elements.Add(new MultiRoomPrototypeElementReference("validation", validation.gameObject, validation));
+
+            GameObject preview = CreateV2Card("GeneratedSpacesPreview", body, 0f, Card, true, out _);
+            FitHeightToContent(preview);
+            ConfigureVertical(preview.AddComponent<VerticalLayoutGroup>(), V2Pad(16f, 16f, 16f, 16f), 12f * V2,
+                TextAnchor.UpperLeft);
+            V2Text("Title", preview.transform, "Generated space names", 13f, V2Secondary, 18f,
+                TextAlignmentOptions.MidlineLeft, true);
+            GameObject grid = CreateUiObject("SpaceChipGrid", preview.transform,
+                typeof(GridLayoutGroup), typeof(LayoutElement), typeof(MultiRoomResponsiveSpaceGrid));
+            GridLayoutGroup gridLayout = grid.GetComponent<GridLayoutGroup>();
+            gridLayout.padding = new RectOffset();
+            gridLayout.startCorner = GridLayoutGroup.Corner.UpperLeft;
+            gridLayout.startAxis = GridLayoutGroup.Axis.Horizontal;
+            // Four per row: six names plus "+ N more" always fit in two rows, so the card never grows and the page never shifts.
+            grid.GetComponent<MultiRoomResponsiveSpaceGrid>().Configure(32f * V2, 8f * V2, 4);
+            var chipLabels = new List<TMP_Text>();
+            for (int index = 1; index <= 6; index++)
+                chipLabels.Add(CreateV2Chip($"Space{index}Chip", grid.transform, $"space{index}"));
+            TMP_Text moreLabel = CreateV2Chip("MoreSpacesChip", grid.transform, "+ 0 more");
+            GameObject empty = V2Text("EmptyState", preview.transform, "Enter a valid count to preview generated names.",
+                13f, V2Muted, 18f, TextAlignmentOptions.Center).gameObject;
+            MultiRoomSpaceChipPreview chipPreview = preview.AddComponent<MultiRoomSpaceChipPreview>();
+            chipPreview.Configure(chipLabels, moreLabel, empty);
+            elements.Add(new MultiRoomPrototypeElementReference("preview", preview));
+
+            GameObject guidance = CreateV2Card("GuidanceCard", body, 76f * V2, V2Info, false, out Image guidanceSurface);
+            guidanceSurface.pixelsPerUnitMultiplier = 46f / (12f * V2);
+            ConfigureHorizontal(guidance.AddComponent<HorizontalLayoutGroup>(), V2Pad(14f, 14f, 12f, 12f), 12f * V2,
+                TextAnchor.UpperLeft);
+            AddV2IconSlot("InfoIcon", guidance.transform, "info", V2InfoText, 18f);
+            GameObject guidanceCopy = V2Column("Copy", guidance.transform, 2f, TextAnchor.UpperLeft);
+            TMP_Text next = V2Text("Heading", guidanceCopy.transform, "NEXT", 11f, V2InfoText, 14f,
+                TextAlignmentOptions.MidlineLeft, true);
+            next.characterSpacing = 6f;
+            V2Text("Body", guidanceCopy.transform,
+                "You will name, assign a role, and register each space on the next screen.", 13f, V2InfoText, 36f,
+                TextAlignmentOptions.TopLeft);
+        }
+
+        private static void StyleV2Notice(Transform notice)
+        {
+            if (notice == null)
+                return;
+            UseV2Shape(notice.gameObject, 46f / (12f * V2));
+            notice.GetComponent<Image>().color = V2Info;
+            SetFixedHeight(notice.GetComponent<LayoutElement>(), 42f * V2);
+            notice.GetComponent<VerticalLayoutGroup>().padding = V2Pad(14f, 14f, 12f, 12f);
+            TMP_Text text = notice.GetComponentInChildren<TMP_Text>(true);
+            text.color = V2InfoText;
+            text.fontStyle = FontStyles.Normal;
+            text.fontSize = 13f * V2;
+            text.GetComponent<ResponsiveTypography>().Configure(13f * V2);
+            SetFixedHeight(text.GetComponent<LayoutElement>(), 18f * V2);
+        }
+
+        private static TMP_Text CreateV2Chip(string name, Transform parent, string label)
+        {
+            GameObject chip = CreatePill(name, parent, label, PrimarySoft, V2Accent, 0f, 32f * V2);
+            chip.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            UseV2Shape(chip, 46f / (16f * V2));
+            TMP_Text text = chip.GetComponentInChildren<TMP_Text>();
+            text.fontSize = 13f * V2;
+            text.GetComponent<ResponsiveTypography>().Configure(13f * V2);
+            return text;
+        }
+
+        // Smooth circle from the v2 card sprite (Unity's built-in knob sprite has a dark rim).
+        // With an innerFill colour the root becomes a thin outline around that fill.
+        private static void StyleV2CircleButton(GameObject button, string icon, Color iconColor, Color? innerFill = null)
+        {
+            Image image = button.GetComponent<Image>();
+            float diameter = button.GetComponent<LayoutElement>().preferredWidth;
+            image.sprite = v2CardSprite;
+            image.type = Image.Type.Sliced;
+            image.pixelsPerUnitMultiplier = 46f / (diameter * 0.5f);
+            button.GetComponentInChildren<TMP_Text>().gameObject.SetActive(false);
+            if (innerFill.HasValue)
+            {
+                GameObject fill = CreateImage("Fill", button.transform, innerFill.Value, true, false, v2CardSprite);
+                fill.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (diameter * 0.5f - 4f);
+                StretchInset(fill.GetComponent<RectTransform>(), 4f);
+                fill.AddComponent<LayoutElement>().ignoreLayout = true;
+            }
+            AddV2Icon("Glyph", button.transform, icon, iconColor, 22f * V2);
+        }
+
+        private static void StyleRoundCounterButton(GameObject button)
+        {
+            Image image = button.GetComponent<Image>();
+            image.sprite = circleSprite;
+            image.type = Image.Type.Simple;
+            image.preserveAspect = true;
+            TMP_Text label = button.GetComponentInChildren<TMP_Text>();
+            label.fontSize = 56f;
+            label.GetComponent<ResponsiveTypography>().Configure(56f);
         }
 
         private static void PopulateRegistrationScreen(
@@ -1186,37 +1880,43 @@ namespace CamDetect.MultiRoomPrototype.Editor
             string title,
             string description)
         {
-            GameObject root = CreateBorderedCard(id + "Option", parent, 196f, Border, Card, true, out Image fill);
+            GameObject root = CreateV2BorderedCard(id + "Option", parent, 196f, Border, Card, true, out Image fill);
             Button button = root.AddComponent<Button>();
             button.targetGraphic = root.GetComponent<Image>();
             HorizontalLayoutGroup row = root.AddComponent<HorizontalLayoutGroup>();
             ConfigureHorizontal(row, new RectOffset(22, 22, 16, 16), 20f, TextAnchor.MiddleLeft);
 
-            GameObject icon = CreateImage("Icon", root.transform, id == "nfc" ? PrimarySoft : SafeSoft, true, false);
+            GameObject icon = CreateImage("Icon", root.transform, id == "nfc" ? PrimarySoft : SafeSoft, true, false, v2CardSprite);
+            icon.GetComponent<Image>().pixelsPerUnitMultiplier = 1.6f;
             SetFixedSize(icon.AddComponent<LayoutElement>(), 72f, 72f);
             TMP_Text iconText = CreateText("IconLabel", icon.transform, iconLabel, iconLabel.Length > 2 ? 17f : 22f,
                 id == "nfc" ? PrimaryText : Muted, 72f, TextAlignmentOptions.Center, FontStyles.Bold);
             Stretch(iconText.rectTransform);
+            iconText.gameObject.SetActive(false);
+            AddV2Icon("Glyph", icon.transform, id, id == "nfc" ? PrimaryText : Muted, 40f);
 
             GameObject copy = CreateUiObject("Copy", root.transform, typeof(VerticalLayoutGroup), typeof(LayoutElement));
             LayoutElement copyLayout = copy.GetComponent<LayoutElement>();
             copyLayout.flexibleWidth = 1f;
             SetFixedHeight(copyLayout, 126f);
             ConfigureVertical(copy.GetComponent<VerticalLayoutGroup>(), new RectOffset(), 2f, TextAnchor.MiddleLeft);
-            TMP_Text titleText = CreateText("Title", copy.transform, title, 27f, Ink, 36f,
+            TMP_Text titleText = CreateText("Title", copy.transform, title, 32f, Ink, 42f,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            CreateText("Description", copy.transform, description, 20f, Muted, 58f, TextAlignmentOptions.TopLeft);
+            CreateText("Description", copy.transform, description, 24f, Muted, 62f, TextAlignmentOptions.TopLeft);
             TMP_Text selectedCaption = CreateText("SelectedCaption", copy.transform, "Selected", 18f, PrimaryText, 24f,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             selectedCaption.gameObject.SetActive(false);
+            selectedCaption.text = string.Empty;
+            selectedCaption.GetComponent<LayoutElement>().ignoreLayout = true;
 
-            GameObject radio = CreateImage("Selection", root.transform, Border, false, false, circleSprite);
+            GameObject radio = CreateImage("Selection", root.transform, Color.clear, false, false, circleSprite);
             SetFixedSize(radio.AddComponent<LayoutElement>(), 52f, 52f);
-            GameObject radioFill = CreateImage("SelectionFill", radio.transform, Card, false, false, circleSprite);
+            GameObject radioFill = CreateImage("SelectionFill", radio.transform, Color.clear, false, false, circleSprite);
             StretchInset(radioFill.GetComponent<RectTransform>(), 2f);
             GameObject dot = CreateImage("SelectedDot", radio.transform, Primary, false, false, circleSprite);
             RectTransform dotRect = dot.GetComponent<RectTransform>();
-            SetCenteredSize(dotRect, 28f, 28f);
+            SetCenteredSize(dotRect, 52f, 52f);
+            AddV2Icon("Check", dot.transform, "check", Color.white, 30f);
             dot.SetActive(false);
 
             elements.Add(new MultiRoomPrototypeElementReference(
@@ -1232,13 +1932,12 @@ namespace CamDetect.MultiRoomPrototype.Editor
 
         private static GameObject AddOneActionCallout(Transform parent)
         {
-            GameObject callout = CreateBorderedCard("OneActionCallout", parent, 98f, Hex("DAD4FF"), PrimarySoft,
-                false, out _);
+            GameObject callout = CreateV2Card("OneActionCallout", parent, 98f, PrimarySoft, false, out _);
             HorizontalLayoutGroup row = callout.AddComponent<HorizontalLayoutGroup>();
             ConfigureHorizontal(row, new RectOffset(20, 20, 18, 18), 16f, TextAnchor.MiddleLeft);
             CreateCircleMark("InfoIcon", callout.transform, "i", PrimaryText, Card, 42f);
             TMP_Text label = CreateText("Label", callout.transform,
-                "Only one target-space action can be active at a time.", 20f, PrimaryText, 58f,
+                "Only one target-space action can be active at a time.", 24f, PrimaryText, 62f,
                 TextAlignmentOptions.MidlineLeft);
             label.GetComponent<LayoutElement>().flexibleWidth = 1f;
             return callout;

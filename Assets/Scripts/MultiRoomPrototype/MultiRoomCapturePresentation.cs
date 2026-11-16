@@ -25,7 +25,7 @@ namespace CamDetect.MultiRoomPrototype
                     if (text.text == "NFC device validation") text.text = "NFC capture validation";
                 }
             }
-            if (state.Screen == PrototypeScreen.Method) SetText(state.Screen, "body", "Use NFC tags for this capture validation session.");
+            if (state.Screen == PrototypeScreen.Method) SetText(state.Screen, "body", "Use NFC doorway taps to mark instructed actions. While waiting, please stay in the safe area.");
             if (state.Screen == PrototypeScreen.Groups)
                 SetText(state.Screen, "detail", string.Join("\n", state.TargetAreas.GroupBy(a => a.Group).Select(g => $"ROUND {g.Key}  {string.Join(" | ", g.Select(a => a.Name))}\n{g.Count() * coordinator.CaptureRepetitions} actions")));
             if (coordinator.CaptureRepetitionOverrideActive)

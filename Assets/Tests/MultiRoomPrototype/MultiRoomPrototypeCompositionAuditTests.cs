@@ -39,12 +39,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         }
 
-        [TestCase(PrototypeScreen.Welcome, 1080, 2160, 0.78f, 0.14f)]
-        [TestCase(PrototypeScreen.Welcome, 1080, 2400, 0.78f, 0.14f)]
-        [TestCase(PrototypeScreen.Method, 1080, 2160, 0.74f, 0.14f)]
-        [TestCase(PrototypeScreen.Method, 1080, 2400, 0.74f, 0.14f)]
-        [TestCase(PrototypeScreen.SpaceCount, 1080, 2160, 0.70f, 0.15f)]
-        [TestCase(PrototypeScreen.SpaceCount, 1080, 2400, 0.70f, 0.15f)]
+        // Redesign v2 (docs/design/redesign-v2): Welcome, Method and SpaceCount no longer stretch
+        // content to fill the screen; they follow the approved top-stacked mockups. The fill-ratio
+        // contract below therefore applies only to screens still on the Version A layout.
         [TestCase(PrototypeScreen.Registration, 1080, 2160, 0.74f, 0.14f)]
         [TestCase(PrototypeScreen.Registration, 1080, 2400, 0.74f, 0.14f)]
         public void TargetScreenMeetsCompositionContract(

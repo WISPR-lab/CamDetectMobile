@@ -343,20 +343,20 @@ namespace CamDetect.MultiRoomPrototype
                 case PrototypeActionMethod.ArButton:
                     icon = "AR";
                     title = "AR + Button";
-                    before = "1  Before entering  ·  Tap Start Action";
-                    after = "2  After exiting  ·  Tap Action Finished";
+                    before = "Tap Start Action";
+                    after = "Tap Action Finished";
                     break;
                 case PrototypeActionMethod.QrCode:
                     icon = "QR";
                     title = "QR Code";
-                    before = "1  Before entering  ·  Scan the assigned space code";
-                    after = "2  After exiting  ·  Scan the same space code";
+                    before = "Scan the assigned space code";
+                    after = "Scan the same space code";
                     break;
                 default:
                     icon = "NFC";
                     title = "NFC Tag";
-                    before = "1  Before entering  ·  Tap the assigned space tag";
-                    after = "2  After exiting  ·  Tap the same space tag";
+                    before = "Tap the assigned space tag";
+                    after = "Tap the same space tag";
                     break;
             }
 
@@ -374,21 +374,32 @@ namespace CamDetect.MultiRoomPrototype
             // production scene uses the richer component-level result below.
             if (RuntimeMode == MultiRoomRuntimeMode.Mock)
             {
-                string mockStatus = !result.CanContinue
-                    ? "Run the connection test before setup can continue.\n\nBluetooth        Not checked\nDetection server Not checked\nWi-Fi sniffer    Not checked\nNetwork capture  Starts with Detection"
-                    : "Bluetooth        Connected\nDetection server Ready\nWi-Fi sniffer    Attached\nNetwork capture  Starts with Detection";
-                SetText(PrototypeScreen.Connection, "detail", mockStatus);
+                // Redesign v2: same mock statuses as before, shown as rows.
+                bool mockDone = result.CanContinue;
+                SetConnectionDetail(mockDone ? string.Empty : "Run the connection test before setup can continue.");
+                // Same six rows, labels and values the production preflight shows, so mock matches the phone.
+                BindConnectionRows(new List<(string Label, string Value, int Tone)>
+                {
+                    ("Bluetooth", mockDone ? "Ready" : "Not checked", mockDone ? 1 : 0),
+                    ("Bluetooth RFCOMM", mockDone ? "Connected" : "Not checked", mockDone ? 1 : 0),
+                    ("Detection server", mockDone ? "Ready" : "Not checked", mockDone ? 1 : 0),
+                    ("Capture process", mockDone ? "Stopped" : "Not checked", mockDone ? 1 : 0),
+                    ("Sniffer hardware", "Not checked by this preflight", 0),
+                    ("Network capture", "Not started", 0)
+                });
+                BindConnectionLink(mockDone);
                 if (TryElement(PrototypeScreen.Connection, "runTest", out MultiRoomPrototypeElementReference mockRunTest))
                 {
                     if (mockRunTest.Text != null)
-                        mockRunTest.Text.text = "Run connection test";
+                        mockRunTest.Text.text = mockDone ? "Run connection test again" : "Run connection test";
                     if (mockRunTest.Button != null)
                         mockRunTest.Button.interactable = true;
                 }
                 return;
             }
 
-            var lines = new List<string> { result.ParticipantMessage, string.Empty };
+            // Redesign v2: one row per preflight component (same labels and values as before).
+            var rows = new List<(string Label, string Value, int Tone)>();
             foreach (MultiRoomPreflightComponentResult component in result.Components)
             {
                 if (component == null)
@@ -397,19 +408,94 @@ namespace CamDetect.MultiRoomPrototype
                     component.Component == MultiRoomPreflightComponent.RfcommConnection ? "Bluetooth RFCOMM" :
                     component.Component == MultiRoomPreflightComponent.SnifferReadiness ? "Sniffer hardware" : component.Label;
                 string message = ProductionStatus(component);
-                lines.Add($"{label,-18}{message}");
+                int tone = message == "Failed" || message == "Unexpected state" ? 2 :
+                    component.State == MultiRoomPreflightComponentState.Ready &&
+                    component.Component != MultiRoomPreflightComponent.SnifferReadiness ? 1 : 0;
+                rows.Add((label, message, tone));
             }
-            if (coordinator.UsesProductionNfc) lines.Add("Network capture: Not started");
-            SetText(PrototypeScreen.Connection, "detail", string.Join("\n", lines));
+            if (coordinator.UsesProductionNfc) rows.Add(("Network capture", "Not started", 0));
+            SetConnectionDetail(result.CanContinue ? string.Empty : result.ParticipantMessage);
+            BindConnectionRows(rows);
+            BindConnectionLink(result.CanContinue);
 
             if (TryElement(PrototypeScreen.Connection, "runTest", out MultiRoomPrototypeElementReference runTest))
             {
                 if (runTest.Text != null)
                     runTest.Text.text = result.State == MultiRoomPreflightState.Checking
                         ? "Checking…"
-                        : result.CanRetry ? "Retry connection test" : "Run connection test";
+                        : result.CanRetry || result.CanContinue ? "Run connection test again" : "Run connection test";
                 if (runTest.Button != null)
                     runTest.Button.interactable = result.State != MultiRoomPreflightState.Checking;
+            }
+        }
+
+        private void BindConnectionLink(bool connected)
+        {
+            if (TryElement(PrototypeScreen.Connection, "connLink", out MultiRoomPrototypeElementReference link))
+            {
+                if (link.Image != null)
+                    link.Image.color = connected ? Hex("39B996") : Hex("C3C7D4");
+                if (link.Text != null)
+                    link.Text.color = connected ? Hex("1A7A5E") : Hex("646A7E");
+            }
+            if (TryElement(PrototypeScreen.Connection, "connDetector", out MultiRoomPrototypeElementReference detector))
+            {
+                if (detector.Image != null)
+                    detector.Image.color = connected ? Hex("E6F6F0") : Hex("F1F2F7");
+                if (detector.FillImage != null)
+                    detector.FillImage.color = connected ? Hex("1A7A5E") : Hex("646A7E");
+            }
+            // After a passed test the re-run button becomes white with a purple outline, so Continue reads as the main action.
+            if (TryElement(PrototypeScreen.Connection, "runTest", out MultiRoomPrototypeElementReference runTest) && runTest.Image != null)
+                runTest.Image.color = connected ? Hex("D9D5F7") : Hex("F0EDFF");
+            if (TryElement(PrototypeScreen.Connection, "runTestFill", out MultiRoomPrototypeElementReference runFill) && runFill.Image != null)
+                runFill.Image.color = connected ? Color.white : Hex("F0EDFF");
+        }
+
+        private bool DetailVisible()
+        {
+            return TryElement(PrototypeScreen.Connection, "detail", out MultiRoomPrototypeElementReference detail) &&
+                   detail.Target != null && detail.Target.activeSelf;
+        }
+
+        private void SetConnectionDetail(string message)
+        {
+            SetText(PrototypeScreen.Connection, "detail", message);
+            if (TryElement(PrototypeScreen.Connection, "detail", out MultiRoomPrototypeElementReference detail) &&
+                detail.Target != null)
+                detail.Target.SetActive(!string.IsNullOrEmpty(message));
+        }
+
+        private void BindConnectionRows(IReadOnlyList<(string Label, string Value, int Tone)> rows)
+        {
+            for (int index = 0; ; index++)
+            {
+                if (!TryElement(PrototypeScreen.Connection, "connRow" + index, out MultiRoomPrototypeElementReference row))
+                    break;
+                bool visible = rows != null && index < rows.Count;
+                if (row.Target != null)
+                {
+                    row.Target.SetActive(visible);
+                    Transform divider = row.Target.transform.Find("Divider");
+                    if (divider != null)
+                        divider.gameObject.SetActive(index > 0 || DetailVisible());
+                }
+                if (!visible)
+                    continue;
+                (string label, string value, int tone) = rows[index];
+                if (row.Text != null)
+                    row.Text.text = label;
+                if (row.Image != null)
+                    row.Image.color = tone == 1 ? Hex("39B996") : tone == 2 ? Hex("E76472") : Hex("E5E7F0");
+                if (row.SelectedIndicator != null)
+                    row.SelectedIndicator.SetActive(tone == 1);
+                if (TryElement(PrototypeScreen.Connection, "connValue" + index, out MultiRoomPrototypeElementReference valueElement) &&
+                    valueElement.Text != null)
+                {
+                    valueElement.Text.text = value;
+                    valueElement.Text.color = tone == 1 ? Hex("1A7A5E") : tone == 2 ? Hex("B4233A") : Hex("646A7E");
+                    valueElement.Text.fontStyle = tone == 0 ? FontStyles.Normal : FontStyles.Bold;
+                }
             }
         }
 
@@ -1309,7 +1395,15 @@ namespace CamDetect.MultiRoomPrototype
                     ? selected ? Hex("7061F2") : Hex("DDE1EC")
                     : selected ? Hex("F0EDFF") : Color.white;
             if (element.FillImage != null)
-                element.FillImage.color = selected ? Hex("F5F3FF") : Color.white;
+                element.FillImage.color = Color.white;
+            // Redesign v2: unavailable options (disabled buttons) render as grey "Coming soon" cards.
+            if (!selected && element.Button != null && !element.Button.interactable)
+            {
+                if (element.Image != null)
+                    element.Image.color = Hex("E5E7F0");
+                if (element.FillImage != null)
+                    element.FillImage.color = Hex("F1F2F7");
+            }
             if (element.Text != null)
                 element.Text.color = Hex("17192B");
             if (element.SelectedIndicator != null)

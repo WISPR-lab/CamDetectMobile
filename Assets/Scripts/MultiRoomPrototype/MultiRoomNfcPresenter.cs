@@ -54,7 +54,7 @@ namespace CamDetect.MultiRoomPrototype
                         if (!TryElement(screen, id, out var method)) continue;
                         method.Button.interactable = false;
                         foreach (var label in method.Target.GetComponentsInChildren<TMP_Text>(true))
-                            if (label != method.Text) label.text = "Not connected in this development build";
+                            if (label.name == "Description") label.text = "Coming soon";
                     }
                     SetText(screen, "body", "Use NFC tags for this local device test.");
                     break;
