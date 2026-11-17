@@ -14,13 +14,11 @@ namespace CamDetect.MultiRoomPrototype
             if (state.Screen == PrototypeScreen.Welcome)
                 SetText(state.Screen, "body", "Register the target-space NFC tags. Follow the round graph while network capture and background analysis run.");
             if (state.Screen == PrototypeScreen.Method) SetText(state.Screen, "body", "Use NFC doorway taps to mark instructed actions. While waiting, please stay in the safe area.");
-            if (state.Screen == PrototypeScreen.Groups)
-                SetText(state.Screen, "detail", string.Join("\n", state.TargetAreas.GroupBy(a => a.Group).Select(g =>
-                    "ROUND " + g.Key + "  " + string.Join(" | ", g.Select(a => a.Name)) + "\nFour valid actions per unresolved ROI per timing phase. Intervals: 30 / 60 / 120 / 240 seconds.")));
+            // Redesign v2: the Rounds screen (Groups) shows its own round list and study details from BindGroups.
             if (state.Screen == PrototypeScreen.Readiness && (capture?.Phase == CapturePhase.Idle || capture?.Phase == CapturePhase.Failed))
             {
-                SetText(state.Screen, "title", "Ready for multi-room study");
-                SetText(state.Screen, "body", coordinator.AnalyzedStudySupported ? "Capture begins before the initial 300-second cooldown. Timing phases continue while background analysis checks which targets still need actions." : "Analyzed study support unavailable on detector.");
+                SetText(state.Screen, "title", "Ready to start");
+                SetText(state.Screen, "body", coordinator.AnalyzedStudySupported ? ReadyBodyText() : "Analyzed study support unavailable on detector.");
                 SetText(state.Screen, "detail", "Timing phases: 30 / 60 / 120 / 240 seconds\nFour valid actions per unresolved ROI per phase\nInitial and inter-phase cooldown: 300 seconds\nReview every round in the graph. Waiting compliance is instructed and assumed; exact location is not measured.");
                 Primary("Start study session", StartPreviewSession, coordinator.CanStartAnalyzedStudy);
                 if (coordinator.HasInterruptedExperimentDetails)

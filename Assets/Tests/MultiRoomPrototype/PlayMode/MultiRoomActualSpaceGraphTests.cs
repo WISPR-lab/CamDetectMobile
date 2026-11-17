@@ -26,64 +26,70 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.That(coordinator.CanStartAnalyzedStudy, Is.True);
         }
 
+        // Redesign v2: before the session, connections are edited on one screen and the round preview is the
+        // Rounds screen map. The serialized graph view is only shown once the study session is live.
         [UnityTest]
-        public IEnumerator ActualGraphReviewAndReciprocalRoundPreviewsUseOneStableLayout()
+        public IEnumerator ActualConnectionsAndReciprocalRoundPreviewsUseOneStableLayout()
         {
             yield return ConfigureSyntheticTwoSpaceGraph();
             var graph = presenter.SpaceGraph;
-            coordinator.NavigateTo(PrototypeScreen.Connections); coordinator.RefreshPresentation();
-            Click(presenter.Footer.PrimaryButton); yield return null; // Real serialized Review graph control.
-            Assert.That(presenter.State.GraphReviewVisible, Is.True);
-            Assert.That(graph.gameObject.activeInHierarchy && graph.Expanded, Is.True);
-            Assert.That(graph.Model.Nodes.Count, Is.EqualTo(2)); Assert.That(graph.Model.Edges.Count, Is.EqualTo(1));
-            Assert.That(graph.Model.Nodes.Select(n => n.Id), Is.EquivalentTo(presenter.State.Areas.Select(a => a.Id)));
-            Assert.That(graph.RelationshipsText, Does.Contain("Door / open boundary"));
-            yield return CaptureActualGraph("01-synthetic-full-connection-review");
-            Click(presenter.Footer.PrimaryButton); yield return null; // ROI selection.
-            Click(presenter.Footer.PrimaryButton); yield return null; // Build detection groups.
+            Assert.That(graph.gameObject.activeInHierarchy, Is.False, "The live graph stays hidden before the session.");
+            coordinator.NavigateTo(PrototypeScreen.Connections); coordinator.RefreshPresentation(); yield return null;
+            var connections = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Connections);
+            Assert.That(connections.Element("linkSummary1").Text.text, Is.EqualTo("SYNTHETIC TEST: room B"));
+            Assert.That(connections.Element("linkSummary2").Text.text, Is.EqualTo("SYNTHETIC TEST: room A"));
+            Assert.That(graph.gameObject.activeInHierarchy, Is.False);
+
+            coordinator.NavigateTo(PrototypeScreen.RoiSelection); coordinator.RefreshPresentation(); yield return null;
+            var roi = presenter.Screens.Single(s => s.Screen == PrototypeScreen.RoiSelection);
+            Assert.That(roi.Element("roiMap").Target.GetComponent<MultiRoomV2SpaceMap>().LinkCount, Is.EqualTo(1));
+            Click(presenter.Footer.PrimaryButton); yield return null; // Continue with 2 spaces.
             Assert.That(presenter.State.Screen, Is.EqualTo(PrototypeScreen.Groups));
-            Assert.That(graph.DisplayedRoundId, Is.EqualTo(1));
-            var positions = graph.Model.Nodes.Select(n => n.Position).ToArray();
-            var instances = graph.NodeViews.ToDictionary(p => p.Key, p => p.Value.GetInstanceID());
-            Assert.That(graph.Model.Nodes.Single(n => n.Id == "space_01").IsRoundTarget, Is.True);
-            Assert.That(graph.Model.Nodes.Single(n => n.Id == "space_02").IsSafeArea, Is.True);
-            yield return CaptureActualGraph("02-synthetic-round-1-preview");
-            Click(graph.NextRoundButton); yield return null;
-            Assert.That(graph.DisplayedRoundId, Is.EqualTo(2));
-            Assert.That(graph.Model.Nodes.Single(n => n.Id == "space_02").IsRoundTarget, Is.True);
-            Assert.That(graph.Model.Nodes.Single(n => n.Id == "space_01").IsSafeArea, Is.True);
-            Assert.That(graph.Model.Nodes.Select(n => n.Position), Is.EqualTo(positions));
-            Assert.That(graph.NodeViews.All(p => instances[p.Key] == p.Value.GetInstanceID()), Is.True);
+            var groups = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Groups);
+            Assert.That(groups.Element("roundTitle").Text.text, Is.EqualTo("Round 1 of 2"));
+            Assert.That(Near(groups.Element("roundNode1").FillImage.color, "5B4BE0"), Is.True);
+            Assert.That(Near(groups.Element("roundNode2").FillImage.color, "E7F6EF"), Is.True);
+            yield return null;
+            var positions = Enumerable.Range(1, 2).Select(i => ((RectTransform)groups.Element($"roundNode{i}").Target.transform).anchoredPosition).ToArray();
+            Click(groups.Element("nextRound").Button); yield return null;
+            Assert.That(groups.Element("roundTitle").Text.text, Is.EqualTo("Round 2 of 2"));
+            Assert.That(Near(groups.Element("roundNode2").FillImage.color, "5B4BE0"), Is.True);
+            Assert.That(Near(groups.Element("roundNode1").FillImage.color, "E7F6EF"), Is.True);
+            Assert.That(Enumerable.Range(1, 2).Select(i => ((RectTransform)groups.Element($"roundNode{i}").Target.transform).anchoredPosition),
+                Is.EqualTo(positions), "Paging rounds keeps every box in place.");
             Assert.That(presenter.State.TargetCount, Is.EqualTo(2));
-            yield return CaptureActualGraph("03-synthetic-round-2-preview");
+            Assert.That(graph.gameObject.activeInHierarchy, Is.False);
             AssertNoWaitingConfirmation();
             Assert.That(Count("multiroom.session.create"), Is.Zero);
         }
 
         [UnityTest]
-        public IEnumerator ActualGraphEditReturnUpdatesNamesRelationshipsAndInvalidatesRoundPlan()
+        public IEnumerator ActualConnectionEditAndRenameShowOnTheRoundMap()
         {
             yield return ConfigureSyntheticTwoSpaceGraph();
-            var graph = presenter.SpaceGraph;
-            Click(graph.NextRoundButton); yield return null;
-            Assert.That(graph.DisplayedRoundId, Is.EqualTo(2));
-            coordinator.NavigateTo(PrototypeScreen.Connections); coordinator.RefreshPresentation();
-            Click(presenter.Footer.PrimaryButton); yield return null;
-            Click(presenter.Footer.SecondaryButton); yield return null; // Edit pairs, not graph-only state mutation.
-            Assert.That(presenter.State.GraphReviewVisible, Is.False);
+            coordinator.NavigateTo(PrototypeScreen.Connections); coordinator.RefreshPresentation(); yield return null;
             var connections = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Connections);
-            Click(connections.Element("visible").Button); yield return null;
-            Assert.That(presenter.State.Connections.Single().VisibleFromEachOther, Is.True);
+            Click(connections.Element("linkChip2").Button); yield return null; // unlink room B under room A
+            Assert.That(presenter.State.AreLinked("space_01", "space_02"), Is.False);
+            Click(connections.Element("linkChip2").Button); yield return null; // link again
+            Assert.That(presenter.State.Connections.Single().DoorOrOpenBoundary, Is.True);
+            Assert.That(presenter.State.Connections.Single().VisibleFromEachOther, Is.False);
             presenter.State.RegistrationIndex = 0;
             coordinator.NavigateTo(PrototypeScreen.Registration); coordinator.RefreshPresentation(); yield return null;
             var nameInput = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Registration).Element("spaceInput").Input;
             nameInput.text = "SYNTHETIC TEST: renamed long living and dining room"; yield return null;
-            coordinator.NavigateTo(PrototypeScreen.Readiness); coordinator.RefreshPresentation(); yield return null;
-            Assert.That(graph.DisplayedRoundId, Is.EqualTo(1), "Edited setup invalidates the prior round preview plan.");
-            Assert.That(graph.Model.Nodes.Single(n => n.Id == "space_01").Name, Is.EqualTo(nameInput.text));
-            Assert.That(graph.Model.Edges.Single().Visibility, Is.True);
-            Assert.That(graph.Model.Edges.Single().Walkable, Is.True);
+            coordinator.NavigateTo(PrototypeScreen.Groups); coordinator.RefreshPresentation(); yield return null;
+            var groups = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Groups);
+            Assert.That(groups.Element("roundNode1").Text.text, Is.EqualTo(nameInput.text));
+            Assert.That(groups.Element("roundMap").Target.GetComponent<MultiRoomV2SpaceMap>().LinkCount, Is.EqualTo(1));
             Assert.That(Count("multiroom.session.create"), Is.Zero);
+        }
+
+        private static bool Near(Color actual, string hex)
+        {
+            ColorUtility.TryParseHtmlString("#" + hex, out Color expected);
+            return Mathf.Abs(actual.r - expected.r) < 0.01f && Mathf.Abs(actual.g - expected.g) < 0.01f &&
+                   Mathf.Abs(actual.b - expected.b) < 0.01f;
         }
 
         [UnityTest]

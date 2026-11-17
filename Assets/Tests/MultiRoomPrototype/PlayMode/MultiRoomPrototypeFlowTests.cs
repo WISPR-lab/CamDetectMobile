@@ -33,6 +33,10 @@ namespace CamDetect.MultiRoomPrototype.Tests
             yield return Click("RunConnectionTestButton");
             Assert.IsTrue(FooterPrimary().interactable);
             yield return ClickFooterPrimary();
+            Assert.AreEqual(PrototypeScreen.MapGuide, controller.State.Screen);
+            Assert.AreEqual("Step 3 of 7", controller.Header.StepText.text);
+            Assert.AreEqual("List my spaces", controller.Footer.PrimaryLabel.text);
+            yield return ClickFooterPrimary();
             Assert.AreEqual(PrototypeScreen.SpaceCount, controller.State.Screen);
             Assert.AreEqual("Step 3 of 7", controller.Header.StepText.text);
             Assert.IsTrue(controller.State.Areas.All(space => !space.IsRegistered));
@@ -61,39 +65,42 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [UnityTest]
-        public IEnumerator GeneratedPreviewUsesSixChipCapAndRemainder()
+        public IEnumerator SpaceCountShowsOneNameFieldPerSpaceAndContinueNeedsEveryName()
         {
             yield return LoadPrototype();
+            MultiRoomPrototypeController controller = Controller();
             yield return ReachSpaceCount();
-            TMP_InputField input = Screen(PrototypeScreen.SpaceCount).Element("countInput").Input;
+            MultiRoomPrototypeScreenView count = Screen(PrototypeScreen.SpaceCount);
+            TMP_InputField input = count.Element("countInput").Input;
 
-            foreach ((int count, int chips, string remainder) expected in new[]
-                     {
-                         (5, 5, string.Empty),
-                         (6, 6, string.Empty),
-                         (7, 6, "+ 1 more"),
-                         (20, 6, "+ 14 more")
-                     })
-            {
-                SetInput(input, expected.count.ToString());
-                yield return null;
-                MultiRoomSpaceChipPreview preview = ChipPreview();
-                int activeChips = preview.NumberedChipLabels.Count(label =>
-                    label.transform.parent.gameObject.activeSelf);
-                Assert.AreEqual(expected.chips, activeChips, $"count={expected.count}");
-                Assert.AreEqual(!string.IsNullOrEmpty(expected.remainder),
-                    preview.MoreChipLabel.transform.parent.gameObject.activeSelf, $"count={expected.count}");
-                if (!string.IsNullOrEmpty(expected.remainder))
-                    Assert.AreEqual(expected.remainder, preview.MoreChipLabel.text);
-            }
-
-            SetInput(input, "0");
+            SetInput(input, "3");
             yield return null;
-            Assert.IsTrue(ChipPreview().EmptyState.activeSelf);
+            Assert.IsTrue(count.Element("spaceRow3").Target.activeSelf);
+            Assert.IsFalse(count.Element("spaceRow4").Target.activeSelf);
+            Assert.AreEqual("Name space 3, e.g. Study", ((TMP_Text)count.Element("spaceName3").Input.placeholder).text);
+            Assert.IsFalse(FooterPrimary().interactable, "Continue stays off until every space has a name.");
+
+            yield return FillNames(3, "Bedroom", "Hallway");
+            Assert.IsFalse(FooterPrimary().interactable);
+            yield return FillNames(3, "Bedroom", "Hallway", "Kitchen");
+            Assert.IsTrue(FooterPrimary().interactable);
+
+            count.Element("plus").Button.onClick.Invoke();
+            yield return null;
+            Assert.IsTrue(count.Element("spaceRow4").Target.activeSelf);
+            Assert.IsFalse(FooterPrimary().interactable, "A new empty field needs a name too.");
+            count.Element("minus").Button.onClick.Invoke();
+            yield return null;
+            Assert.IsTrue(FooterPrimary().interactable);
+
+            SetInput(input, controller.MaxSpaceCount.ToString());
+            yield return null;
+            Assert.IsTrue(count.Element($"spaceRow{controller.MaxSpaceCount}").Target.activeSelf);
+            Assert.AreEqual("Bedroom", count.Element("spaceName1").Input.text, "Typed names stay when the count grows.");
         }
 
         [UnityTest]
-        public IEnumerator CountThreeRegistrationRenameAddAndDynamicRoiFollowAcceptancePath()
+        public IEnumerator CountThreeNamesConnectionsRegistrationRoiAndRoundsFollowAcceptancePath()
         {
             yield return LoadPrototype();
             MultiRoomPrototypeController controller = Controller();
@@ -101,58 +108,62 @@ namespace CamDetect.MultiRoomPrototype.Tests
 
             SetInput(Screen(PrototypeScreen.SpaceCount).Element("countInput").Input, "3");
             yield return null;
-            MultiRoomSpaceChipPreview preview = ChipPreview();
-            Assert.AreEqual("space1", preview.NumberedChipLabels[0].text);
-            Assert.AreEqual("space3", preview.NumberedChipLabels[2].text);
-            Assert.IsTrue(preview.NumberedChipLabels[2].transform.parent.gameObject.activeSelf);
-            Assert.IsFalse(preview.NumberedChipLabels[3].transform.parent.gameObject.activeSelf);
+            yield return FillNames(3, "Bedroom", "Living Area", "Kitchen");
+            yield return ClickFooterPrimary();
+            Assert.AreEqual(PrototypeScreen.Connections, controller.State.Screen);
+            Assert.AreEqual("Step 4 of 7", controller.Header.StepText.text);
+            Assert.AreEqual("Done", controller.Footer.PrimaryLabel.text);
+            CollectionAssert.AreEqual(new[] { "Bedroom", "Living Area", "Kitchen" }, controller.State.Areas.Select(area => area.Name));
+
+            MultiRoomPrototypeScreenView connections = Screen(PrototypeScreen.Connections);
+            Assert.AreEqual("Not connected yet", connections.Element("linkSummary1").Text.text);
+            connections.Element("linkChip2").Button.onClick.Invoke(); // Bedroom row is open by default.
+            yield return null;
+            Assert.AreEqual("Living Area", connections.Element("linkSummary1").Text.text);
+            Assert.AreEqual("Bedroom", connections.Element("linkSummary2").Text.text);
+
             yield return ClickFooterPrimary();
             Assert.AreEqual(PrototypeScreen.Registration, controller.State.Screen);
-            Assert.AreEqual(3, controller.State.Areas.Count);
-
+            Assert.AreEqual("Step 5 of 7", controller.Header.StepText.text);
             yield return RegisterAndSave();
-            TMP_InputField nameInput = Screen(PrototypeScreen.Registration).Element("spaceInput").Input;
-            SetInput(nameInput, "Living Area");
-            yield return null;
             yield return RegisterAndSave();
             yield return RegisterAndSave();
 
             Assert.AreEqual(PrototypeScreen.AreaReview, controller.State.Screen);
+            Assert.AreEqual("3 spaces mapped", Screen(PrototypeScreen.AreaReview).Element("title").Text.text);
             string review = Screen(PrototypeScreen.AreaReview).Element("detail").Text.text;
-            StringAssert.Contains("space1", review);
+            StringAssert.Contains("Bedroom", review);
             StringAssert.Contains("Living Area", review);
-            StringAssert.Contains("space3", review);
+            StringAssert.Contains("Kitchen", review);
 
             yield return Click("AddAnotherSpaceButton");
             Assert.AreEqual("space4", controller.State.CurrentArea.Name);
             Assert.IsFalse(controller.State.CurrentArea.IsRegistered);
             yield return RegisterAndSave();
             Assert.AreEqual(4, controller.State.Areas.Count);
+            Assert.IsTrue(Screen(PrototypeScreen.AreaReview).Element("reviewRow4").Target.activeSelf);
 
-            yield return ClickFooterPrimary(); // review -> connection pairs
-            Assert.AreEqual(PrototypeScreen.Connections, controller.State.Screen);
-            string firstPair = Screen(PrototypeScreen.Connections).Element("pair").Text.text;
-            StringAssert.Contains("space1", firstPair);
-            StringAssert.Contains("Living Area", firstPair);
-            yield return ClickFooterPrimary(); // review graph
-            StringAssert.Contains("space4", Screen(PrototypeScreen.Connections).Element("detail").Text.text);
-            yield return ClickFooterPrimary(); // ROI
-
+            yield return ClickFooterPrimary(); // review -> regions of interest
             Assert.AreEqual(PrototypeScreen.RoiSelection, controller.State.Screen);
-            Assert.AreEqual(4, controller.DynamicRoiRows.Count);
-            CollectionAssert.AreEqual(
-                controller.State.Areas.Select(space => space.Id),
-                controller.DynamicRoiRows.Select(row => row.SpaceId));
-            Assert.AreEqual("Living Area", controller.DynamicRoiRows[1].NameLabel.text);
+            Assert.AreEqual("Step 6 of 7", controller.Header.StepText.text);
+            MultiRoomPrototypeScreenView roi = Screen(PrototypeScreen.RoiSelection);
+            Assert.IsTrue(roi.Element("roiNode4").Target.activeSelf);
+            Assert.IsFalse(roi.Element("roiNode5").Target.activeSelf);
+            Assert.AreEqual("Living Area", roi.Element("roiNode2").Text.text);
+            Assert.IsFalse(FooterPrimary().interactable);
 
-            controller.DynamicRoiRows[0].ToggleButton.onClick.Invoke();
+            roi.Element("roiNode1").Button.onClick.Invoke();
             yield return null;
             Assert.IsTrue(controller.State.Areas[0].IsRoi);
+            Assert.AreEqual("Continue with 1 space", controller.Footer.PrimaryLabel.text);
             Assert.IsTrue(FooterPrimary().interactable);
             yield return ClickFooterPrimary();
             Assert.AreEqual(PrototypeScreen.Groups, controller.State.Screen);
-            StringAssert.Contains("space1", Screen(PrototypeScreen.Groups).Element("detail").Text.text);
+            Assert.AreEqual("1 round created", Screen(PrototypeScreen.Groups).Element("title").Text.text);
+            StringAssert.Contains("Bedroom", Screen(PrototypeScreen.Groups).Element("detail").Text.text);
             yield return ClickFooterPrimary(); // readiness
+            Assert.AreEqual("Setup complete", controller.Header.StepText.text);
+            Assert.AreEqual("Bedroom", Screen(PrototypeScreen.Readiness).Element("readyTargets").Text.text);
             StringAssert.Contains("Living Area", Screen(PrototypeScreen.Readiness).Element("detail").Text.text);
             yield return ClickFooterPrimary(); // baseline
             LayoutElement liveHeaderLayout = controller.Header.StepText.GetComponent<LayoutElement>();
@@ -162,7 +173,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 controller.Header.StepText.rectTransform.rect.height + 0.1f,
                 "Live round/action summary should fit without ellipsis.");
             yield return ClickFooterPrimary(); // action ready
-            StringAssert.Contains("space1", Screen(PrototypeScreen.ActionReady).Element("instruction").Text.text);
+            StringAssert.Contains("Bedroom", Screen(PrototypeScreen.ActionReady).Element("instruction").Text.text);
             yield return ClickFooterSecondary(); // wrong-tag candidate must use another registered space
             StringAssert.Contains("Living Area", controller.ModalTitle.text);
             yield return ClickModalPrimary();
@@ -174,10 +185,48 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [UnityTest]
-        public IEnumerator DynamicRoiRowsMatchCountsOneTwoFiveEightAndTwenty()
+        public IEnumerator ConnectionsAreTwoWayAndUnpickedPairsStayDisconnected()
         {
             yield return LoadPrototype();
             MultiRoomPrototypeController controller = Controller();
+            yield return ReachSpaceCount();
+            SetInput(Screen(PrototypeScreen.SpaceCount).Element("countInput").Input, "3");
+            yield return null;
+            yield return FillNames(3, "Bedroom", "Hallway", "Kitchen");
+            yield return ClickFooterPrimary();
+            MultiRoomPrototypeScreenView connections = Screen(PrototypeScreen.Connections);
+
+            connections.Element("linkChip2").Button.onClick.Invoke(); // Bedroom -> Hallway
+            yield return null;
+            connections.Element("linkRow2").Button.onClick.Invoke(); // open Hallway
+            yield return null;
+            Assert.IsTrue(connections.Element("linkChip1").SelectedIndicator.activeSelf,
+                "Bedroom shows as picked under Hallway.");
+            Assert.IsFalse(connections.Element("linkChip2").Target.activeSelf, "A space never lists itself.");
+            connections.Element("linkChip3").Button.onClick.Invoke(); // Hallway -> Kitchen
+            yield return null;
+
+            MultiRoomPrototypeState state = controller.State;
+            Assert.IsTrue(state.AreLinked("space_01", "space_02"));
+            Assert.IsTrue(state.AreLinked("space_02", "space_01"));
+            Assert.IsTrue(state.AreLinked("space_02", "space_03"));
+            Assert.IsFalse(state.AreLinked("space_01", "space_03"), "Unpicked pairs are not connected.");
+            Assert.AreEqual(1, state.Connections.Count(connection => !connection.IsConnected));
+            Assert.IsTrue(state.Connections.All(connection => !connection.RequiredPassThrough && !connection.VisibleFromEachOther),
+                "The connections screen only sets door or open boundary links.");
+
+            connections.Element("linkChip1").Button.onClick.Invoke(); // unpick Bedroom under Hallway
+            yield return null;
+            Assert.IsFalse(state.AreLinked("space_01", "space_02"));
+            Assert.AreEqual("Not connected yet", connections.Element("linkSummary1").Text.text);
+        }
+
+        [UnityTest]
+        public IEnumerator DynamicRoiRowsAndMapNodesMatchCountsOneTwoFiveEightAndTwenty()
+        {
+            yield return LoadPrototype();
+            MultiRoomPrototypeController controller = Controller();
+            MultiRoomPrototypeScreenView roi = Screen(PrototypeScreen.RoiSelection);
 
             foreach (int count in new[] { 1, 2, 5, 8, 20 })
             {
@@ -186,46 +235,94 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 controller.Coordinator.RefreshPresentation();
                 yield return null;
 
-                Assert.AreEqual(count, controller.DynamicRoiRows.Count, $"count={count}");
-                CollectionAssert.AreEqual(
-                    controller.State.Areas.Select(space => space.Id),
-                    controller.DynamicRoiRows.Select(row => row.SpaceId),
-                    $"count={count}");
+                for (int index = 1; index <= 20; index++)
+                {
+                    Assert.AreEqual(index <= count, roi.Element($"roiRow{index}").Target.activeSelf, $"count={count} row={index}");
+                    Assert.AreEqual(index <= count, roi.Element($"roiNode{index}").Target.activeSelf, $"count={count} node={index}");
+                }
                 Assert.IsTrue(controller.State.ConnectionsReferenceExistingSpaces(), $"count={count}");
 
                 if (count == 20)
                 {
-                    MultiRoomPrototypeScreenView roi = Screen(PrototypeScreen.RoiSelection);
                     Canvas.ForceUpdateCanvases();
                     LayoutRebuilder.ForceRebuildLayoutImmediate(roi.Content);
                     Assert.Greater(LayoutUtility.GetPreferredHeight(roi.Content), roi.ScrollRect.viewport.rect.height,
                         "Twenty spaces must create vertically scrollable content.");
-                    Assert.AreSame(roi.Element("spaceList").Target.transform,
-                        controller.DynamicRoiRows[19].transform.parent);
                 }
             }
         }
 
         [UnityTest]
-        public IEnumerator LongDynamicSpaceNameWrapsWithoutOverlappingRowStatus()
+        public IEnumerator MapPlacesConnectedSpacesInRowsWithoutOverlap()
         {
             yield return LoadPrototype();
             MultiRoomPrototypeController controller = Controller();
-            controller.State.ConfigureSpaces(2);
-            controller.State.Areas[0].Name = "Large Combined Living and Dining Area";
-            controller.State.Screen = PrototypeScreen.RoiSelection;
+            MultiRoomPrototypeState state = controller.State;
+            state.ConfigureSpaces(8);
+            for (int index = 1; index < 8; index++)
+                state.SetLinked("space_01", $"space_{index + 1:00}", true); // seven spaces one step from space 1
+            state.Screen = PrototypeScreen.RoiSelection;
             controller.Coordinator.RefreshPresentation();
             yield return null;
-            Canvas.ForceUpdateCanvases();
+            yield return null;
 
-            MultiRoomPrototypeSpaceRowView row = controller.DynamicRoiRows[0];
-            Assert.AreEqual("Large Combined Living and Dining Area", row.NameLabel.text);
-            Assert.GreaterOrEqual(row.NameLabel.rectTransform.rect.height, 60f);
-            Vector3[] nameCorners = new Vector3[4];
-            Vector3[] stateCorners = new Vector3[4];
-            row.NameLabel.rectTransform.GetWorldCorners(nameCorners);
-            row.StateLabel.rectTransform.GetWorldCorners(stateCorners);
-            Assert.LessOrEqual(nameCorners[2].x, stateCorners[0].x + 0.01f);
+            MultiRoomPrototypeScreenView roi = Screen(PrototypeScreen.RoiSelection);
+            MultiRoomV2SpaceMap map = roi.Element("roiMap").Target.GetComponent<MultiRoomV2SpaceMap>();
+            Assert.AreEqual(7, map.LinkCount);
+            Assert.AreEqual(4, map.RowCount, "Space 1 on top, then seven neighbours wrapped three to a row.");
+            RectTransform first = (RectTransform)roi.Element("roiNode1").Target.transform;
+            var boxes = Enumerable.Range(1, 8)
+                .Select(index => (RectTransform)roi.Element($"roiNode{index}").Target.transform)
+                .Select(rect => new Rect(rect.anchoredPosition - rect.sizeDelta * 0.5f, rect.sizeDelta))
+                .ToList();
+            for (int a = 0; a < boxes.Count; a++)
+                for (int b = a + 1; b < boxes.Count; b++)
+                    Assert.IsFalse(boxes[a].Overlaps(boxes[b]), $"node {a + 1} overlaps node {b + 1}");
+            Assert.IsTrue(boxes.Skip(1).All(box => box.center.y < first.anchoredPosition.y), "Neighbours sit below space 1.");
+        }
+
+        [UnityTest]
+        public IEnumerator FixConnectionsSheetEditsConnectionsOnly()
+        {
+            yield return LoadPrototype();
+            MultiRoomPrototypeController controller = Controller();
+            MultiRoomPrototypeState state = controller.State;
+            state.ConfigureSpaces(3);
+            foreach (PrototypeArea area in state.Areas)
+            {
+                area.IsRegistered = true;
+                area.TagId = "tag-" + area.Id;
+            }
+            state.Areas[2].IsRoi = true;
+            state.Screen = PrototypeScreen.RoiSelection;
+            controller.Coordinator.RefreshPresentation();
+            yield return null;
+            MultiRoomPrototypeScreenView roi = Screen(PrototypeScreen.RoiSelection);
+
+            yield return Click("FixConnectionsButton");
+            GameObject sheet = roi.Element("fixSheet").Target;
+            Assert.IsTrue(sheet.activeInHierarchy);
+            roi.Element("fixChip2").Button.onClick.Invoke(); // first row is open
+            yield return null;
+            Assert.IsTrue(state.AreLinked("space_01", "space_02"));
+            roi.Element("fixUpdate").Button.onClick.Invoke();
+            yield return null;
+            Assert.IsFalse(sheet.activeSelf);
+            Assert.IsTrue(state.AreLinked("space_01", "space_02"), "Update map keeps the change.");
+            Assert.AreEqual(3, state.Areas.Count, "The sheet never changes the number of spaces.");
+            Assert.IsTrue(state.Areas.All(area => area.IsRegistered && area.TagId == "tag-" + area.Id), "Tags stay the same.");
+            Assert.IsTrue(state.Areas[2].IsRoi, "Picks stay the same.");
+            Assert.AreEqual(PrototypeScreen.RoiSelection, state.Screen);
+
+            yield return Click("FixConnectionsButton");
+            roi.Element("fixChip2").Button.onClick.Invoke();
+            yield return null;
+            Assert.IsFalse(state.AreLinked("space_01", "space_02"));
+            roi.Element("fixClose").Button.onClick.Invoke();
+            yield return null;
+            Assert.IsFalse(sheet.activeSelf);
+            Assert.IsTrue(state.AreLinked("space_01", "space_02"), "Closing with X discards the edit.");
+            Assert.AreEqual(3, state.Areas.Count);
         }
 
         [UnityTest]
@@ -239,14 +336,15 @@ namespace CamDetect.MultiRoomPrototype.Tests
             SetInput(input, "0");
             yield return null;
             Assert.IsFalse(FooterPrimary().interactable);
+            Assert.IsTrue(Screen(PrototypeScreen.SpaceCount).Element("validation").Target.activeSelf);
             SetInput(input, (controller.MaxSpaceCount + 1).ToString());
             yield return null;
             Assert.IsFalse(FooterPrimary().interactable);
             SetInput(input, "8");
             yield return null;
+            Assert.IsFalse(Screen(PrototypeScreen.SpaceCount).Element("validation").Target.activeSelf);
+            yield return FillNames(8, "A", "B", "C", "D", "E", "F", "G", "H");
             Assert.IsTrue(FooterPrimary().interactable);
-            Assert.IsTrue(ChipPreview().MoreChipLabel.transform.parent.gameObject.activeSelf);
-            Assert.AreEqual("+ 2 more", ChipPreview().MoreChipLabel.text);
         }
 
         [UnityTest]
@@ -283,12 +381,11 @@ namespace CamDetect.MultiRoomPrototype.Tests
         public IEnumerator RegisteringSpacePreservesRegistrationScrollPosition()
         {
             yield return LoadPrototype();
-            yield return ReachSpaceCount();
-            yield return ClickFooterPrimary();
+            yield return ReachRegistration(5);
             MultiRoomPrototypeScreenView registration = Screen(PrototypeScreen.Registration);
             MakeOverflowing(registration);
             registration.ScrollRect.verticalNormalizedPosition = 0.37f;
-            yield return ClickFooterSecondary();
+            yield return ClickFooterPrimary(); // Register tag
             Assert.AreEqual(0.37f, registration.ScrollRect.verticalNormalizedPosition, 0.02f);
         }
 
@@ -306,22 +403,25 @@ namespace CamDetect.MultiRoomPrototype.Tests
         }
 
         [UnityTest]
-        public IEnumerator CountChangeConfirmationCancelPreservesAndConfirmResets()
+        public IEnumerator CountChangeConfirmationCancelPreservesAndConfirmResetsButKeepsNames()
         {
             yield return LoadPrototype();
             MultiRoomPrototypeController controller = Controller();
-            yield return ReachSpaceCount();
-            yield return ClickFooterPrimary(); // default five -> registration
-            yield return ClickFooterSecondary(); // register first
+            yield return ReachRegistration(5);
+            yield return ClickFooterPrimary(); // register first
             string originalTag = controller.State.CurrentArea.TagId;
-            yield return Click("BackButton"); // registration index zero -> count
+            yield return Click("BackButton"); // registration index zero -> connections
+            Assert.AreEqual(PrototypeScreen.Connections, controller.State.Screen);
+            yield return Click("BackButton"); // connections -> count
             Assert.AreEqual(PrototypeScreen.SpaceCount, controller.State.Screen);
+            Assert.AreEqual("Name1", Screen(PrototypeScreen.SpaceCount).Element("spaceName1").Input.text);
 
             SetInput(Screen(PrototypeScreen.SpaceCount).Element("countInput").Input, "2");
             yield return null;
             yield return ClickFooterPrimary();
             Assert.IsTrue(controller.ModalLayer.activeSelf);
             StringAssert.Contains("tag registrations", controller.ModalBody.text);
+            StringAssert.Contains("names you typed are kept", controller.ModalBody.text);
 
             yield return ClickModalSecondary();
             Assert.AreEqual(5, controller.State.Areas.Count);
@@ -330,10 +430,43 @@ namespace CamDetect.MultiRoomPrototype.Tests
 
             yield return ClickFooterPrimary();
             yield return ClickModalPrimary();
-            Assert.AreEqual(PrototypeScreen.Registration, controller.State.Screen);
+            Assert.AreEqual(PrototypeScreen.Connections, controller.State.Screen);
             Assert.AreEqual(2, controller.State.Areas.Count);
+            CollectionAssert.AreEqual(new[] { "Name1", "Name2" }, controller.State.Areas.Select(space => space.Name),
+                "Names survive a count change.");
             Assert.IsTrue(controller.State.Areas.All(space => !space.IsRegistered && string.IsNullOrEmpty(space.TagId)));
             Assert.IsTrue(controller.State.ConnectionsReferenceExistingSpaces());
+        }
+
+        [UnityTest]
+        public IEnumerator NamesSurviveCountChangesWithoutDependentSetup()
+        {
+            yield return LoadPrototype();
+            MultiRoomPrototypeController controller = Controller();
+            yield return ReachSpaceCount();
+            MultiRoomPrototypeScreenView count = Screen(PrototypeScreen.SpaceCount);
+            SetInput(count.Element("countInput").Input, "3");
+            yield return null;
+            yield return FillNames(3, "Bedroom", "Hallway", "Kitchen");
+            count.Element("minus").Button.onClick.Invoke();
+            yield return null;
+            count.Element("plus").Button.onClick.Invoke();
+            yield return null;
+            Assert.AreEqual("Kitchen", count.Element("spaceName3").Input.text, "Removing and re-adding a field keeps its name.");
+            count.Element("plus").Button.onClick.Invoke();
+            yield return null;
+            yield return FillNames(4, "Bedroom", "Hallway", "Kitchen", "Study");
+            yield return ClickFooterPrimary();
+            Assert.IsFalse(controller.ModalLayer.activeSelf, "Names alone never trigger the reset warning.");
+            CollectionAssert.AreEqual(new[] { "Bedroom", "Hallway", "Kitchen", "Study" },
+                controller.State.Areas.Select(space => space.Name));
+
+            yield return Click("BackButton");
+            SetInput(count.Element("countInput").Input, "2");
+            yield return null;
+            yield return ClickFooterPrimary();
+            Assert.IsFalse(controller.ModalLayer.activeSelf);
+            CollectionAssert.AreEqual(new[] { "Bedroom", "Hallway" }, controller.State.Areas.Select(space => space.Name));
         }
 
         [UnityTest]
@@ -341,35 +474,55 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             yield return LoadPrototype();
             MultiRoomPrototypeController controller = Controller();
-            yield return ReachSpaceCount();
-            SetInput(Screen(PrototypeScreen.SpaceCount).Element("countInput").Input, "2");
-            yield return null;
-            yield return ClickFooterPrimary();
+            yield return ReachRegistration(2);
+            MultiRoomPrototypeScreenView registration = Screen(PrototypeScreen.Registration);
 
-            Assert.IsFalse(FooterPrimary().interactable);
-            Assert.IsTrue(FooterSecondary().gameObject.activeSelf);
-            Assert.AreEqual("Ready to register", Screen(PrototypeScreen.Registration).Element("detail").Text.text);
-            Assert.AreEqual("No tag assigned", Screen(PrototypeScreen.Registration).Element("registrationIdentifier").Text.text);
-            Assert.AreEqual("WAITING FOR MOCK TAG", Screen(PrototypeScreen.Registration).Element("registrationBadge").Text.text);
-            Assert.AreEqual(0, Screen(PrototypeScreen.Registration).GetComponentsInChildren<Button>(true)
+            Assert.AreEqual("Register tag", controller.Footer.PrimaryLabel.text);
+            Assert.IsTrue(FooterPrimary().interactable);
+            Assert.IsFalse(FooterSecondary().gameObject.activeSelf);
+            Assert.AreEqual("Ready to register", registration.Element("detail").Text.text);
+            Assert.AreEqual("Tap the back of your phone to the Name1 tag", registration.Element("registrationInstruction").Text.text);
+            Assert.IsTrue(registration.Element("registrationReady").Target.activeSelf);
+            Assert.IsFalse(registration.Element("registrationDone").Target.activeSelf);
+            Assert.IsTrue(registration.Element("tagTip").Target.activeSelf);
+            Assert.AreEqual(0, registration.GetComponentsInChildren<Button>(true)
                 .Count(button => button.GetComponentInChildren<TMP_Text>(true)?.text.Contains("Register") == true));
 
-            yield return ClickFooterSecondary();
-            Assert.IsTrue(FooterPrimary().interactable);
-            Assert.AreEqual("Space registered", Screen(PrototypeScreen.Registration).Element("detail").Text.text);
-            Assert.AreEqual("REGISTERED", Screen(PrototypeScreen.Registration).Element("registrationBadge").Text.text);
-            Assert.AreEqual(controller.State.CurrentArea.TagId,
-                Screen(PrototypeScreen.Registration).Element("registrationIdentifier").Text.text);
+            registration.Element("tagTip").Button.onClick.Invoke();
+            yield return null;
+            Assert.IsTrue(registration.Element("tagTipBody").Target.activeSelf);
+
+            yield return ClickFooterPrimary();
+            Assert.AreEqual("Save & next", controller.Footer.PrimaryLabel.text);
+            Assert.AreEqual("Register again", controller.Footer.SecondaryLabel.text);
+            Assert.AreEqual("Space registered", registration.Element("detail").Text.text);
+            Assert.IsTrue(registration.Element("registrationDone").Target.activeSelf);
+            StringAssert.StartsWith("Tag •••• ", registration.Element("registrationIdentifier").Text.text);
+            StringAssert.Contains("Name1's doorway", registration.Element("tagWarning").Text.text);
             string tag = controller.State.CurrentArea.TagId;
-            SetInput(Screen(PrototypeScreen.Registration).Element("spaceInput").Input, "Renamed after tag");
+            SetInput(registration.Element("spaceInput").Input, "Renamed after tag");
             yield return null;
             Assert.AreEqual(tag, controller.State.CurrentArea.TagId);
             Assert.IsTrue(controller.State.CurrentArea.IsRegistered);
             yield return ClickFooterPrimary();
             Assert.AreEqual(1, controller.State.RegistrationIndex);
-            Assert.IsFalse(FooterPrimary().interactable);
+            Assert.AreEqual("Register tag", controller.Footer.PrimaryLabel.text);
             yield return RegisterAndSave();
             Assert.AreEqual(PrototypeScreen.AreaReview, controller.State.Screen);
+        }
+
+        [UnityTest]
+        public IEnumerator SavedSpacesAreNeverPassThrough()
+        {
+            yield return LoadPrototype();
+            MultiRoomPrototypeController controller = Controller();
+            yield return ReachRegistration(2);
+            controller.State.Areas[0].IsTransit = true; // e.g. data from an older setup
+            controller.State.Areas[1].IsTransit = true;
+            yield return RegisterAndSave();
+            yield return RegisterAndSave();
+            Assert.AreEqual(PrototypeScreen.AreaReview, controller.State.Screen);
+            Assert.IsTrue(controller.State.Areas.All(space => !space.IsTransit));
         }
 
         [UnityTest]
@@ -423,13 +576,35 @@ namespace CamDetect.MultiRoomPrototype.Tests
             yield return ClickFooterPrimary(); // welcome -> method
             yield return ClickFooterPrimary(); // method -> connection
             yield return Click("RunConnectionTestButton");
-            yield return ClickFooterPrimary(); // connection -> count
+            yield return ClickFooterPrimary(); // connection -> map guide
+            yield return ClickFooterPrimary(); // map guide -> count
+        }
+
+        private static IEnumerator ReachRegistration(int count)
+        {
+            yield return ReachSpaceCount();
+            SetInput(Screen(PrototypeScreen.SpaceCount).Element("countInput").Input, count.ToString());
+            yield return null;
+            yield return FillNames(count, Enumerable.Range(1, count).Select(index => "Name" + index).ToArray());
+            yield return ClickFooterPrimary(); // count -> connections
+            Assert.AreEqual(PrototypeScreen.Connections, Controller().State.Screen);
+            yield return ClickFooterPrimary(); // Done -> registration
+            Assert.AreEqual(PrototypeScreen.Registration, Controller().State.Screen);
+        }
+
+        private static IEnumerator FillNames(int count, params string[] names)
+        {
+            MultiRoomPrototypeScreenView view = Screen(PrototypeScreen.SpaceCount);
+            for (int index = 0; index < names.Length && index < count; index++)
+                SetInput(view.Element($"spaceName{index + 1}").Input, names[index]);
+            yield return null;
         }
 
         private static IEnumerator RegisterAndSave()
         {
-            Assert.IsFalse(FooterPrimary().interactable);
-            yield return ClickFooterSecondary();
+            Assert.AreEqual("Register tag", Controller().Footer.PrimaryLabel.text);
+            yield return ClickFooterPrimary(); // Register tag
+            Assert.AreEqual("Save & next", Controller().Footer.PrimaryLabel.text);
             Assert.IsTrue(FooterPrimary().interactable);
             yield return ClickFooterPrimary();
         }
@@ -457,12 +632,6 @@ namespace CamDetect.MultiRoomPrototype.Tests
         private static MultiRoomPrototypeScreenView Screen(PrototypeScreen screen)
         {
             return Controller().Screens.Single(view => view.Screen == screen);
-        }
-
-        private static MultiRoomSpaceChipPreview ChipPreview()
-        {
-            return Screen(PrototypeScreen.SpaceCount).Element("preview").Target
-                .GetComponent<MultiRoomSpaceChipPreview>();
         }
 
         private static void MakeOverflowing(MultiRoomPrototypeScreenView view)

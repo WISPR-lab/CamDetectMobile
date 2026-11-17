@@ -59,13 +59,25 @@ namespace CamDetect.MultiRoomPrototype
                     SetText(screen, "body", "Use NFC tags for this local device test.");
                     break;
                 case PrototypeScreen.Registration:
-                    SetText(screen, "body", "Confirm the space name and role, then register its physical tag.");
+                {
+                    // Redesign v2: one "Register tag" button; the screen stays put while the phone listens.
+                    bool armed = coordinator.Nfc?.RegistrationArmed == true;
+                    bool listening = armed && coordinator.Nfc.ReaderEnabled;
+                    bool starting = coordinator.Nfc?.ReaderStarting == true;
                     SetText(screen, "detail", coordinator.NfcMessage);
-                    SetText(screen, "registrationInstruction", coordinator.NfcMessage);
-                    SetText(screen, "registrationIdentifier", coordinator.Nfc?.Registry.FingerprintFor(state.CurrentArea.Id) ?? "No tag assigned");
-                    SetText(screen, "registrationBadge", coordinator.Nfc?.ReaderStarting == true ? "Starting NFC reader" : coordinator.Nfc?.RegistrationArmed == true && coordinator.Nfc.ReaderEnabled ? "Waiting for NFC tag" : state.CurrentArea.IsRegistered ? "Space registered" : "Ready to register");
-                    Secondary(state.CurrentArea.IsRegistered ? "Register again" : "Register NFC tag", RegisterCurrentArea, coordinator.CanRegisterNfc && coordinator.Nfc?.RegistrationArmed != true);
-                    Primary("Save & next", SaveAreaAndContinue, coordinator.CanSaveNfc);
+                    SetTarget(screen, "detail", !string.IsNullOrEmpty(coordinator.NfcMessage) && !state.CurrentArea.IsRegistered);
+                    if (state.CurrentArea.IsRegistered)
+                    {
+                        Secondary("Register again", RegisterCurrentArea, coordinator.CanRegisterNfc && !armed);
+                        Primary("Save & next", SaveAreaAndContinue, coordinator.CanSaveNfc);
+                    }
+                    else
+                    {
+                        footer.SecondaryButton.gameObject.SetActive(false);
+                        Primary(starting ? "Starting NFC reader" : listening ? "Waiting for tag" : "Register tag",
+                            RegisterCurrentArea, coordinator.CanRegisterNfc && !armed);
+                    }
+                }
                     break;
                 case PrototypeScreen.Groups:
                     if (!localDeviceTest) break;

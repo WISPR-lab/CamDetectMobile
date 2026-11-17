@@ -22,7 +22,9 @@ namespace CamDetect.MultiRoomPrototype
         WrongTag,
         Ambiguity,
         Complete,
-        ComponentReference
+        ComponentReference,
+        // Redesign v2: appended (Unity serializes enum values as integers).
+        MapGuide
     }
 
     public enum PrototypeActionMethod
@@ -145,10 +147,11 @@ namespace CamDetect.MultiRoomPrototype
                     .Sum(_ => RepetitionsPerArea));
 
         public bool HasDependentSetupData =>
-            Areas.Select((area, index) => new { area, index }).Any(item =>
-                item.area.Name != $"space{item.index + 1}" ||
-                item.area.IsRegistered || !string.IsNullOrEmpty(item.area.TagId) ||
-                item.area.IsTransit || item.area.IsRoi || item.area.Group != 0) ||
+            // Redesign v2: names are typed on the space count screen and survive count changes,
+            // so a custom name is no longer dependent setup data.
+            Areas.Any(area =>
+                area.IsRegistered || !string.IsNullOrEmpty(area.TagId) ||
+                area.IsTransit || area.IsRoi || area.Group != 0) ||
             Connections.Any(connection => connection.IsConnected) ||
             SessionStarted || ActionActive || TransitCheckStarted ||
             CompletedActionCount > 0 || MistakeCount > 0;
@@ -205,6 +208,42 @@ namespace CamDetect.MultiRoomPrototype
             nextSpaceOrdinal = count + 1;
             RebuildConnectionChoices();
             ResetDependentProgress();
+        }
+
+        /// <summary>
+        /// Redesign v2: copies names typed on the space count screen onto the spaces in order.
+        /// Blank entries keep the current name. Never changes the space count or any other setup data.
+        /// </summary>
+        public void ApplySpaceNames(IReadOnlyList<string> names)
+        {
+            if (names == null)
+                return;
+            for (int index = 0; index < Areas.Count && index < names.Count; index++)
+            {
+                string name = names[index]?.Trim();
+                if (!string.IsNullOrEmpty(name))
+                    Areas[index].Name = name;
+            }
+        }
+
+        public static bool IsDefaultSpaceName(string name, int ordinal)
+        {
+            return name == $"space{ordinal}";
+        }
+
+        /// <summary>Redesign v2: links are two-way and only set "connected through a door or open space".</summary>
+        public bool AreLinked(string firstId, string secondId)
+        {
+            PrototypeConnection connection = Connections.FirstOrDefault(item => item.Connects(firstId, secondId));
+            return connection != null && connection.DoorOrOpenBoundary;
+        }
+
+        public void SetLinked(string firstId, string secondId, bool linked)
+        {
+            PrototypeConnection connection = Connections.FirstOrDefault(item => item.Connects(firstId, secondId));
+            if (connection == null)
+                return;
+            connection.DoorOrOpenBoundary = linked;
         }
 
         public void ResetRegistration()

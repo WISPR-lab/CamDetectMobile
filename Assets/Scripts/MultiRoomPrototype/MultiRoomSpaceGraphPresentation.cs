@@ -64,7 +64,17 @@ namespace CamDetect.MultiRoomPrototype
             bool review = state.Screen == PrototypeScreen.Connections && state.GraphReviewVisible;
             bool preview = !live && (state.Screen == PrototypeScreen.Groups || state.Screen == PrototypeScreen.Readiness) &&
                 (coordinator.CaptureSession == null || coordinator.CaptureSession.Phase == CapturePhase.Idle || coordinator.CaptureSession.Phase == CapturePhase.Failed);
-            bool shown = coordinator.IsNfcAnalyzedStudy && (review || preview || live &&
+            // Redesign v2: before the session, Rounds and Ready to start use their own maps; the graph is only shown live.
+            if (coordinator.IsNfcAnalyzedStudy && preview)
+            {
+                RefreshGraphPlan();
+                if (graphSetupLimitation != null)
+                {
+                    SetText(state.Screen, "body", graphSetupLimitation);
+                    if (state.Screen == PrototypeScreen.Readiness) Primary("Review study setup", () => Navigate(PrototypeScreen.Connections));
+                }
+            }
+            bool shown = coordinator.IsNfcAnalyzedStudy && (review || live &&
                 (state.Screen == PrototypeScreen.Readiness || state.Screen == PrototypeScreen.ActionReady || state.Screen == PrototypeScreen.ActionActive));
             Graph.gameObject.SetActive(shown);
             if (!shown) { graphPlacement = null; return; }

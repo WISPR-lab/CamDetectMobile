@@ -205,7 +205,10 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(TouchScreenKeyboardType.NumberPad, count.Element("countInput").Input.keyboardType);
             Assert.IsNotNull(count.Element("minus").Button);
             Assert.IsNotNull(count.Element("plus").Button);
-            Assert.IsNotNull(count.Element("preview").Target);
+            for (int index = 1; index <= controller.MaxSpaceCount; index++)
+                Assert.IsNotNull(count.Element($"spaceName{index}").Input, $"spaceName{index}");
+            Assert.IsNotNull(count.Element($"spaceName{controller.MaxSpaceCount}").Target.GetComponent<MultiRoomV2TextField>());
+            Assert.IsFalse(count.TryElement("preview", out _), "The generated-name preview was replaced by name fields.");
 
             Assert.IsNotNull(controller.DynamicSpaceRowPrefab);
             Assert.IsNotNull(roi.Element("spaceList").Target);
@@ -213,8 +216,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 Assert.IsFalse(roi.TryElement(removedId, out _), removedId);
 
             Assert.IsNotNull(registration.Element("spaceInput").Input);
-            Assert.IsNotNull(registration.Element("regularRole").Button);
-            Assert.IsNotNull(registration.Element("transitRole").Button);
+            Assert.IsFalse(registration.TryElement("regularRole", out _), "The pass-through role toggle was removed.");
+            Assert.IsFalse(registration.TryElement("transitRole", out _));
+            Assert.IsNotNull(registration.Element("tagTip").Button);
             Assert.IsFalse(registration.TryElement("register", out _));
             Assert.AreEqual(0, registration.GetComponentsInChildren<Button>(true)
                 .Count(button => button.GetComponentInChildren<TMP_Text>(true)?.text.Contains("Register") == true));
@@ -245,10 +249,11 @@ namespace CamDetect.MultiRoomPrototype.Tests
             var expectedModes = new Dictionary<PrototypeScreen, MultiRoomScreenLayoutMode>
             {
                 { PrototypeScreen.Welcome, MultiRoomScreenLayoutMode.Hero },
-                { PrototypeScreen.Readiness, MultiRoomScreenLayoutMode.Hero },
+                { PrototypeScreen.Readiness, MultiRoomScreenLayoutMode.BalancedTask },
                 { PrototypeScreen.Complete, MultiRoomScreenLayoutMode.Hero },
                 { PrototypeScreen.Method, MultiRoomScreenLayoutMode.BalancedTask },
                 { PrototypeScreen.Connection, MultiRoomScreenLayoutMode.BalancedTask },
+                { PrototypeScreen.MapGuide, MultiRoomScreenLayoutMode.BalancedTask },
                 { PrototypeScreen.SpaceCount, MultiRoomScreenLayoutMode.BalancedTask },
                 { PrototypeScreen.Registration, MultiRoomScreenLayoutMode.BalancedTask },
                 { PrototypeScreen.Baseline, MultiRoomScreenLayoutMode.Live },

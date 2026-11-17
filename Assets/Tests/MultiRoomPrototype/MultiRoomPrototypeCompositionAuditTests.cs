@@ -39,11 +39,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         }
 
-        // Redesign v2 (docs/design/redesign-v2): Welcome, Method and SpaceCount no longer stretch
-        // content to fill the screen; they follow the approved top-stacked mockups. The fill-ratio
-        // contract below therefore applies only to screens still on the Version A layout.
-        [TestCase(PrototypeScreen.Registration, 1080, 2160, 0.74f, 0.14f)]
-        [TestCase(PrototypeScreen.Registration, 1080, 2400, 0.74f, 0.14f)]
+        // Redesign v2 (docs/design/redesign-v2): every setup screen, Registration included, now follows the
+        // approved top-stacked mockups instead of stretching to fill the screen, so no screen is held to this
+        // fill-ratio contract any more. The check is kept (without test cases) for any future Version A screen.
         public void TargetScreenMeetsCompositionContract(
             PrototypeScreen screen,
             int width,
@@ -118,7 +116,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         [TestCase(PrototypeScreen.Welcome, 0)]
         [TestCase(PrototypeScreen.Method, 3)]
         [TestCase(PrototypeScreen.SpaceCount, 3)]
-        [TestCase(PrototypeScreen.Registration, 3)]
+        [TestCase(PrototypeScreen.Registration, 2)]
         public void CompactRequiredControlsRemainReachable(
             PrototypeScreen screen,
             int minimumBodySelectables)
@@ -287,7 +285,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
                     minimumHeight = 88f;
                     break;
                 case PrototypeScreen.Registration:
-                    ids = new[] { "regularRole", "transitRole" };
+                    // Redesign v2: the role toggle is gone; the tag tip is the body control.
+                    ids = new[] { "tagTip" };
                     minimumHeight = 80f;
                     break;
                 default:

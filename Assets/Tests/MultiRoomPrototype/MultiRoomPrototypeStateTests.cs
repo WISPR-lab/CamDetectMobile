@@ -7,6 +7,50 @@ namespace CamDetect.MultiRoomPrototype.Tests
     public sealed class MultiRoomPrototypeStateTests
     {
         [Test]
+        public void CustomNamesAreNotDependentSetupData()
+        {
+            var state = new MultiRoomPrototypeState();
+            state.ConfigureSpaces(3);
+            state.ApplySpaceNames(new[] { "Bedroom", "Hallway", "Kitchen" });
+            CollectionAssert.AreEqual(new[] { "Bedroom", "Hallway", "Kitchen" }, state.Areas.Select(area => area.Name));
+            Assert.IsFalse(state.HasDependentSetupData, "Names typed on the count screen must not trigger the reset warning.");
+        }
+
+        [Test]
+        public void ApplySpaceNamesSkipsBlanksAndNeverChangesCountOrSetup()
+        {
+            var state = new MultiRoomPrototypeState();
+            state.ConfigureSpaces(3);
+            state.Areas[1].IsRegistered = true;
+            state.Areas[1].TagId = "tag";
+            state.SetLinked("space_01", "space_02", true);
+            state.ApplySpaceNames(new[] { "Bedroom", " ", "Kitchen", "Extra" });
+            CollectionAssert.AreEqual(new[] { "Bedroom", "space2", "Kitchen" }, state.Areas.Select(area => area.Name));
+            Assert.AreEqual(3, state.Areas.Count);
+            Assert.IsTrue(state.Areas[1].IsRegistered);
+            Assert.IsTrue(state.AreLinked("space_01", "space_02"));
+        }
+
+        [Test]
+        public void LinksAreTwoWayAndOnlySetDoorOrOpenBoundary()
+        {
+            var state = new MultiRoomPrototypeState();
+            state.ConfigureSpaces(3);
+            state.SetLinked("space_02", "space_01", true);
+            Assert.IsTrue(state.AreLinked("space_01", "space_02"));
+            Assert.IsTrue(state.AreLinked("space_02", "space_01"));
+            Assert.IsFalse(state.AreLinked("space_01", "space_03"), "Unpicked pairs are not connected.");
+            Assert.IsFalse(state.AreLinked("space_02", "space_03"));
+            PrototypeConnection link = state.Connections.Single(connection => connection.Connects("space_01", "space_02"));
+            Assert.IsTrue(link.DoorOrOpenBoundary);
+            Assert.IsFalse(link.RequiredPassThrough);
+            Assert.IsFalse(link.VisibleFromEachOther);
+            Assert.AreEqual(2, state.Connections.Count(connection => !connection.IsConnected));
+            state.SetLinked("space_01", "space_02", false);
+            Assert.IsTrue(state.Connections.All(connection => !connection.IsConnected));
+        }
+
+        [Test]
         public void FreshExperimentClearsOldRunCountersWithoutChangingReviewedLayoutOrRegistration()
         {
             var state = new MultiRoomPrototypeState(); state.ConfigureSpaces(2);
