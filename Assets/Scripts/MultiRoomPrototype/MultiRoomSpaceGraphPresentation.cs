@@ -74,6 +74,8 @@ namespace CamDetect.MultiRoomPrototype
                     if (state.Screen == PrototypeScreen.Readiness) Primary("Review study setup", () => Navigate(PrototypeScreen.Connections));
                 }
             }
+            // The live graph keeps its existing behaviour (tests rely on its focus during actions); on the
+            // waiting screen it now sits below the redesigned waiting content.
             bool shown = coordinator.IsNfcAnalyzedStudy && (review || live &&
                 (state.Screen == PrototypeScreen.Readiness || state.Screen == PrototypeScreen.ActionReady || state.Screen == PrototypeScreen.ActionActive));
             Graph.gameObject.SetActive(shown);
@@ -83,7 +85,8 @@ namespace CamDetect.MultiRoomPrototype
             if (graphPlacement != state.Screen)
             {
                 Graph.transform.SetSiblingIndex(state.Screen == PrototypeScreen.Readiness ? 1 : 3);
-                Graph.SetExpanded(review || preview || state.Screen == PrototypeScreen.Readiness); graphPlacement = state.Screen;
+                Graph.SetExpanded(review || preview || state.Screen == PrototypeScreen.Readiness);
+                graphPlacement = state.Screen;
             }
             AdaptiveStudyRound round = null;
             if (preview) { RefreshGraphPlan(); round = graphRounds.ElementAtOrDefault(graphPreviewPosition); }

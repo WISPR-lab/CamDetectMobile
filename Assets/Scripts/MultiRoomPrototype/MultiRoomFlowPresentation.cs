@@ -116,6 +116,8 @@ namespace CamDetect.MultiRoomPrototype
             Wire(PrototypeScreen.RoiSelection, "fixConnections", OpenFixSheet);
             Wire(PrototypeScreen.RoiSelection, "fixClose", DiscardFixSheet);
             Wire(PrototypeScreen.RoiSelection, "fixUpdate", CloseFixSheet);
+            Wire(PrototypeScreen.Readiness, "sessionDetails", OpenSessionSheet);
+            Wire(PrototypeScreen.Readiness, "sessionClose", CloseSessionSheet);
             Wire(PrototypeScreen.Groups, "prevRound", () => ChangeRoundPreview(-1));
             Wire(PrototypeScreen.Groups, "nextRound", () => ChangeRoundPreview(1));
             Wire(PrototypeScreen.AreaReview, "addArea", AddAnotherArea);
@@ -234,6 +236,7 @@ namespace CamDetect.MultiRoomPrototype
             if (coordinator.IsNfcAnalyzedStudy) BindAnalyzedStudyView();
             BindSpaceGraph();
             BindFixSheet();
+            BindSessionSheet();
 
             Canvas.ForceUpdateCanvases();
             foreach (MultiRoomPrototypeScreenView view in screens)
@@ -1144,12 +1147,18 @@ namespace CamDetect.MultiRoomPrototype
         private void BindReadiness()
         {
             const PrototypeScreen screen = PrototypeScreen.Readiness;
-            // Live, recovering, failed or interrupted sessions reuse this screen for status text, so show that card instead.
-            bool waiting = coordinator.ShowingInterruptedExperiment ||
-                           (coordinator.CaptureSession != null && coordinator.CaptureSession.Phase != CapturePhase.Idle);
-            SetTarget(screen, "readyIcon", !waiting);
-            SetTarget(screen, "readySummary", !waiting);
+            // Three layouts share this screen: ready (also while capture starts, screen 12), the live waiting
+            // view (screens 13, 16, 17), and a status card for recovering, failed or interrupted sessions.
+            CapturePhase phase = coordinator.CaptureSession?.Phase ?? CapturePhase.Idle;
+            bool live = IsLiveWaiting;
+            bool waiting = !live && (coordinator.ShowingInterruptedExperiment ||
+                           (coordinator.CaptureSession != null && phase != CapturePhase.Idle && phase != CapturePhase.Failed &&
+                            !IsCaptureStarting(phase)));
+            SetTarget(screen, "readyIcon", !waiting && !live);
+            SetTarget(screen, "readySummary", !waiting && !live);
             SetTarget(screen, "liveDetail", waiting);
+            SetTarget(screen, "waitingView", live);
+            SetTarget(screen, "body", !live);
             if (TryElement(screen, "body", out MultiRoomPrototypeElementReference bodyElement) && bodyElement.Text != null)
                 bodyElement.Text.alignment = waiting ? TextAlignmentOptions.TopLeft : TextAlignmentOptions.Top;
             if (TryElement(screen, "title", out MultiRoomPrototypeElementReference titleElement) && titleElement.Text != null)
@@ -1304,6 +1313,7 @@ namespace CamDetect.MultiRoomPrototype
             footer.gameObject.SetActive(state.Screen != PrototypeScreen.WrongTag);
             footer.SecondaryButton.gameObject.SetActive(false);
             footer.PrimaryButton.gameObject.SetActive(true);
+            SetPrimaryBusy(false);
 
             switch (state.Screen)
             {

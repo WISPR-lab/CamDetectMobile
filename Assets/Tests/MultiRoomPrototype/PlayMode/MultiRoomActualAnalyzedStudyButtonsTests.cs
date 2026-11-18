@@ -202,7 +202,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsFalse(coordinator.CaptureSession.StudyTimingReady);
             Assert.IsFalse(coordinator.Nfc.ReaderEnabled);
             StringAssert.Contains("Checking timing\u2014please keep waiting.",
-                presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("body").Text.text);
+                presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("detail").Text.text);
             coordinator.NavigateTo(PrototypeScreen.ActionReady);
             Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
             Advance(6); yield return null;

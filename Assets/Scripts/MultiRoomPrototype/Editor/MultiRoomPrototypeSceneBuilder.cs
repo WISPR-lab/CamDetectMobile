@@ -686,6 +686,12 @@ namespace CamDetect.MultiRoomPrototype.Editor
             TMP_Text primaryLabel = primaryObject.GetComponentInChildren<TMP_Text>();
             UseV2Shape(primaryObject, 1.2f);
             StyleV2ButtonLabel(primaryLabel);
+            // Redesign v2 (screen 12): busy spinner shown while capture starts; the presenter places it beside the label.
+            GameObject spinner = CreateImage("Spinner", primaryObject.transform, V2Primary, false, false, LoadV2Icon("spinner"));
+            SetCenteredSize(spinner.GetComponent<RectTransform>(), 22f * V2, 22f * V2);
+            spinner.AddComponent<LayoutElement>().ignoreLayout = true;
+            spinner.AddComponent<MultiRoomSpinner>();
+            spinner.SetActive(false);
             ApplyV2Font(root);
 
             view = root.AddComponent<MultiRoomPrototypeFooterView>();
@@ -2453,13 +2459,273 @@ namespace CamDetect.MultiRoomPrototype.Editor
             AddV2Disclosure(summary.transform, elements, "readyDetails", "Study details", "", false);
             elements.Add(new MultiRoomPrototypeElementReference("readySummary", summary));
 
-            // Shown instead of the summary while a study session is running.
+            AddV2WaitingView(body, elements);
+            BuildSessionDetailsSheet(content.parent.parent.parent, elements);
+
+            // Status text for starting, recovering, failed or interrupted sessions.
             GameObject live = V2CardColumn("LiveDetailCard", body, V2Pad(16f, 16f, 14f, 14f), 0f);
             TMP_Text detail = V2Text("Detail", live.transform, "", 14f, Ink, 20f, TextAlignmentOptions.TopLeft);
             FitHeightToContent(detail.gameObject);
             elements.Add(new MultiRoomPrototypeElementReference("detail", detail.gameObject, detail));
             elements.Add(new MultiRoomPrototypeElementReference("liveDetail", live));
             live.SetActive(false);
+        }
+
+
+        // ---- Live study: waiting (handoff part 2, screens 13, 16, 17) ----
+        private static TMP_Text AddV2Pill(Transform parent, string name, string text, Color fill, Color textColor)
+        {
+            GameObject pill = CreateImage(name, parent, fill, true, false, v2CardSprite);
+            pill.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (16f * V2);
+            LayoutElement layout = pill.AddComponent<LayoutElement>();
+            SetFixedHeight(layout, 32f * V2);
+            ConfigureHorizontal(pill.AddComponent<HorizontalLayoutGroup>(), V2Pad(12f, 12f, 0f, 0f), 0f, TextAnchor.MiddleCenter);
+            TMP_Text label = V2Text("Label", pill.transform, text, 15f, textColor, 20f, TextAlignmentOptions.Center, true);
+            label.enableWordWrapping = false;
+            return label;
+        }
+
+        private static GameObject AddV2Dot(Transform parent, Color color)
+        {
+            GameObject slot = CreateUiObject("Dot", parent, typeof(LayoutElement));
+            SetFixedSize(slot.GetComponent<LayoutElement>(), 12f * V2, 12f * V2);
+            GameObject dot = CreateImage("Fill", slot.transform, color, true, false, v2CardSprite);
+            dot.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (5f * V2);
+            SetCenteredSize(dot.GetComponent<RectTransform>(), 10f * V2, 10f * V2);
+            return slot;
+        }
+
+        private static void AddV2WaitingView(Transform body, List<MultiRoomPrototypeElementReference> elements)
+        {
+            GameObject view = V2Column("WaitingView", body, 14f, TextAnchor.UpperCenter);
+
+            GameObject banner = CreateV2Card("RoundBanner", view.transform, 0f, V2Primary, true, out Image bannerSurface);
+            bannerSurface.pixelsPerUnitMultiplier = 46f / (16f * V2);
+            FitHeightToContent(banner);
+            ConfigureHorizontal(banner.AddComponent<HorizontalLayoutGroup>(), V2Pad(18f, 18f, 14f, 14f), 14f * V2, TextAnchor.MiddleLeft);
+            AddV2IconSlot("Icon", banner.transform, "refresh", Color.white, 22f);
+            GameObject bannerCopy = V2Column("Copy", banner.transform, 2f, TextAnchor.UpperLeft);
+            TMP_Text bannerTitle = V2Text("Title", bannerCopy.transform, "New round: Round 2 of 2", 17f, Color.white, 22f,
+                TextAlignmentOptions.TopLeft, true);
+            TMP_Text bannerLine = V2Text("Line", bannerCopy.transform, "Now testing the Study. Your waiting spot changed.", 14f,
+                Hex("E6E2FF"), 19f, TextAlignmentOptions.TopLeft);
+            FitHeightToContent(bannerLine.gameObject);
+            elements.Add(new MultiRoomPrototypeElementReference("roundBanner", banner, bannerTitle));
+            elements.Add(new MultiRoomPrototypeElementReference("roundBannerLine", bannerLine.gameObject, bannerLine));
+            banner.SetActive(false);
+
+            TMP_Text room = V2Text("WaitSubtitle", view.transform, "Wait in the Living room.", 16f, V2Secondary, 22f,
+                TextAlignmentOptions.Top);
+            elements.Add(new MultiRoomPrototypeElementReference("waitSubtitle", room.gameObject, room));
+
+            GameObject timerRow = V2Row("TimerRow", view.transform, 168f, 0f, TextAnchor.MiddleCenter);
+            GameObject timer = CreateUiObject("Timer", timerRow.transform, typeof(LayoutElement));
+            SetFixedSize(timer.GetComponent<LayoutElement>(), 168f * V2, 168f * V2);
+            Sprite ringSprite = LoadV2Sprite(V2IllustrationFolder + "/timer-ring.png");
+            GameObject face = CreateImage("Face", timer.transform, Card, true, false, v2CardSprite);
+            face.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (80f * V2);
+            SetCenteredSize(face.GetComponent<RectTransform>(), 160f * V2, 160f * V2);
+            GameObject track = CreateImage("Track", timer.transform, Border, false, false, ringSprite);
+            Stretch(track.GetComponent<RectTransform>());
+            GameObject progress = CreateImage("Progress", timer.transform, V2Primary, false, false, ringSprite);
+            Stretch(progress.GetComponent<RectTransform>());
+            Image progressImage = progress.GetComponent<Image>();
+            progressImage.type = Image.Type.Filled;
+            progressImage.fillMethod = Image.FillMethod.Radial360;
+            progressImage.fillOrigin = (int)Image.Origin360.Top;
+            progressImage.fillClockwise = true;
+            progressImage.fillAmount = 0.85f;
+            GameObject timerText = CreateUiObject("Text", timer.transform, typeof(VerticalLayoutGroup));
+            Stretch(timerText.GetComponent<RectTransform>());
+            ConfigureVertical(timerText.GetComponent<VerticalLayoutGroup>(), new RectOffset(), 0f, TextAnchor.MiddleCenter);
+            TMP_Text timerLabel = V2Text("Label", timerText.transform, "Phase 1 · next action in", 13f, V2Muted, 18f,
+                TextAlignmentOptions.Center, true);
+            TMP_Text clock = V2Text("Clock", timerText.transform, "05:00", 48f, Ink, 58f, TextAlignmentOptions.Center, true);
+            clock.enableWordWrapping = false;
+            elements.Add(new MultiRoomPrototypeElementReference("waitTimerLabel", timerLabel.gameObject, timerLabel));
+            elements.Add(new MultiRoomPrototypeElementReference("waitClock", clock.gameObject, clock, image: progressImage));
+
+            TMP_Text line = V2Text("WaitLine", view.transform, "When the timer ends, the app will tell you what to do next.",
+                15f, V2Muted, 21f, TextAlignmentOptions.Top);
+            FitHeightToContent(line.gameObject);
+            elements.Add(new MultiRoomPrototypeElementReference("waitLine", line.gameObject, line));
+
+            GameObject rows = V2CardColumn("WaitRows", view.transform, V2Pad(16f, 16f, 2f, 2f), 0f);
+            foreach ((string id, string label, Color dot, Color fill, Color text, bool first) in new[]
+                     {
+                         ("waitRoom", "Wait here", Hex("39B996"), V2GreenSoft, Hex("17794B"), true),
+                         ("waitTarget", "Next target", V2Primary, PrimarySoft, V2Accent, false),
+                         ("waitAnalysis", "Analysis", Color.clear, Hex("ECEEF4"), V2Secondary, false)
+                     })
+            {
+                GameObject row = V2Row(label.Replace(" ", "") + "Row", rows.transform, 54f, 12f, TextAnchor.MiddleLeft);
+                if (!first)
+                    AddV2RowDivider(row.transform);
+                if (dot.a > 0f)
+                    AddV2Dot(row.transform, dot);
+                TMP_Text name = V2Text("Label", row.transform, label, 16f, Ink, 21f, TextAlignmentOptions.MidlineLeft);
+                name.GetComponent<LayoutElement>().flexibleWidth = 1f;
+                name.enableWordWrapping = false;
+                elements.Add(new MultiRoomPrototypeElementReference(id, row, AddV2Pill(row.transform, "Pill", "-", fill, text)));
+            }
+
+            GameObject mapCard = V2CardColumn("MiniMapCard", view.transform, V2Pad(16f, 16f, 14f, 14f), 10f);
+            GameObject mapHeader = V2Row("Header", mapCard.transform, 20f, 8f, TextAnchor.MiddleLeft);
+            TMP_Text roundLabel = V2Text("Round", mapHeader.transform, "Round 1 of 2", 16f, Ink, 20f, TextAlignmentOptions.MidlineLeft, true);
+            roundLabel.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            roundLabel.enableWordWrapping = false;
+            V2Text("Hint", mapHeader.transform, "Drag or zoom in full view", 13f, V2Muted, 18f, TextAlignmentOptions.MidlineRight)
+                .enableWordWrapping = false;
+            elements.Add(new MultiRoomPrototypeElementReference("waitRound", roundLabel.gameObject, roundLabel));
+            GameObject mini = CreateImage("MiniMap", mapCard.transform, V2MapBackground, true, false, v2CardSprite);
+            mini.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (12f * V2);
+            SetFixedHeight(mini.AddComponent<LayoutElement>(), 72f * V2);
+            ConfigureHorizontal(mini.AddComponent<HorizontalLayoutGroup>(), V2Pad(20f, 20f, 14f, 14f), 0f, TextAnchor.MiddleCenter);
+            foreach ((string id, string name, string caption, Color border, Color fill, Color text) in new[]
+                     {
+                         ("miniTarget", "Kitchen", "Next target", Hex("B9B0F5"), PrimarySoft, V2Accent),
+                         ("miniRoom", "Living room", "Wait here", V2GreenLine, V2GreenSoft, Hex("17794B"))
+                     })
+            {
+                if (id == "miniRoom")
+                {
+                    GameObject link = CreateImage("Link", mini.transform, Hex("4A4E63"), false, false);
+                    LayoutElement linkLayout = link.AddComponent<LayoutElement>();
+                    SetFixedHeight(linkLayout, 2f * V2);
+                    linkLayout.flexibleWidth = 1f;
+                    linkLayout.minWidth = 20f * V2;
+                    elements.Add(new MultiRoomPrototypeElementReference("miniLink", link));
+                }
+                GameObject node = CreateV2BorderedCard(id + "Node", mini.transform, 44f * V2, border, fill, false, out Image nodeFill);
+                SetFixedSize(node.GetComponent<LayoutElement>(), 104f * V2, 44f * V2);
+                node.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (12f * V2);
+                nodeFill.pixelsPerUnitMultiplier = 46f / (12f * V2 - 3f);
+                ConfigureVertical(node.AddComponent<VerticalLayoutGroup>(), V2Pad(6f, 6f, 4f, 4f), 0f, TextAnchor.MiddleCenter);
+                TMP_Text nodeName = V2Text("Name", node.transform, name, 14f, text, 18f, TextAlignmentOptions.Center, true);
+                nodeName.enableWordWrapping = false;
+                nodeName.overflowMode = TextOverflowModes.Ellipsis;
+                V2Text("Caption", node.transform, caption, 11f, text, 14f, TextAlignmentOptions.Center);
+                elements.Add(new MultiRoomPrototypeElementReference(id, node, nodeName));
+            }
+
+            GameObject details = CreateV2BorderedCard("SessionDetailsButton", view.transform, 48f * V2, Border, Background, true, out Image detailsFill);
+            details.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (14f * V2);
+            detailsFill.pixelsPerUnitMultiplier = 46f / (14f * V2 - 3f);
+            Button detailsButton = details.AddComponent<Button>();
+            detailsButton.targetGraphic = details.GetComponent<Image>();
+            detailsButton.transition = Selectable.Transition.None;
+            ConfigureHorizontal(details.AddComponent<HorizontalLayoutGroup>(), V2Pad(16f, 16f, 0f, 0f), 12f * V2, TextAnchor.MiddleLeft);
+            TMP_Text detailsLabel = V2Text("Label", details.transform, "Session details", 15f, V2Muted, 20f, TextAlignmentOptions.MidlineLeft);
+            detailsLabel.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            AddV2IconSlot("Chevron", details.transform, "chevron", V2Muted, 14f);
+            elements.Add(ReferenceForButton("sessionDetails", details));
+
+            elements.Add(new MultiRoomPrototypeElementReference("waitingView", view));
+            view.SetActive(false);
+        }
+
+        // ---- Live study: Session details sheet (handoff part 2, screen 14) ----
+        private static void BuildSessionDetailsSheet(Transform screenRoot, List<MultiRoomPrototypeElementReference> elements)
+        {
+            GameObject sheet = CreateImage("SessionDetailsSheet", screenRoot, new Color(0.09f, 0.10f, 0.17f, 0.45f), false, true);
+            Stretch(sheet.GetComponent<RectTransform>());
+            sheet.AddComponent<LayoutElement>().ignoreLayout = true;
+            GameObject panel = CreateImage("Panel", sheet.transform, Card, true, true, v2CardSprite);
+            panel.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (24f * V2);
+            RectTransform panelRect = panel.GetComponent<RectTransform>();
+            panelRect.anchorMin = new Vector2(0f, 0f);
+            panelRect.anchorMax = new Vector2(1f, 0.68f);
+            panelRect.pivot = new Vector2(0.5f, 0f);
+            panelRect.offsetMin = new Vector2(0f, -80f);
+            panelRect.offsetMax = Vector2.zero;
+            ConfigureVertical(panel.AddComponent<VerticalLayoutGroup>(), V2Pad(20f, 20f, 10f, 16f + 80f / V2), 10f * V2,
+                TextAnchor.UpperLeft);
+            GameObject handleRow = V2Row("HandleRow", panel.transform, 5f, 0f, TextAnchor.MiddleCenter);
+            GameObject handle = CreateImage("Handle", handleRow.transform, Hex("C9CDD9"), true, false, v2CardSprite);
+            handle.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (2.5f * V2);
+            SetFixedSize(handle.AddComponent<LayoutElement>(), 40f * V2, 5f * V2);
+            GameObject header = V2Row("SheetHeader", panel.transform, 48f, 12f, TextAnchor.MiddleLeft);
+            TMP_Text title = V2Text("Title", header.transform, "Session details", 22f, Ink, 28f, TextAlignmentOptions.MidlineLeft, true);
+            title.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            GameObject close = CreateButton("CloseSessionDetails", header.transform, "", Border, Ink, 44f * V2, 44f * V2);
+            StyleV2CircleButton(close, "close", Ink, Card);
+            elements.Add(ReferenceForButton("sessionClose", close));
+
+            GameObject scrollObject = CreateUiObject("SheetScroll", panel.transform, typeof(ScrollRect), typeof(LayoutElement));
+            LayoutElement scrollLayout = scrollObject.GetComponent<LayoutElement>();
+            scrollLayout.minHeight = 100f;
+            scrollLayout.flexibleHeight = 1f;
+            GameObject viewport = CreateImage("Viewport", scrollObject.transform, Color.clear, false, true);
+            viewport.AddComponent<RectMask2D>();
+            Stretch(viewport.GetComponent<RectTransform>());
+            GameObject list = CreateUiObject("Content", viewport.transform, typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            RectTransform listRect = list.GetComponent<RectTransform>();
+            listRect.anchorMin = new Vector2(0f, 1f);
+            listRect.anchorMax = new Vector2(1f, 1f);
+            listRect.pivot = new Vector2(0.5f, 1f);
+            listRect.sizeDelta = Vector2.zero;
+            ConfigureVertical(list.GetComponent<VerticalLayoutGroup>(), new RectOffset(0, 0, 0, 8), 0f, TextAnchor.UpperLeft);
+            list.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            ScrollRect scroll = scrollObject.GetComponent<ScrollRect>();
+            scroll.viewport = viewport.GetComponent<RectTransform>();
+            scroll.content = listRect;
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 34f;
+
+            void Section(string label)
+            {
+                TMP_Text heading = V2Text(label.Replace(" ", "") + "Heading", list.transform, label, 13f, V2Muted, 34f,
+                    TextAlignmentOptions.BottomLeft, true);
+                heading.characterSpacing = 8f;
+                heading.margin = new Vector4(0f, 0f, 0f, 6f * V2);
+            }
+            void Row(string id, string label, bool pill, bool divider)
+            {
+                GameObject row = V2Row(id + "Row", list.transform, 38f, 12f, TextAnchor.MiddleLeft);
+                if (divider)
+                    AddV2RowDivider(row.transform);
+                TMP_Text name = V2Text("Label", row.transform, label, 15f, Ink, 20f, TextAlignmentOptions.MidlineLeft);
+                name.GetComponent<LayoutElement>().flexibleWidth = 1f;
+                name.enableWordWrapping = false;
+                name.overflowMode = TextOverflowModes.Ellipsis;
+                TMP_Text value = pill
+                    ? AddV2Pill(row.transform, "Value", "-", Hex("ECEEF4"), V2Secondary)
+                    : V2Text("Value", row.transform, "-", 15f, Ink, 20f, TextAlignmentOptions.MidlineRight, true);
+                if (pill)
+                {
+                    value.fontSize = 13f * V2;
+                    value.GetComponent<ResponsiveTypography>().Configure(13f * V2);
+                    value.transform.parent.GetComponent<LayoutElement>().minHeight = 26f * V2;
+                    value.transform.parent.GetComponent<LayoutElement>().preferredHeight = 26f * V2;
+                }
+                value.enableWordWrapping = false;
+                elements.Add(new MultiRoomPrototypeElementReference(id, row, value, selectedCaption: name));
+            }
+
+            Section("THIS WAIT");
+            Row("sdRound", "Round", false, false);
+            Row("sdPhase", "Timing phase", false, true);
+            Row("sdRepetition", "Repetition", false, true);
+            Row("sdTarget", "Next target", false, true);
+            Section("ANALYSIS");
+            for (int index = 1; index <= V2MaxSpaceRows; index++)
+            {
+                Row($"sdSpace{index}", $"space{index}", true, index > 1);
+                elements.Single(element => element.Id == $"sdSpace{index}").Target.SetActive(false);
+            }
+            TMP_Text status = V2Text("Status", list.transform, "", 14f, V2Secondary, 20f, TextAlignmentOptions.TopLeft);
+            FitHeightToContent(status.gameObject);
+            status.margin = new Vector4(0f, 6f * V2, 0f, 0f);
+            elements.Add(new MultiRoomPrototypeElementReference("sdStatus", status.gameObject, status));
+            Section("NOTES");
+            TMP_Text notes = V2Text("Notes", list.transform, "", 14f, V2Muted, 20f, TextAlignmentOptions.TopLeft);
+            FitHeightToContent(notes.gameObject);
+            elements.Add(new MultiRoomPrototypeElementReference("sdNotes", notes.gameObject, notes));
+
+            elements.Add(new MultiRoomPrototypeElementReference("sessionSheet", sheet));
+            sheet.SetActive(false);
         }
 
         private static void StyleV2Notice(Transform notice)

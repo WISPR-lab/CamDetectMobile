@@ -36,9 +36,7 @@ namespace CamDetect.MultiRoomPrototype
                     (string.IsNullOrEmpty(capture.CheckpointPreparationStatus) ? "" : capture.CheckpointPreparationStatus + "\n") + classifiers;
                 if (state.Screen == PrototypeScreen.Readiness)
                 {
-                    string title = study.CurrentRound.RoundId > 1 && study.State == AdaptiveStudyState.Cooldown ?
-                        "Round changed: review the safe area" : "Wait in the safe area";
-                    SetText(state.Screen, "title", title);
+                    SetText(state.Screen, "title", "Wait in the safe area");
                     bool analysisFailed = coordinator.HasCurrentStudyAnalysisFailure;
                     double remaining = Math.Ceiling(study.RemainingSeconds);
                     string analysisState = capture.HasPendingStudyAnalysis ? "Analysis running" : coordinator.StudyAnalysisStatus;
@@ -50,15 +48,18 @@ namespace CamDetect.MultiRoomPrototype
                         analysisFailed ? "More evidence needed: analysis is unavailable for the affected target. Please stay in the safe area." :
                         study.AnalysisBlockReason != null ? "More evidence needed: " + study.AnalysisBlockReason + ". This does not resolve the round." :
                         "The next action opens automatically at its scheduled time. Analysis continues in the background.";
-                    SetAnalyzedStudyBody(MultiRoomSpaceGraphModel.WaitingHint + "\n" + timing +
+                    string statusText = MultiRoomSpaceGraphModel.WaitingHint + "\n" + timing +
                         (study.WaitingReason == "first_roi_clean_baseline" ? "The first action in this ROI requires a clean 90-second baseline.\n" : "") +
                         guidance + "\n\n" + analysisState + "\n" +
                         (string.IsNullOrEmpty(capture.CheckpointPreparationStatus) ? "" : capture.CheckpointPreparationStatus + "\n") +
                         (!capture.StudyTimingReady ? "Checking timing\u2014please keep waiting.\n" : "") +
                         coordinator.StudyResultsWaitingSummary +
-                        (string.IsNullOrEmpty(coordinator.StudyResultNextStep) ? "" : "\n" + coordinator.StudyResultNextStep));
-                    SetText(state.Screen, "detail", details);
-                    if (coordinator.StudyRetryRequired) Primary("Retry action after reported mistake", coordinator.RetryStudyAction);
+                        (string.IsNullOrEmpty(coordinator.StudyResultNextStep) ? "" : "\n" + coordinator.StudyResultNextStep);
+                    // Redesign v2 (part 2): the full status text stays in "detail" (kept for diagnostics and tests);
+                    // participants see the waiting view and the Session details sheet.
+                    SetText(state.Screen, "detail", statusText + "\n\n" + details);
+                    BindWaitingView(study, capture, statusText, classifiers);
+                    if (coordinator.StudyRetryRequired) Primary("Retry action", coordinator.RetryStudyAction);
                     else Primary("View space graph", ShowSpaceGraph);
                     Secondary("Stop study safely", StopSessionEarly, true);
                 }

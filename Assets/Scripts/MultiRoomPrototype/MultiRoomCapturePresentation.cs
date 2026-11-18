@@ -34,7 +34,17 @@ namespace CamDetect.MultiRoomPrototype
                 Primary("Storing checkpoint", () => { }, false);
             if (state.Screen == PrototypeScreen.ActionReady || state.Screen == PrototypeScreen.ActionActive)
                 SetText(state.Screen, "actionStatus", capture?.Syncing == true ? "Capture active · Syncing action data" : "Capture active. After leaving, tap the same tag again.");
-            if (state.Screen == PrototypeScreen.Readiness)
+            if (state.Screen == PrototypeScreen.Readiness && IsCaptureStarting(phase) && !coordinator.ShowingInterruptedExperiment &&
+                capture?.CheckpointPending != true && string.IsNullOrEmpty(coordinator.ConfigurationError))
+            {
+                // Redesign v2 (screen 12): Ready to start stays as is; the button shows the capture status with a spinner.
+                string starting = phase == CapturePhase.CreatingSession ? "Creating session" :
+                    phase == CapturePhase.StartingCapture ? "Starting capture" : "Checking session readiness";
+                footer.SecondaryButton.gameObject.SetActive(false);
+                Primary(starting, () => { }, false);
+                SetPrimaryBusy(true);
+            }
+            else if (state.Screen == PrototypeScreen.Readiness)
             {
                 bool recovering = phase == CapturePhase.Recovery;
                 bool emergency = capture?.CanStopSafely == true;

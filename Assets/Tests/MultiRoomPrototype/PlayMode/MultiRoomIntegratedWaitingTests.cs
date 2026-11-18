@@ -46,7 +46,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(300, study.RemainingSeconds, .01);
             Assert.AreEqual(0, Count("multiroom.session.checkpoint"), "The boundary does not bypass complete bins or snapshot grace.");
             StringAssert.Contains("Phase 2 \u2014 next action in 05:00",
-                presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("body").Text.text);
+                presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("detail").Text.text);
             if (arrivalDelay > 310)
             {
                 AdvanceTo(anchor + 310); yield return null;
@@ -69,7 +69,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             if (expectedRemaining > 0) Assert.IsTrue(graph.gameObject.activeInHierarchy && graph.Expanded);
             Assert.IsTrue(graph.Model.Nodes.Single(n => n.Id == "space_01").IsRoundTarget);
             Assert.IsTrue(graph.Model.Nodes.Where(n => n.Id != "space_01").All(n => n.IsSafeArea));
-            string pendingBody = waiting.Element("body").Text.text;
+            string pendingBody = waiting.Element("detail").Text.text;
             StringAssert.Contains(MultiRoomSpaceGraphModel.WaitingHint, pendingBody);
             StringAssert.Contains("Analysis running", pendingBody);
             StringAssert.DoesNotContain("Continue after analysis", pendingBody);
@@ -125,7 +125,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             {
                 Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
                 Assert.IsTrue(graph.Expanded);
-                StringAssert.Contains("Results updated", waiting.Element("body").Text.text);
+                StringAssert.Contains("Results updated", waiting.Element("detail").Text.text);
             }
             else Assert.AreEqual(PrototypeScreen.ActionReady, presenter.State.Screen);
 
