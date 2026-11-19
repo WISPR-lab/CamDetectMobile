@@ -96,7 +96,7 @@ namespace CamDetect.MultiRoomPrototype
             if (TryElement(screen, "waitClock", out MultiRoomPrototypeElementReference clock))
             {
                 if (clock.Text != null)
-                    clock.Text.text = ((int)remaining / 60).ToString("D2") + ":" + ((int)remaining % 60).ToString("D2");
+                    clock.Text.text = ((int)remaining / 60).ToString() + ":" + ((int)remaining % 60).ToString("D2");
                 if (clock.Image != null)
                     clock.Image.fillAmount = Mathf.Clamp01((float)(remaining / waitTotalSeconds));
             }

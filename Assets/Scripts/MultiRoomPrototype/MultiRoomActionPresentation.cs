@@ -216,7 +216,7 @@ namespace CamDetect.MultiRoomPrototype
                 {
                     int total = Mathf.CeilToInt(baselineTotal);
                     if (paused.Text != null)
-                        paused.Text.text = (total / 60).ToString("D2") + ":" + (total % 60).ToString("D2");
+                        paused.Text.text = (total / 60).ToString() + ":" + (total % 60).ToString("D2");
                     if (paused.Image != null)
                         paused.Image.fillAmount = 1f;
                 }
@@ -250,7 +250,7 @@ namespace CamDetect.MultiRoomPrototype
             if (TryElement(PrototypeScreen.Baseline, "baselineClock", out MultiRoomPrototypeElementReference clock))
             {
                 if (clock.Text != null)
-                    clock.Text.text = (seconds / 60).ToString("D2") + ":" + (seconds % 60).ToString("D2");
+                    clock.Text.text = (seconds / 60).ToString() + ":" + (seconds % 60).ToString("D2");
                 if (clock.Image != null)
                     clock.Image.fillAmount = Mathf.Clamp01(remaining / Mathf.Max(1f, baselineTotal));
             }

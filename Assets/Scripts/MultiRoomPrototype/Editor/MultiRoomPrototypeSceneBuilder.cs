@@ -1392,10 +1392,23 @@ namespace CamDetect.MultiRoomPrototype.Editor
         private static TMP_Text V2Text(string name, Transform parent, string value, float px, Color color,
             float heightPx, TextAlignmentOptions alignment, bool bold = false)
         {
+            px = V2Size(px);
             TMP_Text text = CreateText(name, parent, value, px * V2, color, heightPx * V2, alignment,
                 bold ? FontStyles.Bold : FontStyles.Normal);
             text.overflowMode = TextOverflowModes.Overflow;
             return text;
+        }
+
+        // One type scale for the redesign: 13 small labels, 15 secondary text, 17 body, 20 card titles,
+        // 26 screen titles and space names. The timer clock (44) and number displays are left as they are.
+        private static float V2Size(float px)
+        {
+            if (px >= 44f) return px;
+            if (px >= 24f) return 26f;
+            if (px >= 18f) return 20f;
+            if (px >= 16f) return 17f;
+            if (px >= 14f) return 15f;
+            return 13f;
         }
 
         private static RectOffset V2Pad(float left, float right, float top, float bottom)
@@ -1652,8 +1665,8 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 48f * V2, 0f);
             UseV2Shape(runTest, 46f / (12f * V2));
             TMP_Text runLabel = runTest.GetComponentInChildren<TMP_Text>();
-            runLabel.fontSize = 14f * V2;
-            runLabel.GetComponent<ResponsiveTypography>().Configure(14f * V2);
+            runLabel.fontSize = 15f * V2;
+            runLabel.GetComponent<ResponsiveTypography>().Configure(15f * V2);
             // Inner fill so the button can switch to a white, outlined look after a passed test.
             GameObject runFill = CreateImage("Fill", runTest.transform, PrimarySoft, true, false, v2CardSprite);
             runFill.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (12f * V2);
@@ -2036,7 +2049,7 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 name.overflowMode = TextOverflowModes.Ellipsis;
                 name.enableAutoSizing = true;
                 name.fontSizeMin = 10f * V2;
-                name.fontSizeMax = 14f * V2;
+                name.fontSizeMax = 15f * V2;
                 elements.Add(new MultiRoomPrototypeElementReference($"{prefix}Node{index}", node, name, button,
                     node.GetComponent<Image>(), fill, check, number));
                 nodes.Add(node.GetComponent<RectTransform>());
@@ -2531,7 +2544,7 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 TextAlignmentOptions.Top);
             elements.Add(new MultiRoomPrototypeElementReference("waitSubtitle", room.gameObject, room));
 
-            AddV2TimerRing(view.transform, "Phase 1 · next action in", "05:00", out TMP_Text timerLabel, out TMP_Text clock,
+            AddV2TimerRing(view.transform, "Phase 1 · next action in", "5:00", out TMP_Text timerLabel, out TMP_Text clock,
                 out Image progressImage);
             progressImage.fillAmount = 0.85f;
             elements.Add(new MultiRoomPrototypeElementReference("waitTimerLabel", timerLabel.gameObject, timerLabel));
@@ -2786,8 +2799,8 @@ namespace CamDetect.MultiRoomPrototype.Editor
             V2Text("TargetLabel", hero, "Target space", 15f, V2Accent, 20f, TextAlignmentOptions.Center, true);
             TMP_Text area = V2Text("TargetSpace", hero, "space1", 40f, Ink, 48f, TextAlignmentOptions.Center, true);
             area.enableAutoSizing = true;
-            area.fontSizeMin = 24f * V2;
-            area.fontSizeMax = 40f * V2;
+            area.fontSizeMin = 20f * V2;
+            area.fontSizeMax = 26f * V2;
             area.enableWordWrapping = false;
             elements.Add(new MultiRoomPrototypeElementReference("area", area.gameObject, area));
 
@@ -2925,8 +2938,8 @@ namespace CamDetect.MultiRoomPrototype.Editor
         {
             GameObject bar = V2Row("ActionTopBar", top, 36f, 8f, TextAnchor.MiddleLeft);
             TMP_Text round = AddV2Pill(bar.transform, "RoundPill", "Round 1 of 2", Hex("ECEEF4"), V2Secondary);
-            round.GetComponent<ResponsiveTypography>().Configure(14f * V2);
-            round.fontSize = 14f * V2;
+            round.GetComponent<ResponsiveTypography>().Configure(15f * V2);
+            round.fontSize = 15f * V2;
             elements.Add(new MultiRoomPrototypeElementReference("round", round.transform.parent.gameObject, round));
             AddV2Spacer(bar.transform, 0f);
             bar.transform.GetChild(bar.transform.childCount - 1).GetComponent<LayoutElement>().flexibleWidth = 1f;
@@ -2976,8 +2989,11 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 UnityEngine.Object.DestroyImmediate(text.GetComponent<ResponsiveTypography>());
                 text.enableWordWrapping = false;
             }
+            // The label sits above the centre where the circle is narrower than the ring, so inset it to the
+            // chord width there and let it shrink: "Phase 1 · next action in" must never touch the ring.
+            label.margin = new Vector4(16f * V2, 0f, 16f * V2, 0f);
             label.enableAutoSizing = true;
-            label.fontSizeMin = 9f * V2;
+            label.fontSizeMin = 8f * V2;
             label.fontSizeMax = 12f * V2;
 
             // Rounded ends on the progress arc, like the mockups (a radial fill alone gives square ends).
@@ -3011,7 +3027,7 @@ namespace CamDetect.MultiRoomPrototype.Editor
             elements.Add(new MultiRoomPrototypeElementReference("title", title.gameObject, title));
             TMP_Text room = V2Text("WaitSubtitle", hero, "Wait in the Living room.", 16f, V2Secondary, 22f, TextAlignmentOptions.Top);
             elements.Add(new MultiRoomPrototypeElementReference("waitSubtitle", room.gameObject, room));
-            AddV2TimerRing(hero, "Phase 1 · next action in", "05:00", out TMP_Text label, out TMP_Text clock, out Image ring);
+            AddV2TimerRing(hero, "Phase 1 · next action in", "5:00", out TMP_Text label, out TMP_Text clock, out Image ring);
             elements.Add(new MultiRoomPrototypeElementReference("baselineLabel", label.gameObject, label));
             elements.Add(new MultiRoomPrototypeElementReference("baselineClock", clock.gameObject, clock, image: ring));
             TMP_Text line = V2Text("Line", hero, "When the timer ends, the app will tell you what to do next.", 15f, V2Muted, 21f,
@@ -3152,8 +3168,8 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 name.enableWordWrapping = false;
                 name.overflowMode = TextOverflowModes.Ellipsis;
                 TMP_Text status = AddV2Pill(header.transform, "Status", "Nothing flagged", Hex("FFF1E6"), Hex("8A3B12"));
-                status.fontSize = 14f * V2;
-                status.GetComponent<ResponsiveTypography>().Configure(14f * V2);
+                status.fontSize = 15f * V2;
+                status.GetComponent<ResponsiveTypography>().Configure(15f * V2);
                 GameObject chevronSlot = AddV2IconSlot("Chevron", header.transform, "chevron", V2Secondary, 14f);
                 GameObject macs = CreateUiObject("Devices", row.transform, typeof(MultiRoomFlowLayoutGroup), typeof(LayoutElement));
                 MultiRoomFlowLayoutGroup flow = macs.GetComponent<MultiRoomFlowLayoutGroup>();
@@ -3163,8 +3179,8 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 for (int chip = 1; chip <= 6; chip++)
                 {
                     TMP_Text mac = AddV2Pill(macs.transform, $"Device{chip}", "••:00:00", Hex("FFF1E6"), Hex("8A3B12"));
-                    mac.fontSize = 14f * V2;
-                    mac.GetComponent<ResponsiveTypography>().Configure(14f * V2);
+                    mac.fontSize = 15f * V2;
+                    mac.GetComponent<ResponsiveTypography>().Configure(15f * V2);
                     elements.Add(new MultiRoomPrototypeElementReference($"resultMac{index}_{chip}", mac.transform.parent.gameObject, mac));
                     mac.transform.parent.gameObject.SetActive(false);
                 }
@@ -3874,7 +3890,8 @@ namespace CamDetect.MultiRoomPrototype.Editor
             layout.flexibleWidth = width <= 0f ? 1f : 0f;
             SetFixedHeight(layout, height);
 
-            TMP_Text text = CreateText("Label", root.transform, label, 23f, foreground, height, TextAlignmentOptions.Center, FontStyles.Bold);
+            // Redesign v2: button labels use the body size (17) like the rest of the screen, not the old 23 px.
+            TMP_Text text = CreateText("Label", root.transform, label, 17f * V2, foreground, height, TextAlignmentOptions.Center, FontStyles.Bold);
             Stretch(text.rectTransform);
             return root;
         }
