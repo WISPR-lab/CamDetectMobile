@@ -71,7 +71,7 @@ namespace CamDetect.MultiRoomPrototype
             coordinator.DeviceChanged += RefreshNfcView;
             ApplyResponsiveLayout(); BindCurrentScreen();
         }
-        public void TickLayout() { if (Screen.safeArea != lastSafeArea) ApplyResponsiveLayout(); }
+        public void TickLayout() { if (Screen.safeArea != lastSafeArea) ApplyResponsiveLayout(); TickBaselineClock(); }
         public void Dispose() { coordinator.PreflightChanged -= HandlePreflightChanged; coordinator.DeviceChanged -= RefreshNfcView; actions.Clear(); }
         public void Execute(MultiRoomUiIntent intent)
         {
@@ -111,6 +111,7 @@ namespace CamDetect.MultiRoomPrototype
             Wire(PrototypeScreen.Registration, "tagTip", () => ToggleDisclosure("tagTip"));
             Wire(PrototypeScreen.Groups, "groupDetails", () => ToggleDisclosure("groupDetails"));
             Wire(PrototypeScreen.Readiness, "readyDetails", () => ToggleDisclosure("readyDetails"));
+            Wire(PrototypeScreen.Readiness, "statusDetails", () => ToggleDisclosure("statusDetails"));
             Wire(PrototypeScreen.RoiSelection, "mapTab", () => SetRoiTab(false));
             Wire(PrototypeScreen.RoiSelection, "listTab", () => SetRoiTab(true));
             Wire(PrototypeScreen.RoiSelection, "fixConnections", OpenFixSheet);
@@ -118,6 +119,7 @@ namespace CamDetect.MultiRoomPrototype
             Wire(PrototypeScreen.RoiSelection, "fixUpdate", CloseFixSheet);
             Wire(PrototypeScreen.Readiness, "sessionDetails", OpenSessionSheet);
             Wire(PrototypeScreen.Readiness, "sessionClose", CloseSessionSheet);
+            Wire(PrototypeScreen.Complete, "completeDetails", () => ToggleDisclosure("completeDetails"));
             Wire(PrototypeScreen.Groups, "prevRound", () => ChangeRoundPreview(-1));
             Wire(PrototypeScreen.Groups, "nextRound", () => ChangeRoundPreview(1));
             Wire(PrototypeScreen.AreaReview, "addArea", AddAnotherArea);
@@ -130,8 +132,12 @@ namespace CamDetect.MultiRoomPrototype
                 Wire(PrototypeScreen.RoiSelection, $"fixChip{index + 1}", () => ToggleFixLink(index));
                 Wire(PrototypeScreen.RoiSelection, $"roiNode{index + 1}", () => ToggleRoiAt(index));
                 Wire(PrototypeScreen.RoiSelection, $"roiRow{index + 1}", () => ToggleRoiAt(index));
+                Wire(PrototypeScreen.Complete, $"resultRow{index + 1}", () => ToggleResultRow(index));
             }
             Wire(PrototypeScreen.RoiSelection, "wholeHome", ToggleWholeHome);
+            Wire(PrototypeScreen.ActionActive, "actionContinue", ContinueFromActionDone);
+            Wire(PrototypeScreen.ActionReady, "actionDetails", () => ToggleDisclosure("actionDetails"));
+            Wire(PrototypeScreen.ActionActive, "actionDetails", () => ToggleDisclosure("actionDetails"));
             Wire(PrototypeScreen.ActionReady, "reportMistake", ReportMistake);
             Wire(PrototypeScreen.ActionActive, "reportMistake", ReportMistake);
             Wire(PrototypeScreen.Baseline, "stopSession", StopSessionEarly);
@@ -214,6 +220,7 @@ namespace CamDetect.MultiRoomPrototype
             if (!resetScroll && screenLookup.TryGetValue(state.Screen, out MultiRoomPrototypeScreenView currentView))
                 preservedScrollPosition = currentView.ScrollRect.verticalNormalizedPosition;
 
+            TrackActionDoneOverlay();
             foreach (MultiRoomPrototypeScreenView view in screens)
                 view.gameObject.SetActive(view.Screen == state.Screen);
 
@@ -237,6 +244,8 @@ namespace CamDetect.MultiRoomPrototype
             BindSpaceGraph();
             BindFixSheet();
             BindSessionSheet();
+            BindReadinessStatus();
+            BindActionDoneOverlay();
 
             Canvas.ForceUpdateCanvases();
             foreach (MultiRoomPrototypeScreenView view in screens)
@@ -258,11 +267,14 @@ namespace CamDetect.MultiRoomPrototype
         {
             bool welcome = state.Screen == PrototypeScreen.Welcome;
             bool live = IsLiveScreen(state.Screen);
-            header.gameObject.SetActive(!welcome);
+            // Redesign v2 (screen 15): the action screens carry their own round / action bar.
+            bool actionScreen = state.Screen == PrototypeScreen.ActionReady || state.Screen == PrototypeScreen.ActionActive ||
+                                state.Screen == PrototypeScreen.Baseline || state.Screen == PrototypeScreen.Complete;
+            header.gameObject.SetActive(!welcome && !actionScreen);
             if (!welcome)
                 header.SetWelcomeMode(false);
             if (responsiveLayout != null)
-                responsiveLayout.SetHeaderSuppressed(welcome);
+                responsiveLayout.SetHeaderSuppressed(welcome || actionScreen);
             header.BackButton.gameObject.SetActive(!welcome && !live);
             // Recovery temporarily disables Back. Restore it for a fresh archived session.
             header.BackButton.interactable = true;
@@ -833,8 +845,17 @@ namespace CamDetect.MultiRoomPrototype
             BindCurrentScreen();
         }
 
+        // Every space must connect to at least one other before setup continues (a one-space home is exempt).
+        private bool EverySpaceConnected()
+        {
+            return state.Areas.Count < 2 || state.Areas.All(space =>
+                state.Areas.Any(other => other != space && state.AreLinked(space.Id, other.Id)));
+        }
+
         private void ContinueFromConnections()
         {
+            if (!EverySpaceConnected())
+                return;
             state.RegistrationIndex = 0;
             Navigate(PrototypeScreen.Registration);
         }
@@ -1020,6 +1041,9 @@ namespace CamDetect.MultiRoomPrototype
                     sheet.Target.transform.SetParent(host, false);
                 sheet.Target.transform.SetAsLastSibling();
                 BindLinkList(PrototypeScreen.RoiSelection, "fix", ref openFixRow);
+                // Same rule as the connections screen: no space may be left without a connection.
+                if (TryElement(PrototypeScreen.RoiSelection, "fixUpdate", out MultiRoomPrototypeElementReference update) && update.Button != null)
+                    update.Button.interactable = EverySpaceConnected();
             }
             sheet.Target.SetActive(open);
         }
@@ -1158,6 +1182,8 @@ namespace CamDetect.MultiRoomPrototype
             SetTarget(screen, "readySummary", !waiting && !live);
             SetTarget(screen, "liveDetail", waiting);
             SetTarget(screen, "waitingView", live);
+            SetTarget(screen, "waitEyebrow", false);
+            SetTarget(screen, "statusDetails", false);
             SetTarget(screen, "body", !live);
             if (TryElement(screen, "body", out MultiRoomPrototypeElementReference bodyElement) && bodyElement.Text != null)
                 bodyElement.Text.alignment = waiting ? TextAlignmentOptions.TopLeft : TextAlignmentOptions.Top;
@@ -1197,10 +1223,13 @@ namespace CamDetect.MultiRoomPrototype
         {
             if (state.ActiveArea == null)
                 return;
-            SetText(screen, "area", state.ActiveArea.Name);
-            SetText(screen, "round", $"ROUND {state.CurrentRound} OF {Math.Max(1, state.RoundCount)}");
-            SetText(screen, "repetition", $"REPETITION {state.CurrentRepetition} OF {MultiRoomPrototypeState.RepetitionsPerArea}");
-            SetText(screen, "actionCount", $"ACTION {Math.Min(state.CompletedActionCount + 1, Math.Max(1, state.TotalActionCount))} OF {Math.Max(1, state.TotalActionCount)}");
+            if (screen == PrototypeScreen.ActionReady || screen == PrototypeScreen.ActionActive)
+                BindActionScreen(screen);
+            else
+                SetText(screen, "area", state.ActiveArea.Name);
+            if (screen == PrototypeScreen.Baseline)
+                BindBaselineWait();
+
             SetText(screen, "instruction", screen == PrototypeScreen.ActionActive
                 ? actionMethodService.FinishActionInstruction(state.ActiveArea.Name)
                 : actionMethodService.StartActionInstruction(state.ActiveArea.Name));
@@ -1290,9 +1319,10 @@ namespace CamDetect.MultiRoomPrototype
 
         private void BindComplete()
         {
-            SetText(PrototypeScreen.Complete, "title", sessionStoppedEarly
-                ? "The guided session was stopped"
-                : "Guided detection finished");
+            BindCompleteView(sessionStoppedEarly ? StatusKind.Stopped : StatusKind.Success,
+                sessionStoppedEarly ? "Study stopped" : "Study complete",
+                sessionStoppedEarly ? "Your data was saved.\nA stopped study is not a complete study." : "Thank you. Everything was saved.",
+                state.TargetCount, state.CompletedActionCount, state.RoundCount, false, false, "Study details");
             SetText(PrototypeScreen.Complete, "detail",
                 RuntimeMode == MultiRoomRuntimeMode.Production
                     ? "Production session operations are not wired in this integration build. No session, capture, or action was started."
@@ -1355,7 +1385,7 @@ namespace CamDetect.MultiRoomPrototype
                     Primary("Continue", () => Navigate(PrototypeScreen.RoiSelection));
                     break;
                 case PrototypeScreen.Connections:
-                    Primary("Done", ContinueFromConnections);
+                    Primary("Done", ContinueFromConnections, EverySpaceConnected());
                     break;
                 case PrototypeScreen.RoiSelection:
                     Primary($"Continue with {state.TargetCount} {(state.TargetCount == 1 ? "space" : "spaces")}",
@@ -1370,7 +1400,10 @@ namespace CamDetect.MultiRoomPrototype
                         RuntimeMode == MultiRoomRuntimeMode.Mock);
                     break;
                 case PrototypeScreen.Baseline:
-                    Primary("Continue to prompt", () => Navigate(PrototypeScreen.ActionReady));
+                    if (mockRetryRequired)
+                        Primary("Retry action", RetryMockAction);
+                    else
+                        Primary(RuntimeMode == MultiRoomRuntimeMode.Mock ? "Skip the wait (mock)" : "Continue to prompt", () => Navigate(PrototypeScreen.ActionReady));
                     break;
                 case PrototypeScreen.ActionReady:
                     if (state.Method != PrototypeActionMethod.ArButton)
@@ -1385,8 +1418,8 @@ namespace CamDetect.MultiRoomPrototype
                     Primary(state.TransitCheckStarted ? "Finish transit-only check" : "Start transit-only check", AdvanceTransitCheck);
                     break;
                 case PrototypeScreen.Complete:
-                    Secondary("Restart prototype", RestartPrototype);
-                    Primary("Continue to questionnaire", () => Navigate(PrototypeScreen.ComponentReference));
+                    // Redesign v2 (screen 18): the end screen has no button. Data is pulled to the lab machine afterwards.
+                    footer.PrimaryButton.gameObject.SetActive(false);
                     break;
                 case PrototypeScreen.ComponentReference:
                     Primary("Restart prototype", RestartPrototype);
@@ -1649,7 +1682,7 @@ namespace CamDetect.MultiRoomPrototype
                 BindCurrentScreen();
                 return;
             }
-            sessionStoppedEarly = false;
+            sessionStoppedEarly = false; mockRetryRequired = false;
             BindCurrentScreen();
         }
 
@@ -1672,6 +1705,9 @@ namespace CamDetect.MultiRoomPrototype
                 BindCurrentScreen();
                 return;
             }
+            // Redesign v2: the mock no longer shows the old transit-only check after each action.
+            if (RuntimeMode == MultiRoomRuntimeMode.Mock && state.Screen == PrototypeScreen.Ambiguity)
+                state.CompleteCurrentAction();
             BindCurrentScreen();
         }
 
@@ -1691,9 +1727,17 @@ namespace CamDetect.MultiRoomPrototype
         private void ReportMistake()
         {
             coordinator.ReportPreviewMistake();
-            notice = RuntimeMode == MultiRoomRuntimeMode.Mock
-                ? "Mistake recorded in mock state. The current step was restarted."
-                : coordinator.IsNfcCaptureValidation ? "Mistake recorded. Scan the target tag to restart this action." : "Mistake reporting is not production-wired in this build.";
+            // Study build: the coordinator returns to the waiting screen in its retry state (17c), which
+            // shows "Mistake reported..." and the Retry action button, so no extra notice is needed.
+            // Mock: mirror 17c on the mock waiting screen. Capture validation: back to the tap card.
+            mistakeJustReported = coordinator.IsNfcCaptureValidation;
+            notice = coordinator.IsNfcCaptureValidation ? "Mistake recorded. Scan the target tag to restart this action." : string.Empty;
+            if (RuntimeMode == MultiRoomRuntimeMode.Mock)
+            {
+                mockRetryRequired = true;
+                Navigate(PrototypeScreen.Baseline);
+                return;
+            }
             BindCurrentScreen();
         }
 
@@ -1712,14 +1756,14 @@ namespace CamDetect.MultiRoomPrototype
 
         private void StopSessionNormally()
         {
-            sessionStoppedEarly = false;
+            sessionStoppedEarly = false; mockRetryRequired = false;
             coordinator.StopPreviewSession();
             BindCurrentScreen();
         }
 
         private void StopSessionEarly()
         {
-            sessionStoppedEarly = true;
+            sessionStoppedEarly = true; mockRetryRequired = false;
             coordinator.StopPreviewSession();
             BindCurrentScreen();
         }
@@ -1731,7 +1775,7 @@ namespace CamDetect.MultiRoomPrototype
             pendingSpaceCountValid = true;
             countResetModalVisible = false;
             actionMethodService = coordinator.ActionMethodService;
-            sessionStoppedEarly = false;
+            sessionStoppedEarly = false; mockRetryRequired = false;
             notice = string.Empty;
             BindCurrentScreen();
         }

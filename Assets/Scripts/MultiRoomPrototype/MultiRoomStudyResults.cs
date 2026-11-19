@@ -14,6 +14,28 @@ namespace CamDetect.MultiRoomPrototype
         private readonly Dictionary<string, Func<string>> studyResultSummaries = new(StringComparer.Ordinal);
         private readonly Dictionary<string, JObject> scopedStudyResults = new(StringComparer.Ordinal);
         private string latestStudyResultSpaceId;
+        // Redesign v2 (screen 18): participant-facing badge per space. Read-only view of results already received;
+        // it never feeds the scheduler, analysis or saved data.
+        private readonly Dictionary<string, (string status, string[] tails)> studyResultBadges = new(StringComparer.Ordinal);
+
+        public bool TryGetStudyResultBadge(string spaceId, out string status, out IReadOnlyList<string> deviceTails, out string detail)
+        {
+            status = null; deviceTails = Array.Empty<string>(); detail = null;
+            if (spaceId == null || !studyResultBadges.TryGetValue(spaceId, out var badge))
+                return false;
+            status = badge.status;
+            deviceTails = badge.tails;
+            detail = studyResultSummaries.TryGetValue(spaceId, out var summary) ? summary() : null;
+            return true;
+        }
+
+        private static string StudyDeviceTail(string value)
+        {
+            var mac = Regex.Match(value ?? "", @"([0-9a-f]{2}:[0-9a-f]{2})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (mac.Success) return "\u2022\u2022:" + mac.Groups[1].Value.ToLowerInvariant();
+            string plain = PlainStudyText(value);
+            return plain.Length <= 8 ? plain : "\u2022\u2022" + plain.Substring(plain.Length - 6);
+        }
         public string StudyResultTitle { get; private set; }
         private string acceptedStudyAnalysisStatus = "Not yet analyzed";
         public string StudyAnalysisStatus { get => HasCurrentStudyAnalysisFailure ? "More evidence needed" : acceptedStudyAnalysisStatus;
@@ -53,7 +75,7 @@ namespace CamDetect.MultiRoomPrototype
 
         private void ClearStudyResults()
         {
-            studyResultSummaries.Clear(); scopedStudyResults.Clear(); latestStudyResultSpaceId = null;
+            studyResultSummaries.Clear(); scopedStudyResults.Clear(); studyResultBadges.Clear(); latestStudyResultSpaceId = null;
             StudyResultTitle = StudyResultNextStep = null; StudyAnalysisStatus = "Not yet analyzed";
         }
 
@@ -80,6 +102,8 @@ namespace CamDetect.MultiRoomPrototype
             studyResultSummaries[result.SpaceId] = () => DescribeStudyResult(result, devices, valid, unresolved, truncated,
                 unassessed, cohortPolicy, cohortCount, excludedCount);
             latestStudyResultSpaceId = result.SpaceId;
+            var flagged = devices.Where(d => d.Classification == MultiRoomDeviceClassification.Monitoring).Select(d => StudyDeviceTail(d.DeviceId)).ToArray();
+            studyResultBadges[result.SpaceId] = (flagged.Length > 0 ? flagged.Length + " flagged" : valid && !unresolved ? "Nothing flagged" : "Unresolved", flagged);
         }
 
         private string DescribeStudyResult(AdaptiveStudyResult result, MultiRoomAnalysisDevice[] devices, bool valid, bool unresolved,
@@ -135,6 +159,8 @@ namespace CamDetect.MultiRoomPrototype
                 "\nCheckpoint data is unavailable. No classifier result was received for this checkpoint.\n" +
                 "The target remains unresolved.";
             latestStudyResultSpaceId = continuation.SpaceId;
+            if (!studyResultBadges.ContainsKey(continuation.SpaceId) || studyResultBadges[continuation.SpaceId].tails.Length == 0)
+                studyResultBadges[continuation.SpaceId] = ("Unresolved", Array.Empty<string>());
             StudyResultNextStep = "Continue the scheduled timing phases and safe-area instructions within the study limits.";
         }
 

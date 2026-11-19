@@ -33,7 +33,8 @@ namespace CamDetect.MultiRoomPrototype
             if (state.Screen == PrototypeScreen.Baseline && capture?.CheckpointPending == true)
                 Primary("Storing checkpoint", () => { }, false);
             if (state.Screen == PrototypeScreen.ActionReady || state.Screen == PrototypeScreen.ActionActive)
-                SetText(state.Screen, "actionStatus", capture?.Syncing == true ? "Capture active · Syncing action data" : "Capture active. After leaving, tap the same tag again.");
+                SetText(state.Screen, "actionStatus", ValidationCounters() + "\n" +
+                    (capture?.Syncing == true ? "Capture active · Syncing action data" : "Capture active. After leaving, tap the same tag again."));
             if (state.Screen == PrototypeScreen.Readiness && IsCaptureStarting(phase) && !coordinator.ShowingInterruptedExperiment &&
                 capture?.CheckpointPending != true && string.IsNullOrEmpty(coordinator.ConfigurationError))
             {
@@ -85,6 +86,14 @@ namespace CamDetect.MultiRoomPrototype
                 SetText(state.Screen, "detail", $"Target spaces: {capture?.Vectors.Channels.Count ?? 0}\nCompleted actions: {capture?.CompletedActions ?? 0}\nCheckpoints: {capture?.CheckpointCount ?? 0}\nUploaded action samples: {capture?.UploadedActionSampleCount ?? 0}\nEvents: {capture?.EventCount ?? 0}\nCapture stopped: {(capture?.CaptureStopped == true ? "Yes" : "Unconfirmed")}\nSession finalized: {(capture?.SessionFinalized == true ? "Yes" : "Unconfirmed")}");
                 footer.PrimaryButton.gameObject.SetActive(false);
                 footer.SecondaryButton.gameObject.SetActive(false);
+                // Redesign v2 (screen 18c, 19a): validation build shows the summary strip and details, no results.
+                BindCompleteView(startupFailed ? StatusKind.Failed : completed ? StatusKind.Success : StatusKind.Stopped,
+                    startupFailed ? "Capture couldn't start" : completed ? "Capture complete" : finalized ? "Capture stopped" : "Capture not confirmed",
+                    startupFailed ? "No study actions began, so nothing was lost." : completed ? "All data was saved. Analysis has not been run." :
+                        finalized ? "The recorded data was saved. Analysis has not been run." : "The stored session and capture still need to be confirmed. Analysis has not been run.",
+                    startupFailed ? (int?)null : capture?.Vectors.Channels.Count ?? 0, capture?.CompletedActions ?? 0, state.RoundCount,
+                    false, startupFailed, startupFailed ? "Error details" : "Capture details");
+                SetTarget(state.Screen, "completeNote", false);
             }
         }
         private const string CaptureStartFailureMessage = "The detector could not start network capture. No study actions began.\nCheck the detector's capture startup error before starting a new experiment.\nError code: CAPTURE_START_FAILED";

@@ -212,21 +212,23 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 LayoutRebuilder.ForceRebuildLayoutImmediate(baseline.Content);
                 Canvas.ForceUpdateCanvases();
 
-                RectTransform hero = null;
+                // Redesign v2 (mockup 13): the wait is top-stacked. The timer ring sits in the upper part of
+                // the screen and the empty LiveHero region is the flexible gap above the stop button.
+                RectTransform ring = null;
                 foreach (Transform child in baseline.GetComponentsInChildren<Transform>(true))
                 {
-                    if (child.name == "LiveHero")
+                    if (child.name == "TimerRow")
                     {
-                        hero = child as RectTransform;
+                        ring = child as RectTransform;
                         break;
                     }
                 }
 
-                Assert.IsNotNull(hero);
-                Bounds bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(baseline.ScrollRect.viewport, hero);
+                Assert.IsNotNull(ring);
+                Bounds bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(baseline.ScrollRect.viewport, ring);
                 Rect viewport = baseline.ScrollRect.viewport.rect;
                 float normalizedCenter = Mathf.InverseLerp(viewport.yMin, viewport.yMax, bounds.center.y);
-                Assert.That(normalizedCenter, Is.InRange(0.32f, 0.68f));
+                Assert.That(normalizedCenter, Is.InRange(0.45f, 0.92f), "Timer ring sits in the upper part of the wait screen.");
             }
             finally
             {

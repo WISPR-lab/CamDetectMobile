@@ -147,8 +147,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(0, Count("multiroom.session.abort")); Assert.AreEqual(0, Count("multiroom.session.finalize"));
             Assert.AreEqual(0, Count("multiroom.session.upload_action")); Assert.AreEqual(0, Count("multiroom.session.checkpoint"));
             var screen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
-            Assert.AreEqual("Experiment interrupted", screen.Element("title").Text.text);
-            StringAssert.Contains("No study actions began.", screen.Element("body").Text.text);
+            Assert.AreEqual("Capture couldn't start", screen.Element("title").Text.text);
+            StringAssert.Contains("No study actions began", screen.Element("body").Text.text);
             StringAssert.Contains("CAPTURE_START_FAILED", screen.Element("detail").Text.text);
             Assert.IsNotNull(captureDisk.Load(), "Nonarchivable test storage retains startup evidence.");
         }
@@ -167,12 +167,12 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(PrototypeScreen.Readiness, presenter.State.Screen);
             Assert.IsTrue(coordinator.CaptureSession.CaptureStartFailed);
             var screen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
-            StringAssert.Contains("No study actions began.", screen.Element("body").Text.text);
+            StringAssert.Contains("No study actions began", screen.Element("body").Text.text);
             StringAssert.Contains("CAPTURE_STOP_UNCONFIRMED", screen.Element("detail").Text.text);
             Assert.IsNull(coordinator.AdaptiveStudy); Assert.IsFalse(coordinator.Nfc.ReaderEnabled);
             coordinator.ResumeCaptureSynchronization(); yield return AwaitPhase(CapturePhase.Recovery);
             Assert.IsTrue(coordinator.CaptureSession.InterruptedCaptureStopped);
-            Assert.AreEqual("Experiment interrupted", screen.Element("title").Text.text);
+            Assert.AreEqual("Capture couldn't start", screen.Element("title").Text.text);
             Assert.AreEqual("CAPTURE_START_FAILED", coordinator.CaptureSession.Interruption.original.code);
             Assert.AreEqual(0, Count("multiroom.session.abort")); Assert.AreEqual(0, Count("multiroom.session.upload_action"));
             Assert.AreEqual(1, Count("sniffer.start"));
@@ -185,7 +185,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             yield return StopStudy();
             Assert.IsFalse(coordinator.CaptureSession.CaptureStartFailed);
             var screen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete);
-            Assert.AreEqual("Study interrupted", screen.Element("title").Text.text);
+            Assert.AreEqual("Study stopped", screen.Element("title").Text.text);
             StringAssert.Contains("Recorded data was retained.", screen.Element("body").Text.text);
             StringAssert.DoesNotContain("CAPTURE_START_FAILED", screen.Element("body").Text.text);
         }

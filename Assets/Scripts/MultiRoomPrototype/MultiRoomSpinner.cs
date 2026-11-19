@@ -8,6 +8,8 @@ namespace CamDetect.MultiRoomPrototype
     {
         [SerializeField] private float degreesPerSecond = 360f;
 
+        public void Configure(float speed) { degreesPerSecond = speed; }
+
         private void OnDisable()
         {
             transform.localRotation = Quaternion.identity;

@@ -34,6 +34,7 @@ namespace CamDetect.MultiRoomPrototype
             SetTarget(screen, "timer", false);
             SetTarget(screen, "wrongTagHint", false);
             SetText(screen, "repetition", $"REPETITION {state.CurrentRepetition} OF {coordinator.DeviceRepetitions}");
+            // The handoff hides the repetition line; validation builds keep the counters in Study details.
             SetText(screen, "actionCount", $"ACTION {Math.Min(coordinator.DeviceCompletedActions + 1, coordinator.DeviceTotalActions)} OF {coordinator.DeviceTotalActions}");
             switch (screen)
             {
@@ -94,7 +95,7 @@ namespace CamDetect.MultiRoomPrototype
                 case PrototypeScreen.ActionReady:
                 case PrototypeScreen.ActionActive:
                     SetText(screen, "tag", "Expected tag: " + state.ActiveArea.Name);
-                    SetText(screen, "actionStatus", "Local action timing active. After leaving, tap the same tag again.");
+                    SetText(screen, "actionStatus", ValidationCounters() + "\nLocal action timing active. After leaving, tap the same tag again.");
                     SetText(screen, "instruction", screen == PrototypeScreen.ActionActive
                         ? "After leaving, tap the same tag again." : "Tap the tag for " + state.ActiveArea.Name + " before entering.");
                     footer.PrimaryButton.gameObject.SetActive(false);
@@ -130,11 +131,22 @@ namespace CamDetect.MultiRoomPrototype
                     SetText(screen, "eyebrow", "LOCAL TEST COMPLETE");
                     SetText(screen, "title", sessionStoppedEarly ? "NFC device test stopped" : "NFC device validation completed");
                     SetText(screen, "body", "No server session, capture, upload, or analysis occurred. No detection result was produced.");
+                    // Redesign v2 layout: the line under the title is what testers read; a local test saved nothing.
+                    SetText(screen, "completeLine", "No server session, capture, upload, or analysis occurred. No detection result was produced.");
+                    SetTarget(screen, "completeResults", false);
+                    SetTarget(screen, "completeNote", false);
                     SetText(screen, "detail", $"{coordinator.Vectors.Channels.Count} target spaces | {coordinator.DeviceCompletedActions} completed local actions\nResults remain in memory only.");
                     Secondary("Restart device test", RestartPrototype);
                     footer.PrimaryButton.gameObject.SetActive(false);
                     break;
             }
+        }
+    
+        // Validation builds: global action and repetition for the Study details dropdown on action screens.
+        private string ValidationCounters()
+        {
+            return $"ACTION {Math.Min(coordinator.DeviceCompletedActions + 1, coordinator.DeviceTotalActions)} OF {coordinator.DeviceTotalActions}" +
+                   $" · REPETITION {state.CurrentRepetition} OF {coordinator.DeviceRepetitions}";
         }
     }
 }

@@ -70,6 +70,13 @@ namespace CamDetect.MultiRoomPrototype
             // 16: banner only during the first wait of a new round.
             bool newRound = round.RoundId > 1 && study.State == AdaptiveStudyState.Cooldown && study.PhaseIndex == 1;
             SetTarget(screen, "roundBanner", newRound);
+            SetTarget(screen, "waitEyebrow", !newRound);
+            // 13 and 17 show "Step 7 of 7" with a full bar; 16 drops the header so the banner sits at the top.
+            header.StepText.text = "Step 7 of 7";
+            header.ProgressFill.anchorMax = new Vector2(1f, 1f);
+            header.gameObject.SetActive(!newRound);
+            if (responsiveLayout != null)
+                responsiveLayout.SetHeaderSuppressed(newRound);
             SetText(screen, "roundBanner", $"New round: Round {round.RoundId} of {rounds}");
             SetText(screen, "roundBannerLine", targetId == null
                 ? "Your waiting spot changed."

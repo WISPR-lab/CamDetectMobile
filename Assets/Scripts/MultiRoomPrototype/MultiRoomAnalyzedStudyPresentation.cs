@@ -58,16 +58,23 @@ namespace CamDetect.MultiRoomPrototype
                     // Redesign v2 (part 2): the full status text stays in "detail" (kept for diagnostics and tests);
                     // participants see the waiting view and the Session details sheet.
                     SetText(state.Screen, "detail", statusText + "\n\n" + details);
-                    BindWaitingView(study, capture, statusText, classifiers);
+                    // Session details (14) carries the full testing info: status, counters and round details.
+                    string sessionInfo = statusText + "\n\n" +
+                        $"Global action {study.GlobalActionId}\nCompleted valid actions {capture.CompletedActions}\n" +
+                        $"Checkpoints {capture.CheckpointCount}\nSession {capture.ServerSessionId}\n\n" + details;
+                    BindWaitingView(study, capture, sessionInfo, classifiers);
                     if (coordinator.StudyRetryRequired) Primary("Retry action", coordinator.RetryStudyAction);
                     else Primary("View space graph", ShowSpaceGraph);
                     Secondary("Stop study safely", StopSessionEarly, true);
                 }
                 if (state.Screen == PrototypeScreen.ActionReady || state.Screen == PrototypeScreen.ActionActive)
                 {
-                    SetText(state.Screen, "actionCount", "ACTION " + study.GlobalActionId);
-                    SetText(state.Screen, "repetition", $"REPETITION {study.RepetitionIndex} OF 4 · PHASE {study.PhaseIndex}");
-                    SetText(state.Screen, "actionStatus", details);
+                    // Redesign v2 (screen 15): the top bar shows "Action N of 4" (set in BindActionScreen);
+                    // testing values (global action, phase, repetition) go in the collapsed Study details.
+                    SetText(state.Screen, "repetition", $"REPETITION {study.RepetitionIndex} OF {MultiRoomAnalyzedStudyBuildProfile.ValidActionsPerRoi} · PHASE {study.PhaseIndex}");
+                    SetText(state.Screen, "actionStatus", $"Global action {study.GlobalActionId}\nTiming phase {study.PhaseIndex} \u00B7 idle {study.IntervalSeconds} s\n" + details);
+                    SetText(state.Screen, "stopSession", "Stop study safely");
+                    SetText(state.Screen, "actionCount", $"Action {Math.Max(1, study.RepetitionIndex)} of {MultiRoomAnalyzedStudyBuildProfile.ValidActionsPerRoi}");
                     SetText(state.Screen, "instruction", state.Screen == PrototypeScreen.ActionActive ?
                         "Leave this ROI and tap the same doorway tag. " + MultiRoomSpaceGraphModel.WaitingHint :
                         "Use a configured doorway from the safe area; do not cross another current-round ROI. Tap this ROI's doorway tag before entering.");
@@ -82,6 +89,21 @@ namespace CamDetect.MultiRoomPrototype
                 string completionBody = startupFailed ? CaptureStartFailureMessage : complete ? "Capture and actions were stored. Assessment completion applies to each ROI's eligible phase-1 cohort; it does not establish absence of cameras. Pending or unresolved outcomes remain unresolved." :
                     "Recorded data was retained. An interrupted session is not a completed study.";
                 SetAnalyzedStudyBody(completionBody + (string.IsNullOrEmpty(coordinator.StudyResultsSummary) ? "" : "\n\n" + coordinator.StudyResultsSummary));
+                // Redesign v2 (screens 18a, 18b, 19a): summary strip, one results card, details collapsed, no button.
+                BindCompleteView(startupFailed ? StatusKind.Failed : complete ? StatusKind.Success : StatusKind.Stopped,
+                    startupFailed ? "Capture couldn't start" : complete ? "Study complete" : "Study stopped",
+                    startupFailed ? "No study actions began, so nothing was lost." : complete ? "Thank you. Everything was saved." :
+                        "Your data was saved.\nA stopped study is not a complete study.",
+                    startupFailed ? (int?)null : state.TargetCount, capture?.CompletedActions ?? 0, state.RoundCount,
+                    !startupFailed, startupFailed, startupFailed ? "Error details" : "Study details");
+                footer.SecondaryButton.gameObject.SetActive(false);
+                footer.PrimaryButton.gameObject.SetActive(startupFailed);
+                if (startupFailed)
+                {
+                    bool archived = capture?.Phase == CapturePhase.Archived;
+                    Primary(archived ? "Close session and start over" : "Saving recorded data",
+                        coordinator.StartNewExperimentAfterInterruption, archived);
+                }
                 SetText(state.Screen, "detail", $"Session: {capture?.ServerSessionId}\nCompleted valid actions: {capture?.CompletedActions}\nCheckpoints: {capture?.CheckpointCount}\n" +
                     $"Uploaded samples: {capture?.UploadedActionSampleCount}\nEvents: {capture?.EventCount}\nCapture stopped: {capture?.CaptureStopped}\nSession finalized: {capture?.SessionFinalized}\n" +
                     $"Analysis jobs still pending at completion: {capture?.PendingStudyAnalysisCount}\n" +

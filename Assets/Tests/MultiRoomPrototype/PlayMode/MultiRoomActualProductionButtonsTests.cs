@@ -291,6 +291,10 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Click(presenter.Footer.PrimaryButton); yield return null; // how many spaces
             FillSpaceNames();
             Click(presenter.Footer.PrimaryButton); yield return null; // connections
+            // Done needs every space connected to at least one other.
+            for (int index = 1; index < presenter.State.Areas.Count; index++)
+                presenter.State.SetLinked(presenter.State.Areas[index - 1].Id, presenter.State.Areas[index].Id, true);
+            presenter.Coordinator.RefreshPresentation(); yield return null;
             Click(presenter.Footer.PrimaryButton); yield return null; // Done -> registration
             StringAssert.Contains("Tap the back of your phone", VisibleText());
             Click(presenter.Footer.PrimaryButton); yield return null; // Register tag
@@ -315,6 +319,10 @@ namespace CamDetect.MultiRoomPrototype.Tests
             FillSpaceNames();
             Click(presenter.Footer.PrimaryButton); yield return null;
             Assert.AreEqual(PrototypeScreen.Connections, presenter.State.Screen);
+            // Done needs every space connected to at least one other.
+            for (int index = 1; index < presenter.State.Areas.Count; index++)
+                presenter.State.SetLinked(presenter.State.Areas[index - 1].Id, presenter.State.Areas[index].Id, true);
+            presenter.Coordinator.RefreshPresentation(); yield return null;
             Click(presenter.Footer.PrimaryButton); yield return null; // Done
             Assert.AreEqual(PrototypeScreen.Registration, presenter.State.Screen);
             Assert.AreEqual("Register tag", presenter.Footer.PrimaryLabel.text);

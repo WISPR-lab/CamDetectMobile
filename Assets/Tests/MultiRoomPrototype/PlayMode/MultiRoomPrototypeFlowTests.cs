@@ -121,6 +121,11 @@ namespace CamDetect.MultiRoomPrototype.Tests
             yield return null;
             Assert.AreEqual("Living Area", connections.Element("linkSummary1").Text.text);
             Assert.AreEqual("Bedroom", connections.Element("linkSummary2").Text.text);
+            Assert.IsFalse(FooterPrimary().interactable, "Kitchen has no connection yet, so Done stays off.");
+            controller.State.SetLinked("space_02", "space_03", true);
+            controller.Coordinator.RefreshPresentation();
+            yield return null;
+            Assert.IsTrue(FooterPrimary().interactable);
 
             yield return ClickFooterPrimary();
             Assert.AreEqual(PrototypeScreen.Registration, controller.State.Screen);
@@ -294,6 +299,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 area.TagId = "tag-" + area.Id;
             }
             state.Areas[2].IsRoi = true;
+            state.SetLinked("space_02", "space_03", true); // Update map needs every space connected.
             state.Screen = PrototypeScreen.RoiSelection;
             controller.Coordinator.RefreshPresentation();
             yield return null;
@@ -588,8 +594,19 @@ namespace CamDetect.MultiRoomPrototype.Tests
             yield return FillNames(count, Enumerable.Range(1, count).Select(index => "Name" + index).ToArray());
             yield return ClickFooterPrimary(); // count -> connections
             Assert.AreEqual(PrototypeScreen.Connections, Controller().State.Screen);
+            LinkInAChain(Controller());
+            yield return null;
             yield return ClickFooterPrimary(); // Done -> registration
             Assert.AreEqual(PrototypeScreen.Registration, Controller().State.Screen);
+        }
+
+        // Done needs every space connected to at least one other; link them space 1 to 2 to 3 and so on.
+        private static void LinkInAChain(MultiRoomPrototypeController controller)
+        {
+            var areas = controller.State.Areas;
+            for (int index = 1; index < areas.Count; index++)
+                controller.State.SetLinked(areas[index - 1].Id, areas[index].Id, true);
+            controller.Coordinator.RefreshPresentation();
         }
 
         private static IEnumerator FillNames(int count, params string[] names)
