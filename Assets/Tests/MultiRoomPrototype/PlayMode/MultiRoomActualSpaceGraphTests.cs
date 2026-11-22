@@ -101,7 +101,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             double cooldownDeadline = coordinator.AdaptiveStudy.Deadline;
             int materializations = graph.MaterializationCount;
             Click(graph.ToggleButton); yield return null;
-            Click(presenter.Footer.PrimaryButton); yield return null; // View space graph.
+            Click(graph.ToggleButton); yield return null; // "View space graph" footer button removed; the toggle reopens it.
             Assert.That(graph.Expanded, Is.True);
             Assert.That(coordinator.AdaptiveStudy.Deadline, Is.EqualTo(cooldownDeadline));
             Advance(300); yield return null; AckReader(); yield return null;
@@ -118,9 +118,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Click(graph.ZoomInButton); Click(graph.ZoomOutButton); Click(graph.FitButton);
             Click(graph.ToggleButton);
             var idleScreen = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
-            idleScreen.ScrollRect.verticalNormalizedPosition = 0;
-            Click(presenter.Footer.PrimaryButton); yield return null;
-            Assert.That(idleScreen.ScrollRect.verticalNormalizedPosition, Is.EqualTo(1).Within(.01), "View graph brings its diagram back into view.");
+            // "View space graph" footer button removed in the redesign; the graph's own toggle reopens it.
+            Click(graph.ToggleButton); yield return null;
+            Assert.That(graph.Expanded, Is.True);
             Assert.That(graph.MaterializationCount, Is.EqualTo(materializations), "Timer/role/view changes retain graph node objects.");
             Assert.That(presenter.CommandSink, Is.SameAs(sink));
             Assert.That(coordinator.AdaptiveStudy.Deadline, Is.EqualTo(idleDeadline));

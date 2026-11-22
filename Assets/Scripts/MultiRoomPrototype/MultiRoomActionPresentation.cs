@@ -157,6 +157,7 @@ namespace CamDetect.MultiRoomPrototype
 
         private void BindActionScreen(PrototypeScreen screen)
         {
+            ClearAnalysisDoneBanner();
             string name = ActionDisplayName(screen);
             int number = coordinator.AdaptiveStudy != null
                 ? Math.Max(1, coordinator.AdaptiveStudy.RepetitionIndex)
@@ -179,9 +180,23 @@ namespace CamDetect.MultiRoomPrototype
             if (TryElement(screen, "readyLine", out MultiRoomPrototypeElementReference readyLine) && readyLine.Text != null)
                 readyLine.Text.color = mistakeJustReported ? Hex("C2264B") : Hex("646A7E");
             if (!coordinator.IsNfcAnalyzedStudy)
-                SetText(screen, "actionStatus",
-                    $"Action {Math.Min(state.CompletedActionCount + 1, Math.Max(1, state.TotalActionCount))} of {Math.Max(1, state.TotalActionCount)} in this session\n" +
-                    (string.IsNullOrEmpty(state.ActiveArea?.TagId) ? "Expected tag not registered" : $"Expected tag: {state.ActiveArea.TagId}"));
+                SetText(screen, "actionStatus", LocalStudyDetails(state.ActiveArea));
+        }
+
+        // Testing info for mock and validation builds (the study build fills these from the scheduler instead).
+        private string LocalStudyDetails(PrototypeArea target)
+        {
+            if (target == null)
+                return "No active space";
+            var roundTargets = state.TargetAreas.Where(area => area.Group == target.Group).ToList();
+            var safe = state.Areas.Where(area => !roundTargets.Contains(area)).Select(area => area.Name).ToList();
+            return $"Action {Math.Min(state.CompletedActionCount + 1, Math.Max(1, state.TotalActionCount))} of {Math.Max(1, state.TotalActionCount)} in this session\n" +
+                   $"Round {target.Group} of {Math.Max(1, state.RoundCount)}: {string.Join(", ", roundTargets.Select(area => area.Name))}\n" +
+                   $"Current / next target: {target.Name}\n" +
+                   $"Repetition {state.CurrentRepetition} of {MultiRoomPrototypeState.RepetitionsPerArea}\n" +
+                   $"Safe area this round: {(safe.Count == 0 ? "None" : string.Join(", ", safe))}\n" +
+                   (string.IsNullOrEmpty(target.TagId) ? "Expected tag not registered" : $"Expected tag: {target.TagId}") + "\n" +
+                   (RuntimeMode == MultiRoomRuntimeMode.Mock ? "Mock session. No capture or analysis runs." : "Waiting compliance is assumed; exact location is unknown.");
         }
 
         // Mock and validation builds: the wait before each action, shown like the study waiting screen.
@@ -202,6 +217,10 @@ namespace CamDetect.MultiRoomPrototype
                 : $"Wait in the <color=#17794B><b>{room.Name}</b></color>.");
             SetText(screen, "waitRoom", room?.Name ?? "Any safe space");
             SetText(screen, "waitTarget", target.Name);
+            // Study details and Analysis row on the mock / validation wait, like the study waiting screen.
+            SetText(screen, "baselineDetailsBody", LocalStudyDetails(target));
+            SetText(screen, "waitAnalysis", RuntimeMode == MultiRoomRuntimeMode.Mock ? "Not run (mock)" : "Not run");
+            BindDisclosure(screen, "baselineDetails");
             bool first = state.CurrentRepetition <= 1;
             SetText(screen, "baselineLabel", first ? "Phase 1 \u00B7 next action in" : "Next action in");
             SetText(screen, "body", mockRetryRequired

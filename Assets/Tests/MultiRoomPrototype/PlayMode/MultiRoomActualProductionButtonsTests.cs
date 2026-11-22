@@ -203,8 +203,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             yield return ReachRegistration();
             string stableId = coordinator.State.CurrentArea.Id;
             Assert.IsFalse(coordinator.State.CurrentArea.IsRegistered);
-            Assert.AreEqual(0, native.Starts);
-            Click(presenter.Footer.PrimaryButton); // Register tag
+            // The reader started by itself when the screen opened, exactly once.
             Assert.AreEqual(1, native.Starts);
             var provider = (IMultiRoomProductionNfcProvider)Behaviours().Single(b => b is IMultiRoomProductionNfcProvider);
             Assert.AreEqual(1, provider.InputCount);
@@ -234,7 +233,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         public IEnumerator ActualBackButtonDisablesReaderAndRejectsQueuedNativeCallback()
         {
             yield return ReachRegistration();
-            Click(presenter.Footer.PrimaryButton); AcknowledgeNative(); // Register tag
+            AcknowledgeNative(); // reader already started by itself
             string oldOperation = native.Operation;
             int stopsBefore = native.Stops;
             Click(presenter.Header.BackButton);
@@ -249,7 +248,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         public IEnumerator AppPauseDisablesRealReaderAndInvalidatesPreflight()
         {
             yield return ReachRegistration();
-            Click(presenter.Footer.PrimaryButton); AcknowledgeNative(); // Register tag
+            AcknowledgeNative(); // reader already started by itself
             int stopsBefore = native.Stops;
             coordinator.SendMessage("OnApplicationPause", true);
             yield return null;
@@ -325,7 +324,9 @@ namespace CamDetect.MultiRoomPrototype.Tests
             presenter.Coordinator.RefreshPresentation(); yield return null;
             Click(presenter.Footer.PrimaryButton); yield return null; // Done
             Assert.AreEqual(PrototypeScreen.Registration, presenter.State.Screen);
-            Assert.AreEqual("Register tag", presenter.Footer.PrimaryLabel.text);
+            // Redesign: the reader starts by itself on the registration screen (no "Register tag" press).
+            Assert.AreEqual("Starting NFC reader", presenter.Footer.PrimaryLabel.text);
+            Assert.AreEqual(1, native.Starts);
             Assert.IsFalse(presenter.Footer.SecondaryButton.gameObject.activeSelf);
         }
         private void FillSpaceNames()

@@ -71,7 +71,27 @@ namespace CamDetect.MultiRoomPrototype
             coordinator.DeviceChanged += RefreshNfcView;
             ApplyResponsiveLayout(); BindCurrentScreen();
         }
-        public void TickLayout() { if (Screen.safeArea != lastSafeArea) ApplyResponsiveLayout(); TickBaselineClock(); }
+        public void TickLayout() { if (Screen.safeArea != lastSafeArea) ApplyResponsiveLayout(); TickBaselineClock(); TickAutoArmRegistration(); }
+
+        // Production NFC: the reader starts listening as soon as an unregistered space's Registration screen is
+        // open, so the participant just taps the tag. Runs once per space per visit (outside binding, so it never
+        // re-enters the render). "Register tag" stays as the fallback if the reader could not start.
+        private string autoArmSpaceId;
+        private void TickAutoArmRegistration()
+        {
+            if (state == null || state.Screen != PrototypeScreen.Registration)
+            {
+                autoArmSpaceId = null;
+                return;
+            }
+            PrototypeArea area = state.CurrentArea;
+            if (area == null || area.IsRegistered || !coordinator.UsesProductionNfc || autoArmSpaceId == area.Id)
+                return;
+            if (!coordinator.CanRegisterNfc || coordinator.Nfc == null || coordinator.Nfc.RegistrationArmed)
+                return;
+            autoArmSpaceId = area.Id;
+            coordinator.BeginNfcRegistration();
+        }
         public void Dispose() { coordinator.PreflightChanged -= HandlePreflightChanged; coordinator.DeviceChanged -= RefreshNfcView; actions.Clear(); }
         public void Execute(MultiRoomUiIntent intent)
         {
@@ -112,6 +132,8 @@ namespace CamDetect.MultiRoomPrototype
             Wire(PrototypeScreen.Groups, "groupDetails", () => ToggleDisclosure("groupDetails"));
             Wire(PrototypeScreen.Readiness, "readyDetails", () => ToggleDisclosure("readyDetails"));
             Wire(PrototypeScreen.Readiness, "statusDetails", () => ToggleDisclosure("statusDetails"));
+            Wire(PrototypeScreen.Readiness, "waitDetails", () => ToggleDisclosure("waitDetails"));
+            Wire(PrototypeScreen.Baseline, "baselineDetails", () => ToggleDisclosure("baselineDetails"));
             Wire(PrototypeScreen.RoiSelection, "mapTab", () => SetRoiTab(false));
             Wire(PrototypeScreen.RoiSelection, "listTab", () => SetRoiTab(true));
             Wire(PrototypeScreen.RoiSelection, "fixConnections", OpenFixSheet);
@@ -217,8 +239,16 @@ namespace CamDetect.MultiRoomPrototype
             bool screenChanged = !hasBoundScreen || lastBoundScreen != state.Screen;
             bool resetScroll = screenChanged || resetScrollToTopRequested;
             float preservedScrollPosition = 1f;
+            float preservedScrollOffset = 0f;
             if (!resetScroll && screenLookup.TryGetValue(state.Screen, out MultiRoomPrototypeScreenView currentView))
+            {
                 preservedScrollPosition = currentView.ScrollRect.verticalNormalizedPosition;
+                preservedScrollOffset = currentView.Content.anchoredPosition.y;
+            }
+            // Live study screens re-bind every second and their text changes length (timer, status, results).
+            // Keep the reader at the same pixel offset there, so the list doesn't jump while they read.
+            bool liveScroll = IsLiveScreen(state.Screen) || state.Screen == PrototypeScreen.Complete ||
+                              (state.Screen == PrototypeScreen.Readiness && coordinator.CaptureSession != null);
 
             TrackActionDoneOverlay();
             foreach (MultiRoomPrototypeScreenView view in screens)
@@ -253,7 +283,21 @@ namespace CamDetect.MultiRoomPrototype
                 if (!view.gameObject.activeSelf)
                     continue;
                 LayoutRebuilder.ForceRebuildLayoutImmediate(view.Content);
-                view.ScrollRect.verticalNormalizedPosition = resetScroll ? 1f : preservedScrollPosition;
+                // The live study re-binds every second. Snapping the scroll back while a finger is on the screen
+                // (or the list is still gliding) made long details impossible to scroll on the phone.
+                bool userScrolling = !resetScroll && (Input.touchCount > 0 || view.ScrollRect.velocity.sqrMagnitude > 1f);
+                if (userScrolling)
+                    continue;
+                if (resetScroll)
+                    view.ScrollRect.verticalNormalizedPosition = 1f;
+                else if (liveScroll)
+                {
+                    float maxOffset = Mathf.Max(0f, view.Content.rect.height - view.ScrollRect.viewport.rect.height);
+                    Vector2 position = view.Content.anchoredPosition;
+                    view.Content.anchoredPosition = new Vector2(position.x, Mathf.Clamp(preservedScrollOffset, 0f, maxOffset));
+                }
+                else
+                    view.ScrollRect.verticalNormalizedPosition = preservedScrollPosition;
             }
             LayoutRebuilder.ForceRebuildLayoutImmediate(screenHost);
             LayoutRebuilder.ForceRebuildLayoutImmediate(footer.transform as RectTransform);

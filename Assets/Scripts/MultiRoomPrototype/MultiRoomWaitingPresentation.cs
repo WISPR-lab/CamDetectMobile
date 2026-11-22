@@ -70,6 +70,7 @@ namespace CamDetect.MultiRoomPrototype
             // 16: banner only during the first wait of a new round.
             bool newRound = round.RoundId > 1 && study.State == AdaptiveStudyState.Cooldown && study.PhaseIndex == 1;
             SetTarget(screen, "roundBanner", newRound);
+            BindAnalysisDoneBanner(study);
             SetTarget(screen, "waitEyebrow", !newRound);
             // 13 and 17 show "Step 7 of 7" with a full bar; 16 drops the header so the banner sits at the top.
             header.StepText.text = "Step 7 of 7";
@@ -102,14 +103,18 @@ namespace CamDetect.MultiRoomPrototype
             }
 
             // 17: only the timer label and the line under it change.
-            bool tail = study.State == AdaptiveStudyState.ObservationTail;
+            // 17d "Almost done" is only the end of the study. The short 10 s tail after an action mid-study
+            // gets its own wording so it doesn't look like the study is ending.
+            bool tail = study.State == AdaptiveStudyState.ObservationTail && study.WaitingReason == "final_observation_tail";
+            bool actionTail = study.State == AdaptiveStudyState.ObservationTail && !tail;
             bool phaseBreak = study.State == AdaptiveStudyState.Cooldown && study.PhaseIndex > 1;
-            SetText(screen, "waitTimerLabel", tail ? "Almost done" : phaseBreak ? "Break between phases"
-                : $"Phase {study.PhaseIndex} · next action in");
+            SetText(screen, "waitTimerLabel", tail ? "Almost done" : actionTail ? "Saving the last action"
+                : phaseBreak ? "Break between phases" : $"Phase {study.PhaseIndex} · next action in");
             string line = coordinator.StudyRetryRequired
                 ? "Mistake reported. It stays in the data. Tap Retry action to restart this wait."
-                : !capture.StudyTimingReady ? "Checking timing—please keep waiting."
+                : !capture.StudyTimingReady ? "Checking timing. Please keep waiting."
                 : tail ? "Last action recorded. Keep waiting while the app finishes."
+                : actionTail ? "The app records a few seconds after each action. The next wait starts after this."
                 : study.WaitingReason == "first_roi_clean_baseline" && targetId != null
                     ? $"First action in the {Name(targetId)}, so this wait is {MultiRoomAdaptiveStudyScheduler.FirstRoiBaselineSeconds} seconds."
                 : phaseBreak ? $"Phase {study.PhaseIndex - 1} is done. Phase {study.PhaseIndex} starts when the timer runs out."
@@ -147,6 +152,9 @@ namespace CamDetect.MultiRoomPrototype
                     row.Text.text = AnalysisPill(study, targets[index].Id);
             }
             SetText(screen, "sdStatus", statusText);
+            // Inline Study details on the waiting screen: the same full testing info as Session details.
+            SetText(screen, "waitDetailsBody", statusText);
+            BindDisclosure(screen, "waitDetails");
             SetText(screen, "sdNotes", string.Join("\n", new[]
             {
                 "•  " + classifiers,
@@ -155,6 +163,39 @@ namespace CamDetect.MultiRoomPrototype
                 "•  The participant does not run the sniffer."
             }));
         }
+
+        // "{Space} analysis done" banner: shown during the wait after a target space finishes, until the
+        // next action opens. Read-only: it uses the same progress and result badge as Session details.
+        private readonly HashSet<string> announcedDoneSpaces = new();
+        private MultiRoomAdaptiveStudyScheduler announcedStudy;
+        private string analysisDoneSpaceId;
+
+        private void BindAnalysisDoneBanner(MultiRoomAdaptiveStudyScheduler study)
+        {
+            const PrototypeScreen screen = PrototypeScreen.Readiness;
+            if (!ReferenceEquals(study, announcedStudy))
+            {
+                announcedStudy = study;
+                announcedDoneSpaces.Clear();
+                analysisDoneSpaceId = null;
+            }
+            foreach (PrototypeArea target in state.TargetAreas)
+                if (AnalysisPill(study, target.Id) == "Done" && announcedDoneSpaces.Add(target.Id))
+                    analysisDoneSpaceId = target.Id;
+
+            PrototypeArea done = analysisDoneSpaceId == null ? null : state.FindArea(analysisDoneSpaceId);
+            SetTarget(screen, "analysisBanner", done != null);
+            if (done == null)
+                return;
+            SetText(screen, "analysisBanner", $"{done.Name} analysis done");
+            string line = coordinator.TryGetStudyResultBadge(done.Id, out string status, out _, out _)
+                ? $"{status}. More in Session details."
+                : "Results are in Session details.";
+            SetText(screen, "analysisBannerLine", line);
+        }
+
+        // Called when an action opens: the banner belongs to the wait in which the space finished.
+        private void ClearAnalysisDoneBanner() => analysisDoneSpaceId = null;
 
         private void OpenSessionSheet()
         {

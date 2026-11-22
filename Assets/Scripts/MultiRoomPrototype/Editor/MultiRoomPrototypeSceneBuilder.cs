@@ -310,8 +310,9 @@ namespace CamDetect.MultiRoomPrototype.Editor
 
         private static void StyleV2ButtonLabel(TMP_Text label)
         {
-            label.fontSize = 30f;
-            label.GetComponent<ResponsiveTypography>().Configure(30f);
+            // Footer button labels use the body size (17) like every other button, not the old small 30 px.
+            label.fontSize = 17f * V2;
+            label.GetComponent<ResponsiveTypography>().Configure(17f * V2);
         }
 
         private static void UseV2Shape(GameObject target, float cornerScale = 1f)
@@ -1393,6 +1394,10 @@ namespace CamDetect.MultiRoomPrototype.Editor
             float heightPx, TextAlignmentOptions alignment, bool bold = false)
         {
             px = V2Size(px);
+            // At runtime ResponsiveTypography turns wrapping on and scales text up to 1.04x on larger phones.
+            // A line taller than its box is then dropped entirely (blank names on the phone), so every
+            // text box gets room for one full line at the largest scale.
+            heightPx = Mathf.Max(heightPx, px * 1.4f);
             TMP_Text text = CreateText(name, parent, value, px * V2, color, heightPx * V2, alignment,
                 bold ? FontStyles.Bold : FontStyles.Normal);
             text.overflowMode = TextOverflowModes.Overflow;
@@ -2453,6 +2458,7 @@ namespace CamDetect.MultiRoomPrototype.Editor
             waitEyebrow.gameObject.SetActive(false);
 
             TMP_Text title = V2Text("Title", body, "Ready to start", 26f, Ink, 32f, TextAlignmentOptions.Top, true);
+            FitHeightToContent(title.gameObject); // two-line titles ("Interrupted experiment details") must not overlap the text below
             TMP_Text text = V2Text("Body", body,
                 "The app tells you where to go and when. It starts with 5 minutes of waiting.", 15f, V2Muted, 42f,
                 TextAlignmentOptions.Top);
@@ -2540,6 +2546,22 @@ namespace CamDetect.MultiRoomPrototype.Editor
             elements.Add(new MultiRoomPrototypeElementReference("roundBannerLine", bannerLine.gameObject, bannerLine));
             banner.SetActive(false);
 
+            // Shown during the wait after a target space finishes analysis ("Kitchen analysis done").
+            GameObject done = CreateV2Card("AnalysisBanner", view.transform, 0f, V2GreenSoft, true, out Image doneSurface);
+            doneSurface.pixelsPerUnitMultiplier = 46f / (16f * V2);
+            FitHeightToContent(done);
+            ConfigureHorizontal(done.AddComponent<HorizontalLayoutGroup>(), V2Pad(18f, 18f, 14f, 14f), 14f * V2, TextAnchor.MiddleLeft);
+            AddV2IconSlot("Icon", done.transform, "check", Hex("17794B"), 22f);
+            GameObject doneCopy = V2Column("Copy", done.transform, 2f, TextAnchor.UpperLeft);
+            TMP_Text doneTitle = V2Text("Title", doneCopy.transform, "Kitchen analysis done", 17f, Hex("17794B"), 22f,
+                TextAlignmentOptions.TopLeft, true);
+            TMP_Text doneLine = V2Text("Line", doneCopy.transform, "1 flagged. More in Session details.", 15f,
+                Hex("2E5E47"), 19f, TextAlignmentOptions.TopLeft);
+            FitHeightToContent(doneLine.gameObject);
+            elements.Add(new MultiRoomPrototypeElementReference("analysisBanner", done, doneTitle));
+            elements.Add(new MultiRoomPrototypeElementReference("analysisBannerLine", doneLine.gameObject, doneLine));
+            done.SetActive(false);
+
             TMP_Text room = V2Text("WaitSubtitle", view.transform, "Wait in the Living room.", 16f, V2Secondary, 22f,
                 TextAlignmentOptions.Top);
             elements.Add(new MultiRoomPrototypeElementReference("waitSubtitle", room.gameObject, room));
@@ -2573,6 +2595,9 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 name.enableWordWrapping = false;
                 elements.Add(new MultiRoomPrototypeElementReference(id, row, AddV2Pill(row.transform, "Pill", "-", fill, text)));
             }
+
+            // Same collapsed "Study details" as the action screens, so testing info is one tap away while waiting.
+            AddV2Disclosure(view.transform, elements, "waitDetails", "Study details", "", false);
 
             GameObject mapCard = V2CardColumn("MiniMapCard", view.transform, V2Pad(16f, 16f, 14f, 14f), 10f);
             GameObject mapHeader = V2Row("Header", mapCard.transform, 20f, 8f, TextAnchor.MiddleLeft);
@@ -3039,18 +3064,23 @@ namespace CamDetect.MultiRoomPrototype.Editor
             foreach ((string id, string text, Color dot, Color fill, Color color, bool first) in new[]
                      {
                          ("waitRoom", "Wait here", Hex("39B996"), V2GreenSoft, Hex("17794B"), true),
-                         ("waitTarget", "Next target", V2Primary, PrimarySoft, V2Accent, false)
+                         ("waitTarget", "Next target", V2Primary, PrimarySoft, V2Accent, false),
+                         // Same Analysis row as the study waiting screen (13).
+                         ("waitAnalysis", "Analysis", Color.clear, Hex("ECEEF4"), V2Secondary, false)
                      })
             {
                 GameObject row = V2Row(text.Replace(" ", "") + "Row", rows.transform, 54f, 12f, TextAnchor.MiddleLeft);
                 if (!first)
                     AddV2RowDivider(row.transform);
-                AddV2Dot(row.transform, dot);
+                if (dot.a > 0f)
+                    AddV2Dot(row.transform, dot);
                 TMP_Text name = V2Text("Label", row.transform, text, 16f, Ink, 21f, TextAlignmentOptions.MidlineLeft);
                 name.GetComponent<LayoutElement>().flexibleWidth = 1f;
                 name.enableWordWrapping = false;
                 elements.Add(new MultiRoomPrototypeElementReference(id, row, AddV2Pill(row.transform, "Pill", "-", fill, color)));
             }
+            // Mock and validation waits get the same collapsed Study details as the study waiting screen.
+            AddV2Disclosure(top, elements, "baselineDetails", "Study details", "", false);
 
             GameObject stop = CreateV2BorderedCard("StopSessionButton", support, 54f * V2, Border, Card, true, out _);
             stop.GetComponent<Image>().pixelsPerUnitMultiplier = 46f / (14f * V2);

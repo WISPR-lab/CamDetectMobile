@@ -29,8 +29,9 @@ namespace CamDetect.MultiRoomPrototype
                 header.BackButton.gameObject.SetActive(false);
                 string Name(string id) => state.FindArea(id)?.Name ?? id;
                 string target = study.CurrentSpaceId;
-                string details = $"ROUND {study.CurrentRound.RoundId}: {string.Join(", ", study.CurrentRound.TargetSpaceIds.Select(Name))}\nTIMING PHASE {study.PhaseIndex} · IDLE {study.IntervalSeconds}s\n" +
-                    $"Current / next target: {(target == null ? "Finishing recorded data" : Name(target))}\nREPETITION {Math.Max(1, study.RepetitionIndex)} OF 4\n" +
+                // Sentence case, one fact per line (Study details / Session details read these).
+                string details = $"Round {study.CurrentRound.RoundId}: {string.Join(", ", study.CurrentRound.TargetSpaceIds.Select(Name))}\nTiming phase {study.PhaseIndex} · idle {study.IntervalSeconds} s\n" +
+                    $"Current / next target: {(target == null ? "Finishing recorded data" : Name(target))}\nRepetition {Math.Max(1, study.RepetitionIndex)} of {MultiRoomAnalyzedStudyBuildProfile.ValidActionsPerRoi}\n" +
                     $"Safe area this round: {string.Join(", ", study.CurrentRound.SafeSpaceIds.Select(Name))}\n" +
                     $"Waiting compliance is assumed; exact location is unknown.\n{coordinator.StudyQuality}\n" +
                     (string.IsNullOrEmpty(capture.CheckpointPreparationStatus) ? "" : capture.CheckpointPreparationStatus + "\n") + classifiers;
@@ -64,7 +65,8 @@ namespace CamDetect.MultiRoomPrototype
                         $"Checkpoints {capture.CheckpointCount}\nSession {capture.ServerSessionId}\n\n" + details;
                     BindWaitingView(study, capture, sessionInfo, classifiers);
                     if (coordinator.StudyRetryRequired) Primary("Retry action", coordinator.RetryStudyAction);
-                    else Primary("View space graph", ShowSpaceGraph);
+                    // "View space graph" removed: the round map and its own toggle already show the graph.
+                    else footer.PrimaryButton.gameObject.SetActive(false);
                     Secondary("Stop study safely", StopSessionEarly, true);
                 }
                 if (state.Screen == PrototypeScreen.ActionReady || state.Screen == PrototypeScreen.ActionActive)
@@ -72,7 +74,7 @@ namespace CamDetect.MultiRoomPrototype
                     // Redesign v2 (screen 15): the top bar shows "Action N of 4" (set in BindActionScreen);
                     // testing values (global action, phase, repetition) go in the collapsed Study details.
                     SetText(state.Screen, "repetition", $"REPETITION {study.RepetitionIndex} OF {MultiRoomAnalyzedStudyBuildProfile.ValidActionsPerRoi} · PHASE {study.PhaseIndex}");
-                    SetText(state.Screen, "actionStatus", $"Global action {study.GlobalActionId}\nTiming phase {study.PhaseIndex} \u00B7 idle {study.IntervalSeconds} s\n" + details);
+                    SetText(state.Screen, "actionStatus", $"Global action {study.GlobalActionId}\n" + details);
                     SetText(state.Screen, "stopSession", "Stop study safely");
                     SetText(state.Screen, "actionCount", $"Action {Math.Max(1, study.RepetitionIndex)} of {MultiRoomAnalyzedStudyBuildProfile.ValidActionsPerRoi}");
                     SetText(state.Screen, "instruction", state.Screen == PrototypeScreen.ActionActive ?
@@ -94,7 +96,8 @@ namespace CamDetect.MultiRoomPrototype
                     startupFailed ? "Capture couldn't start" : complete ? "Study complete" : "Study stopped",
                     startupFailed ? "No study actions began, so nothing was lost." : complete ? "Thank you. Everything was saved." :
                         "Your data was saved.\nA stopped study is not a complete study.",
-                    startupFailed ? (int?)null : state.TargetCount, capture?.CompletedActions ?? 0, state.RoundCount,
+                    // After an interruption the capture record can read 0; the study keeps its own completed list.
+                    startupFailed ? (int?)null : state.TargetCount, Math.Max(capture?.CompletedActions ?? 0, study?.CompletedActions.Count ?? 0), state.RoundCount,
                     !startupFailed, startupFailed, startupFailed ? "Error details" : "Study details");
                 footer.SecondaryButton.gameObject.SetActive(false);
                 footer.PrimaryButton.gameObject.SetActive(startupFailed);
