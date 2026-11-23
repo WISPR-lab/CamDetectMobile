@@ -203,8 +203,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             yield return ReachRegistration();
             string stableId = coordinator.State.CurrentArea.Id;
             Assert.IsFalse(coordinator.State.CurrentArea.IsRegistered);
-            Assert.AreEqual(0, native.Starts);
-            Click(presenter.Footer.SecondaryButton);
+            // The reader started by itself when the screen opened, exactly once.
             Assert.AreEqual(1, native.Starts);
             var provider = (IMultiRoomProductionNfcProvider)Behaviours().Single(b => b is IMultiRoomProductionNfcProvider);
             Assert.AreEqual(1, provider.InputCount);
@@ -212,10 +211,10 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsTrue(provider.InputIsProduction);
             Assert.IsFalse(coordinator.State.CurrentArea.IsRegistered);
             Assert.AreEqual(MultiRoomNfcState.ReaderStarting, coordinator.Nfc.State);
-            StringAssert.DoesNotContain("Waiting for NFC tag", VisibleText());
+            StringAssert.DoesNotContain("Waiting for tag", VisibleText());
             AcknowledgeNative();
             yield return null;
-            StringAssert.Contains("Waiting for NFC tag", VisibleText());
+            StringAssert.Contains("Waiting for tag", VisibleText());
             ScanUid();
             yield return null;
             Assert.IsTrue(coordinator.State.CurrentArea.IsRegistered);
@@ -234,7 +233,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         public IEnumerator ActualBackButtonDisablesReaderAndRejectsQueuedNativeCallback()
         {
             yield return ReachRegistration();
-            Click(presenter.Footer.SecondaryButton); AcknowledgeNative();
+            AcknowledgeNative(); // reader already started by itself
             string oldOperation = native.Operation;
             int stopsBefore = native.Stops;
             Click(presenter.Header.BackButton);
@@ -249,7 +248,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
         public IEnumerator AppPauseDisablesRealReaderAndInvalidatesPreflight()
         {
             yield return ReachRegistration();
-            Click(presenter.Footer.SecondaryButton); AcknowledgeNative();
+            AcknowledgeNative(); // reader already started by itself
             int stopsBefore = native.Stops;
             coordinator.SendMessage("OnApplicationPause", true);
             yield return null;
@@ -287,10 +286,17 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Click(presenter.Footer.PrimaryButton); yield return null;
             Click(ConnectionButton()); yield return null;
             Assert.IsTrue(presenter.Footer.PrimaryButton.interactable);
-            Click(presenter.Footer.PrimaryButton); yield return null;
-            Click(presenter.Footer.PrimaryButton); yield return null;
-            StringAssert.Contains("WAITING FOR MOCK TAG", VisibleText());
-            Click(presenter.Footer.SecondaryButton); yield return null;
+            Click(presenter.Footer.PrimaryButton); yield return null; // map guide
+            Click(presenter.Footer.PrimaryButton); yield return null; // how many spaces
+            FillSpaceNames();
+            Click(presenter.Footer.PrimaryButton); yield return null; // connections
+            // Done needs every space connected to at least one other.
+            for (int index = 1; index < presenter.State.Areas.Count; index++)
+                presenter.State.SetLinked(presenter.State.Areas[index - 1].Id, presenter.State.Areas[index].Id, true);
+            presenter.Coordinator.RefreshPresentation(); yield return null;
+            Click(presenter.Footer.PrimaryButton); yield return null; // Done -> registration
+            StringAssert.Contains("Tap the back of your phone", VisibleText());
+            Click(presenter.Footer.PrimaryButton); yield return null; // Register tag
             Assert.IsTrue(presenter.State.CurrentArea.IsRegistered);
         }
 
@@ -306,10 +312,28 @@ namespace CamDetect.MultiRoomPrototype.Tests
         {
             yield return ReachConnection(); yield return PassPreflight();
             Click(presenter.Footer.PrimaryButton); yield return null;
-            Assert.AreEqual(PrototypeScreen.SpaceCount, presenter.State.Screen);
+            Assert.AreEqual(PrototypeScreen.MapGuide, presenter.State.Screen);
             Click(presenter.Footer.PrimaryButton); yield return null;
+            Assert.AreEqual(PrototypeScreen.SpaceCount, presenter.State.Screen);
+            FillSpaceNames();
+            Click(presenter.Footer.PrimaryButton); yield return null;
+            Assert.AreEqual(PrototypeScreen.Connections, presenter.State.Screen);
+            // Done needs every space connected to at least one other.
+            for (int index = 1; index < presenter.State.Areas.Count; index++)
+                presenter.State.SetLinked(presenter.State.Areas[index - 1].Id, presenter.State.Areas[index].Id, true);
+            presenter.Coordinator.RefreshPresentation(); yield return null;
+            Click(presenter.Footer.PrimaryButton); yield return null; // Done
             Assert.AreEqual(PrototypeScreen.Registration, presenter.State.Screen);
-            Assert.AreEqual("Register NFC tag", presenter.Footer.SecondaryLabel.text);
+            // Redesign: the reader starts by itself on the registration screen (no "Register tag" press).
+            Assert.AreEqual("Starting NFC reader", presenter.Footer.PrimaryLabel.text);
+            Assert.AreEqual(1, native.Starts);
+            Assert.IsFalse(presenter.Footer.SecondaryButton.gameObject.activeSelf);
+        }
+        private void FillSpaceNames()
+        {
+            var count = presenter.Screens.Single(s => s.Screen == PrototypeScreen.SpaceCount);
+            for (int index = 1; index <= presenter.State.Areas.Count; index++)
+                count.Element($"spaceName{index}").Input.text = "Space " + index;
         }
         private IEnumerator PassPreflight()
         {

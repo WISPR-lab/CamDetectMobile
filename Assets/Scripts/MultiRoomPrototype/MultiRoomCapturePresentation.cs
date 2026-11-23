@@ -25,7 +25,7 @@ namespace CamDetect.MultiRoomPrototype
                     if (text.text == "NFC device validation") text.text = "NFC capture validation";
                 }
             }
-            if (state.Screen == PrototypeScreen.Method) SetText(state.Screen, "body", "Use NFC tags for this capture validation session.");
+            if (state.Screen == PrototypeScreen.Method) SetText(state.Screen, "body", "Use NFC doorway taps to mark instructed actions. While waiting, please stay in the safe area.");
             if (state.Screen == PrototypeScreen.Groups)
                 SetText(state.Screen, "detail", string.Join("\n", state.TargetAreas.GroupBy(a => a.Group).Select(g => $"ROUND {g.Key}  {string.Join(" | ", g.Select(a => a.Name))}\n{g.Count() * coordinator.CaptureRepetitions} actions")));
             if (coordinator.CaptureRepetitionOverrideActive)
@@ -33,8 +33,19 @@ namespace CamDetect.MultiRoomPrototype
             if (state.Screen == PrototypeScreen.Baseline && capture?.CheckpointPending == true)
                 Primary("Storing checkpoint", () => { }, false);
             if (state.Screen == PrototypeScreen.ActionReady || state.Screen == PrototypeScreen.ActionActive)
-                SetText(state.Screen, "actionStatus", capture?.Syncing == true ? "Capture active · Syncing action data" : "Capture active. After leaving, tap the same tag again.");
-            if (state.Screen == PrototypeScreen.Readiness)
+                SetText(state.Screen, "actionStatus", ValidationCounters() + "\n" +
+                    (capture?.Syncing == true ? "Capture active · Syncing action data" : "Capture active. After leaving, tap the same tag again."));
+            if (state.Screen == PrototypeScreen.Readiness && IsCaptureStarting(phase) && !coordinator.ShowingInterruptedExperiment &&
+                capture?.CheckpointPending != true && string.IsNullOrEmpty(coordinator.ConfigurationError))
+            {
+                // Redesign v2 (screen 12): Ready to start stays as is; the button shows the capture status with a spinner.
+                string starting = phase == CapturePhase.CreatingSession ? "Creating session" :
+                    phase == CapturePhase.StartingCapture ? "Starting capture" : "Checking session readiness";
+                footer.SecondaryButton.gameObject.SetActive(false);
+                Primary(starting, () => { }, false);
+                SetPrimaryBusy(true);
+            }
+            else if (state.Screen == PrototypeScreen.Readiness)
             {
                 bool recovering = phase == CapturePhase.Recovery;
                 bool emergency = capture?.CanStopSafely == true;
@@ -75,6 +86,14 @@ namespace CamDetect.MultiRoomPrototype
                 SetText(state.Screen, "detail", $"Target spaces: {capture?.Vectors.Channels.Count ?? 0}\nCompleted actions: {capture?.CompletedActions ?? 0}\nCheckpoints: {capture?.CheckpointCount ?? 0}\nUploaded action samples: {capture?.UploadedActionSampleCount ?? 0}\nEvents: {capture?.EventCount ?? 0}\nCapture stopped: {(capture?.CaptureStopped == true ? "Yes" : "Unconfirmed")}\nSession finalized: {(capture?.SessionFinalized == true ? "Yes" : "Unconfirmed")}");
                 footer.PrimaryButton.gameObject.SetActive(false);
                 footer.SecondaryButton.gameObject.SetActive(false);
+                // Redesign v2 (screen 18c, 19a): validation build shows the summary strip and details, no results.
+                BindCompleteView(startupFailed ? StatusKind.Failed : completed ? StatusKind.Success : StatusKind.Stopped,
+                    startupFailed ? "Capture couldn't start" : completed ? "Capture complete" : finalized ? "Capture stopped" : "Capture not confirmed",
+                    startupFailed ? "No study actions began, so nothing was lost." : completed ? "All data was saved. Analysis has not been run." :
+                        finalized ? "The recorded data was saved. Analysis has not been run." : "The stored session and capture still need to be confirmed. Analysis has not been run.",
+                    startupFailed ? (int?)null : capture?.Vectors.Channels.Count ?? 0, capture?.CompletedActions ?? 0, state.RoundCount,
+                    false, startupFailed, startupFailed ? "Error details" : "Capture details");
+                SetTarget(state.Screen, "completeNote", false);
             }
         }
         private const string CaptureStartFailureMessage = "The detector could not start network capture. No study actions began.\nCheck the detector's capture startup error before starting a new experiment.\nError code: CAPTURE_START_FAILED";

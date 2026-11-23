@@ -236,7 +236,6 @@ namespace CamDetect.MultiRoomPrototype.Editor
                 RequireElement<TMP_InputField>(errors, count, "countInput", element => element.Input);
                 RequireElement<Button>(errors, count, "minus", element => element.Button);
                 RequireElement<Button>(errors, count, "plus", element => element.Button);
-                RequireElement<GameObject>(errors, count, "preview", element => element.Target);
                 if (count.GetComponent<MultiRoomKeyboardAwareForm>() == null)
                     AddMissing(errors, "SpaceCount", "KeyboardAware", nameof(MultiRoomKeyboardAwareForm), PathOf(count.transform));
             }
@@ -245,8 +244,6 @@ namespace CamDetect.MultiRoomPrototype.Editor
             if (registration != null)
             {
                 RequireElement<TMP_InputField>(errors, registration, "spaceInput", element => element.Input);
-                RequireElement<Button>(errors, registration, "regularRole", element => element.Button);
-                RequireElement<Button>(errors, registration, "transitRole", element => element.Button);
                 if (registration.GetComponent<MultiRoomKeyboardAwareForm>() == null)
                     AddMissing(errors, "Registration", "KeyboardAware", nameof(MultiRoomKeyboardAwareForm), PathOf(registration.transform));
                 if (registration.TryElement("register", out _))
@@ -287,11 +284,12 @@ namespace CamDetect.MultiRoomPrototype.Editor
             switch (screen)
             {
                 case PrototypeScreen.Welcome:
-                case PrototypeScreen.Readiness:
                 case PrototypeScreen.Complete:
                     return MultiRoomScreenLayoutMode.Hero;
+                case PrototypeScreen.Readiness:
                 case PrototypeScreen.Method:
                 case PrototypeScreen.Connection:
+                case PrototypeScreen.MapGuide:
                 case PrototypeScreen.SpaceCount:
                 case PrototypeScreen.Registration:
                     return MultiRoomScreenLayoutMode.BalancedTask;

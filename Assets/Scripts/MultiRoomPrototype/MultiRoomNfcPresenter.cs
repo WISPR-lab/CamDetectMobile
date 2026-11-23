@@ -34,6 +34,7 @@ namespace CamDetect.MultiRoomPrototype
             SetTarget(screen, "timer", false);
             SetTarget(screen, "wrongTagHint", false);
             SetText(screen, "repetition", $"REPETITION {state.CurrentRepetition} OF {coordinator.DeviceRepetitions}");
+            // The handoff hides the repetition line; validation builds keep the counters in Study details.
             SetText(screen, "actionCount", $"ACTION {Math.Min(coordinator.DeviceCompletedActions + 1, coordinator.DeviceTotalActions)} OF {coordinator.DeviceTotalActions}");
             switch (screen)
             {
@@ -54,18 +55,30 @@ namespace CamDetect.MultiRoomPrototype
                         if (!TryElement(screen, id, out var method)) continue;
                         method.Button.interactable = false;
                         foreach (var label in method.Target.GetComponentsInChildren<TMP_Text>(true))
-                            if (label != method.Text) label.text = "Not connected in this development build";
+                            if (label.name == "Description") label.text = "Coming soon";
                     }
                     SetText(screen, "body", "Use NFC tags for this local device test.");
                     break;
                 case PrototypeScreen.Registration:
-                    SetText(screen, "body", "Confirm the space name and role, then register its physical tag.");
+                {
+                    // Redesign v2: one "Register tag" button; the screen stays put while the phone listens.
+                    bool armed = coordinator.Nfc?.RegistrationArmed == true;
+                    bool listening = armed && coordinator.Nfc.ReaderEnabled;
+                    bool starting = coordinator.Nfc?.ReaderStarting == true;
                     SetText(screen, "detail", coordinator.NfcMessage);
-                    SetText(screen, "registrationInstruction", coordinator.NfcMessage);
-                    SetText(screen, "registrationIdentifier", coordinator.Nfc?.Registry.FingerprintFor(state.CurrentArea.Id) ?? "No tag assigned");
-                    SetText(screen, "registrationBadge", coordinator.Nfc?.ReaderStarting == true ? "Starting NFC reader" : coordinator.Nfc?.RegistrationArmed == true && coordinator.Nfc.ReaderEnabled ? "Waiting for NFC tag" : state.CurrentArea.IsRegistered ? "Space registered" : "Ready to register");
-                    Secondary(state.CurrentArea.IsRegistered ? "Register again" : "Register NFC tag", RegisterCurrentArea, coordinator.CanRegisterNfc && coordinator.Nfc?.RegistrationArmed != true);
-                    Primary("Save & next", SaveAreaAndContinue, coordinator.CanSaveNfc);
+                    SetTarget(screen, "detail", !string.IsNullOrEmpty(coordinator.NfcMessage) && !state.CurrentArea.IsRegistered);
+                    if (state.CurrentArea.IsRegistered)
+                    {
+                        Secondary("Register again", RegisterCurrentArea, coordinator.CanRegisterNfc && !armed);
+                        Primary("Save & next", SaveAreaAndContinue, coordinator.CanSaveNfc);
+                    }
+                    else
+                    {
+                        footer.SecondaryButton.gameObject.SetActive(false);
+                        Primary(starting ? "Starting NFC reader" : listening ? "Waiting for tag" : "Register tag",
+                            RegisterCurrentArea, coordinator.CanRegisterNfc && !armed);
+                    }
+                }
                     break;
                 case PrototypeScreen.Groups:
                     if (!localDeviceTest) break;
@@ -82,7 +95,7 @@ namespace CamDetect.MultiRoomPrototype
                 case PrototypeScreen.ActionReady:
                 case PrototypeScreen.ActionActive:
                     SetText(screen, "tag", "Expected tag: " + state.ActiveArea.Name);
-                    SetText(screen, "actionStatus", "Local action timing active. After leaving, tap the same tag again.");
+                    SetText(screen, "actionStatus", ValidationCounters() + "\nLocal action timing active. After leaving, tap the same tag again.");
                     SetText(screen, "instruction", screen == PrototypeScreen.ActionActive
                         ? "After leaving, tap the same tag again." : "Tap the tag for " + state.ActiveArea.Name + " before entering.");
                     footer.PrimaryButton.gameObject.SetActive(false);
@@ -118,11 +131,22 @@ namespace CamDetect.MultiRoomPrototype
                     SetText(screen, "eyebrow", "LOCAL TEST COMPLETE");
                     SetText(screen, "title", sessionStoppedEarly ? "NFC device test stopped" : "NFC device validation completed");
                     SetText(screen, "body", "No server session, capture, upload, or analysis occurred. No detection result was produced.");
+                    // Redesign v2 layout: the line under the title is what testers read; a local test saved nothing.
+                    SetText(screen, "completeLine", "No server session, capture, upload, or analysis occurred. No detection result was produced.");
+                    SetTarget(screen, "completeResults", false);
+                    SetTarget(screen, "completeNote", false);
                     SetText(screen, "detail", $"{coordinator.Vectors.Channels.Count} target spaces | {coordinator.DeviceCompletedActions} completed local actions\nResults remain in memory only.");
                     Secondary("Restart device test", RestartPrototype);
                     footer.PrimaryButton.gameObject.SetActive(false);
                     break;
             }
+        }
+    
+        // Validation builds: global action and repetition for the Study details dropdown on action screens.
+        private string ValidationCounters()
+        {
+            return $"ACTION {Math.Min(coordinator.DeviceCompletedActions + 1, coordinator.DeviceTotalActions)} OF {coordinator.DeviceTotalActions}" +
+                   $" · REPETITION {state.CurrentRepetition} OF {coordinator.DeviceRepetitions}";
         }
     }
 }

@@ -94,7 +94,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsTrue(coordinator.CaptureSession.IsActive);
             Assert.AreEqual(0, Count("sniffer.stop"));
             var readiness = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
-            StringAssert.Contains("Preparing analysis data; follow the current instructions.", readiness.Element("body").Text.text);
+            StringAssert.Contains("Preparing analysis data; follow the current instructions.", readiness.Element("detail").Text.text);
             Assert.IsEmpty(wire.Inner.Checkpoints);
             var original = captureDisk.Load().checkpoint_intents.Single();
             string immutableRequest = original.request.json;
@@ -129,7 +129,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(AdaptiveStudyState.Cooldown, coordinator.AdaptiveStudy.State);
             var readiness = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
             Assert.AreEqual("Wait in the safe area", readiness.Element("title").Text.text);
-            string summary = readiness.Element("body").Text.text;
+            string summary = readiness.Element("detail").Text.text;
             StringAssert.Contains("**:**:**:**:00:01 — Monitoring", summary);
             StringAssert.DoesNotContain("**:**:**:**:00:02", summary);
             StringAssert.DoesNotContain("AA:00:00:00:", summary);
@@ -140,10 +140,11 @@ namespace CamDetect.MultiRoomPrototype.Tests
             StringAssert.Contains("Continue the scheduled actions and timing phases", summary);
             StringAssert.Contains("safe area", summary);
             Canvas.ForceUpdateCanvases(); LayoutRebuilder.ForceRebuildLayoutImmediate(readiness.Content);
-            var bodyText = readiness.Element("body").Text; bodyText.ForceMeshUpdate();
+            var bodyText = readiness.Element("detail").Text; bodyText.ForceMeshUpdate();
             Assert.IsFalse(bodyText.isTextTruncated, "Filtered devices and waiting instructions must remain readable above the graph.");
             var bodyCorners = new Vector3[4]; var graphCorners = new Vector3[4];
-            bodyText.rectTransform.GetWorldCorners(bodyCorners);
+            // Redesign v2: participants read the phase feedback in the waiting view; "detail" keeps the full text.
+            ((RectTransform)readiness.Element("waitingView").Target.transform).GetWorldCorners(bodyCorners);
             ((RectTransform)presenter.SpaceGraph.transform).GetWorldCorners(graphCorners);
             Assert.GreaterOrEqual(bodyCorners[0].y, graphCorners[1].y, "Phase feedback must appear before the graph.");
             Assert.AreEqual(0, Count("sniffer.stop"));
@@ -168,7 +169,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsTrue(coordinator.TryStartPreviewSession(out string startError), startError);
             yield return AwaitPhase(CapturePhase.Active);
             Assert.IsEmpty(coordinator.StudyResultsSummary); Assert.IsNull(coordinator.StudyResultTitle);
-            StringAssert.DoesNotContain("AA:00:00:00:00", presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("body").Text.text);
+            StringAssert.DoesNotContain("AA:00:00:00:00", presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("detail").Text.text);
             yield return StopStudy();
         }
 
@@ -182,8 +183,11 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(0, coordinator.AdaptiveStudy.CompletedForSpace("space_02"));
             Assert.AreEqual(0, Count("sniffer.stop")); Assert.IsTrue(coordinator.CaptureSession.IsActive);
             var readiness = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness);
-            Assert.AreEqual("Round changed: review the safe area", readiness.Element("title").Text.text);
-            StringAssert.Contains("Continue until every target room has been tested", readiness.Element("body").Text.text);
+            // Redesign v2 (screen 16): the round change is a banner over the normal waiting screen.
+            Assert.AreEqual("Wait in the safe area", readiness.Element("title").Text.text);
+            Assert.IsTrue(readiness.Element("roundBanner").Target.activeSelf);
+            StringAssert.StartsWith("New round: Round 2", readiness.Element("roundBanner").Text.text);
+            StringAssert.Contains("Continue until every target room has been tested", readiness.Element("detail").Text.text);
             yield return CompleteResultPhase("040002"); yield return AwaitPhase(CapturePhase.Completed);
             Assert.AreEqual(AdaptiveStudyState.Complete, coordinator.AdaptiveStudy.State);
             Assert.AreEqual(8, coordinator.AdaptiveStudy.CompletedActions.Count);
@@ -224,7 +228,7 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.IsFalse(wire.Inner.Running);
             Assert.IsTrue(coordinator.CaptureSession.Interrupted);
             Assert.AreEqual(0, Count("multiroom.session.abort")); Assert.AreEqual(0, Count("multiroom.session.finalize"));
-            StringAssert.DoesNotContain("AA:00:00:00:00", presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("body").Text.text);
+            StringAssert.DoesNotContain("AA:00:00:00:00", presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("detail").Text.text);
         }
     }
 }

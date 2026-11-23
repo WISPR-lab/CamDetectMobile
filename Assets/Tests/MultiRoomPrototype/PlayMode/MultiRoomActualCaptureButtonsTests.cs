@@ -94,8 +94,10 @@ namespace CamDetect.MultiRoomPrototype.Tests
                 Assert.AreEqual(action <= 4 ? "space1" : "space2", presenter.State.ActiveArea.Id);
                 Assert.AreEqual((action - 1) % 4 + 1, presenter.State.CurrentRepetition);
                 yield return OpenCaptureAction();
-                StringAssert.Contains($"ACTION {action} OF 8", VisibleText());
-                StringAssert.Contains($"REPETITION {(action - 1) % 4 + 1} OF 4", VisibleText());
+                // Redesign v2: validation counters live in the action screen's Study details dropdown.
+                string counters = presenter.Screens.Single(s => s.Screen == presenter.State.Screen).Element("actionStatus").Text.text;
+                StringAssert.Contains($"ACTION {action} OF 8", counters);
+                StringAssert.Contains($"REPETITION {(action - 1) % 4 + 1} OF 4", counters);
                 string uid = action <= 4 ? "040001" : "040002";
                 // The real reader deliberately retains debounce history across action
                 // windows. Model removing the tag before a new entry tap.
@@ -126,11 +128,14 @@ namespace CamDetect.MultiRoomPrototype.Tests
             var events = captureWire.Batches.Values.SelectMany(r => (JArray)JObject.Parse(r.Json)["body"]["events"]).ToArray();
             foreach (string type in new[] { "wrong_registered_tag", "unknown_tag", "transit_started", "mistake_reported", "action_started", "action_finished", "capture_stopped", "session_completed" })
                 Assert.IsTrue(events.Any(e => (string)e["event_type"] == type), type);
-            StringAssert.Contains("CAPTURE SESSION COMPLETE", VisibleText());
-            StringAssert.Contains("Multi-room capture completed", VisibleText());
-            StringAssert.Contains("The network capture and action signals were stored successfully.", VisibleText());
-            StringAssert.Contains("Completed actions: 8", VisibleText()); StringAssert.Contains("Checkpoints: 5", VisibleText());
-            StringAssert.Contains("Capture stopped: Yes", VisibleText()); StringAssert.Contains("Session finalized: Yes", VisibleText());
+            // Redesign v2 (18c): title and line on screen; counters in the Capture details dropdown.
+            var complete = presenter.Screens.Single(s => s.Screen == PrototypeScreen.Complete);
+            StringAssert.Contains("Capture complete", VisibleText());
+            StringAssert.Contains("All data was saved.", VisibleText());
+            StringAssert.Contains("The network capture and action signals were stored successfully.", complete.Element("body").Text.text);
+            string captureDetails = complete.Element("detail").Text.text;
+            StringAssert.Contains("Completed actions: 8", captureDetails); StringAssert.Contains("Checkpoints: 5", captureDetails);
+            StringAssert.Contains("Capture stopped: Yes", captureDetails); StringAssert.Contains("Session finalized: Yes", captureDetails);
             AssertNoLocalCaptureCompletionText();
             StringAssert.Contains("Analysis has not been run", VisibleText()); Assert.IsNull(captureDisk.Json);
         }
@@ -212,9 +217,11 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual("CAPTURE_START_FAILED", coordinator.CaptureSession.ErrorCode);
             Assert.AreEqual(0, coordinator.DeviceCompletedActions);
             Assert.AreEqual(0, captureWire.Uploads.Count); Assert.AreEqual(0, captureWire.Checkpoints.Count);
-            StringAssert.Contains("CAPTURE_START_FAILED", VisibleText());
-            StringAssert.Contains("Capture could not start", VisibleText());
-            StringAssert.Contains("No study actions began.", VisibleText());
+            StringAssert.Contains("Capture couldn't start", VisibleText());
+            StringAssert.Contains("No study actions began", VisibleText());
+            // Redesign v2 (19a): the error code sits in the Error details dropdown.
+            Assert.IsTrue(presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("statusDetails").Target.activeInHierarchy);
+            StringAssert.Contains("CAPTURE_START_FAILED", presenter.Screens.Single(s => s.Screen == PrototypeScreen.Readiness).Element("statusDetailsBody").Text.text);
             AssertNoLocalCaptureCompletionText(); Assert.IsFalse(captureWire.Running); Assert.IsNotNull(captureDisk.Json);
             Assert.IsTrue(coordinator.CaptureSession.Interrupted);
         }
@@ -240,7 +247,8 @@ namespace CamDetect.MultiRoomPrototype.Tests
             Assert.AreEqual(2, coordinator.DeviceTotalActions, "The deliberately local device test retains one repetition.");
             Assert.IsFalse(captureWire.Requests.Any(r => r.Operation == "multiroom.session.create" || r.Operation == "sniffer.start"));
             Click(presenter.Screens.Single(s => s.Screen == PrototypeScreen.Baseline).Element("stopSession").Button); yield return null;
-            StringAssert.Contains("LOCAL TEST COMPLETE", VisibleText());
+            // Stopped from the wait, so the title is the stopped variant of the local device test.
+            StringAssert.Contains("NFC device test stopped", VisibleText());
             StringAssert.Contains("No server session", VisibleText());
         }
         private void AssertNoLocalCaptureCompletionText()
